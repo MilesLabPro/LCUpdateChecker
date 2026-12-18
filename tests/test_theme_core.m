@@ -444,8 +444,54 @@ static void TestFreeDrop(LCUCThemeSnapshot *snapshot) {
           "Right edge drop auto-collapses");
 }
 
+static void TestThemeCatalog(void) {
+    NSString *digest = [@"AB" stringByPaddingToLength:64 withString:@"AB" startingAtIndex:0];
+    NSMutableArray *themes = [NSMutableArray array];
+    for (NSString *themeId in @[@"hash-sage", @"whale-chan", @"doraemon", @"clawd-dev-life", @"clawd-alive"]) {
+        NSString *base = [NSString stringWithFormat:@"https://github.com/rullerzhou-afk/clawd-themes/releases/download/%@-v1.0.0/%@-1.0.0", themeId, themeId];
+        [themes addObject:@{@"id":themeId, @"version":@"1.0.0",
+            @"name":themes.count ? @{@"en":themeId} : @{@"zh":@"哈希仙人", @"en":themeId},
+            @"license":@{@"spdx":@"LicenseRef-Custom"},
+            @"archive":@{@"url":[base stringByAppendingString:@".clawd-theme.zip"], @"bytes":@188750975, @"sha256":digest},
+            @"preview":@{@"url":[base stringByAppendingString:@".preview.webp"]}}];
+    }
+    NSArray *(^parse)(NSArray *) = ^NSArray *(NSArray *rows) {
+        NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"schemaVersion":@1, @"themes":rows} options:0 error:NULL];
+        return LCUCParseThemeCatalog(data);
+    };
+    NSArray *entries = parse(themes);
+    CHECK(entries.count == themes.count && [[entries valueForKey:@"id"] isEqual:[themes valueForKey:@"id"]],
+          "All catalog themes remain in order regardless of license");
+    CHECK([entries.firstObject[@"name"] isEqual:@"哈希仙人"] && [entries.lastObject[@"name"] isEqual:@"clawd-alive"],
+          "Prefer zh and fall back to en");
+    NSDictionary *first = entries.firstObject;
+    CHECK([first[@"version"] isEqual:@"1.0.0"] && [first[@"license"] isEqual:@"LicenseRef-Custom"] &&
+          [first[@"sha256"] isEqual:digest.lowercaseString] && [first[@"bytes"] isEqual:@188750975] &&
+          [first[@"url"] isEqual:themes.firstObject[@"archive"][@"url"]] &&
+          [first[@"preview"] isEqual:themes.firstObject[@"preview"][@"url"]], "Normalize download fields");
+    CHECK(!parse([themes arrayByAddingObject:themes.firstObject]), "Reject duplicate theme IDs");
+    CHECK(!parse(@[]) && !parse(@[NSNull.null]) && !LCUCParseThemeCatalog([@"[" dataUsingEncoding:NSUTF8StringEncoding]) &&
+          !LCUCParseThemeCatalog([NSMutableData dataWithLength:1024 * 1024 + 1]), "Reject malformed or oversized catalog");
+    NSMutableDictionary *entry = [themes.firstObject mutableCopy];
+    for (NSDictionary *invalid in @[@{@"id":@"../outside"}, @{@"version":@"../"}, @{@"license":NSNull.null},
+                                   @{@"name":@{}}, @{@"preview":@{@"url":@"https://invalid.example/a.preview.webp"}}]) {
+        [entry addEntriesFromDictionary:invalid];
+        CHECK(!parse(@[entry]), "Reject malformed catalog fields");
+        entry = [themes.firstObject mutableCopy];
+    }
+    for (NSDictionary *invalid in @[@{@"bytes":@YES}, @{@"bytes":@0}, @{@"bytes":@1.5}, @{@"bytes":@268435457},
+                                   @{@"sha256":@"bad"}, @{@"sha256":[digest stringByReplacingOccurrencesOfString:@"A" withString:@"g"]},
+                                   @{@"url":@"http://github.com/unsafe.zip"}, @{@"url":themes.lastObject[@"archive"][@"url"]}]) {
+        NSMutableDictionary *archive = [themes.firstObject[@"archive"] mutableCopy];
+        [archive addEntriesFromDictionary:invalid];
+        entry[@"archive"] = archive;
+        CHECK(!parse(@[entry]), "Reject invalid archive size, digest or URL");
+    }
+}
+
 int main(void) {
     @autoreleasepool {
+        TestThemeCatalog();
         // 1. 两套本地主题均可用；Hash 在线源尚未配置
         CHECK(LCUCThemeIsPermitted(kLCUCThemeIdWhale), "Whale must be supported");
         CHECK(LCUCThemeIsPermitted(kLCUCThemeIdHash), "Hash must be supported");

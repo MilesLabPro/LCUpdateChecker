@@ -1,4 +1,16 @@
-## 下一版本 / 未发布
+## LCUpdateChecker 0.7.0
+
+### 桌面宠物与贴边主题
+
+- 打开「设置」→「宠物形象」，可以切换内置形象、自定义图片和贴边主题。点当前主题卡片可查看授权与署名。
+- 桌宠可自由拖动，松手后能停在屏幕中间。靠近左右边缘时按设定延迟收起，延迟拉到最左即不隐藏。收起后轻点展开，再点打开设置。
+- 贴边主题支持按住探头、松开收回，也可在设置中调整自动探头和空闲动作频率。
+
+### 在插件内下载主题
+
+进入「宠物形象」→「下载主题」，查看 Clawd 官方目录中的预览、版本、大小和许可。点选后可查看进度或取消下载。插件校验 ZIP 的大小和 SHA-256，将主题解压到当前主题目录并自动重新扫描。返回「宠物形象」点选即可启用。已有同名文件夹会保留，请先移走旧目录再下载。
+
+本版实测能识别鲸鱼娘（`whale-chan`）和哈希仙人（`hash-sage`）。目录中的 `doraemon`、`clawd-dev-life` 和 `clawd-alive` 当前版本使用 SVG，下载后会显示「暂不可用」。内置哆啦A梦仍可直接使用。各主题的使用范围见官方清单中的许可说明。
 
 ### 用自己的宠物主题
 
@@ -20,9 +32,9 @@
 | `clawd-dev-life` | 1.2.0 | [下载 ZIP](https://github.com/rullerzhou-afk/clawd-themes/releases/download/clawd-dev-life-v1.2.0/clawd-dev-life-1.2.0.clawd-theme.zip) · [预览](https://github.com/rullerzhou-afk/clawd-themes/releases/download/clawd-dev-life-v1.2.0/clawd-dev-life-1.2.0.preview.webp) |
 | `clawd-alive` | 1.0.0 | [下载 ZIP](https://github.com/rullerzhou-afk/clawd-themes/releases/download/clawd-alive-v1.0.0/clawd-alive-1.0.0.clawd-theme.zip) · [预览](https://github.com/rullerzhou-afk/clawd-themes/releases/download/clawd-alive-v1.0.0/clawd-alive-1.0.0.preview.webp) |
 
-### 插件内的在线下载源
+### 鲸鱼娘的按需下载源
 
-「宠物形象」目前只为鲸鱼娘（`whale-chan` 1.0.2）提供在线下载。直接点选即可，插件按需从 GitHub 的固定提交读取 [theme.json](https://raw.githubusercontent.com/rullerzhou-afk/clawd-on-desk/f48a5cdfefdd362cea83ee22d69ddc4247ac6950/themes/whale-chan/theme.json)、[LICENSE](https://raw.githubusercontent.com/rullerzhou-afk/clawd-themes/d9b6cbb959841dbaedb06d42a96de50a179b1c5d/themes/whale-chan/LICENSE) 和[动画素材](https://github.com/rullerzhou-afk/clawd-on-desk/tree/f48a5cdfefdd362cea83ee22d69ddc4247ac6950/themes/whale-chan/assets)，并校验清单与许可文件的 SHA-256。素材下载地址前缀为 `https://raw.githubusercontent.com/rullerzhou-afk/clawd-on-desk/f48a5cdfefdd362cea83ee22d69ddc4247ac6950/themes/whale-chan/assets/`。插件不会自动下载上表中的 ZIP。
+没有本地鲸鱼娘主题时，还可以直接点「宠物形象」中的鲸鱼娘（`whale-chan` 1.0.2）。通过此入口，插件按需从 GitHub 的固定提交读取 [theme.json](https://raw.githubusercontent.com/rullerzhou-afk/clawd-on-desk/f48a5cdfefdd362cea83ee22d69ddc4247ac6950/themes/whale-chan/theme.json)、[LICENSE](https://raw.githubusercontent.com/rullerzhou-afk/clawd-themes/d9b6cbb959841dbaedb06d42a96de50a179b1c5d/themes/whale-chan/LICENSE) 和[动画素材](https://github.com/rullerzhou-afk/clawd-on-desk/tree/f48a5cdfefdd362cea83ee22d69ddc4247ac6950/themes/whale-chan/assets)，并校验清单与许可文件的 SHA-256。素材下载地址前缀为 `https://raw.githubusercontent.com/rullerzhou-afk/clawd-on-desk/f48a5cdfefdd362cea83ee22d69ddc4247ac6950/themes/whale-chan/assets/`。此入口按需获取素材，「下载主题」则获取完整 ZIP。
 
 ## LCUpdateChecker 0.6.9
 

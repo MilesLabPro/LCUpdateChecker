@@ -3,3 +3,4 @@
 #import "LCUCThemeRollingClip.h"
 #import "LCUCThemeCacheStore.h"
 #import "LCUCThemeCacheStore+Transfer.h"
+#import "LCUCThemeArchive.h"

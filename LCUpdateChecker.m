@@ -1,4 +1,4 @@
-// LCUpdateChecker 0.6.9 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
+// LCUpdateChecker 0.7.0 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
 // 三指按压打开设置；读 LCAltStoreSourceURLs 源，bundleId 匹配版本；图标红点，按压弹菜单。
 #import <UIKit/UIKit.h>
 #import <Security/Security.h>
@@ -14,7 +14,7 @@
 #import <string.h>
 #import "LCUCThemeUI.h"
 
-#define LCUC_VERSION @"0.6.9"
+#define LCUC_VERSION @"0.7.0"
 static NSString *const kLCUCRepo=@"githubdulong/LCUpdateChecker";
 
 static BOOL gSafeMode=NO;
@@ -992,13 +992,6 @@ static void CheckGitHubMode(NSArray *apps,NSDictionary *ignored,NSMutableDiction
 }
 
 // ---------- 本地检测：本地 IPA / 本地源 JSON ----------
-static NSData *InflateRaw(NSData *in,NSUInteger outSize){
-    if(outSize>16*1024*1024)return nil; // Info.plist 不可能这么大，防恶意/损坏 IPA 撑爆内存
-    if(!outSize)outSize=MIN(in.length*4+65536,16*1024*1024);
-    NSMutableData *out=[NSMutableData dataWithLength:outSize];
-    size_t n=compression_decode_buffer(out.mutableBytes,outSize,in.bytes,in.length,NULL,COMPRESSION_ZLIB);
-    if(!n)return nil; out.length=n; return out;
-}
 // 最小 ZIP 读取：找 Payload/*.app/Info.plist 并解出（stored/deflate）
 static NSDictionary *IPAInfo(NSString *path){
     NSFileHandle *fh=[NSFileHandle fileHandleForReadingAtPath:path]; if(!fh)return nil;

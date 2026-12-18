@@ -8,6 +8,7 @@
 
 static NSString *const kLCUCThemeIdWhale = @"whale-chan";
 static NSString *const kLCUCThemeIdHash  = @"hash-sage";
+static NSString *const kLCUCThemeCatalogURL = @"https://raw.githubusercontent.com/rullerzhou-afk/clawd-themes/main/catalog-v1.json";
 
 static inline BOOL LCUCThemeIsWhitelisted(NSString *themeId) {
     if (![themeId isKindOfClass:NSString.class] || themeId.length < 1 || themeId.length > 64) return NO;
@@ -89,6 +90,54 @@ static inline BOOL LCUCThemeParseFiniteNumber(id v, double *outVal) {
     if (!isfinite(d)) return NO;
     if (outVal) *outVal = d;
     return YES;
+}
+
+static NSArray<NSDictionary *> *LCUCParseThemeCatalog(NSData *data) {
+    if (!data.length || data.length > 1024 * 1024) return nil;
+    NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    double schema = 0;
+    if (![root isKindOfClass:NSDictionary.class] ||
+        !LCUCThemeParseFiniteNumber(root[@"schemaVersion"], &schema) || schema != 1) return nil;
+    NSArray *themes = root[@"themes"];
+    if (![themes isKindOfClass:NSArray.class] || !themes.count || themes.count > 512) return nil;
+
+    NSMutableArray *entries = [NSMutableArray arrayWithCapacity:themes.count];
+    NSMutableSet *seen = [NSMutableSet set];
+    NSCharacterSet *invalidVersion = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-_+"].invertedSet;
+    NSCharacterSet *invalidDigest = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"].invertedSet;
+    for (NSDictionary *theme in themes) {
+        if (![theme isKindOfClass:NSDictionary.class]) return nil;
+        NSString *themeId = theme[@"id"], *version = theme[@"version"];
+        if (!LCUCThemeIsPermitted(themeId) || [seen containsObject:themeId] ||
+            ![version isKindOfClass:NSString.class] || !version.length || version.length > 64 ||
+            [version hasPrefix:@"."] || [version containsString:@".."] ||
+            [version rangeOfCharacterFromSet:invalidVersion].location != NSNotFound) return nil;
+        [seen addObject:themeId];
+
+        NSDictionary *names = theme[@"name"], *archive = theme[@"archive"];
+        NSDictionary *preview = theme[@"preview"], *license = theme[@"license"];
+        if (![names isKindOfClass:NSDictionary.class] || ![archive isKindOfClass:NSDictionary.class] ||
+            ![preview isKindOfClass:NSDictionary.class] || ![license isKindOfClass:NSDictionary.class]) return nil;
+        NSString *name = names[@"zh"], *spdx = license[@"spdx"];
+        if (![name isKindOfClass:NSString.class] || !name.length) name = names[@"en"];
+        if (![name isKindOfClass:NSString.class] || !name.length || name.length > 128 ||
+            ![spdx isKindOfClass:NSString.class] || !spdx.length || spdx.length > 256) return nil;
+
+        double bytes = 0;
+        NSString *digest = archive[@"sha256"];
+        if (!LCUCThemeParseFiniteNumber(archive[@"bytes"], &bytes) || bytes < 1 ||
+            bytes > 256 * 1024 * 1024 || floor(bytes) != bytes ||
+            ![digest isKindOfClass:NSString.class] || digest.length != 64 ||
+            [digest rangeOfCharacterFromSet:invalidDigest].location != NSNotFound) return nil;
+        NSString *base = [NSString stringWithFormat:@"https://github.com/rullerzhou-afk/clawd-themes/releases/download/%@-v%@/%@-%@",
+                          themeId, version, themeId, version];
+        if (![archive[@"url"] isEqual:[base stringByAppendingString:@".clawd-theme.zip"]] ||
+            ![preview[@"url"] isEqual:[base stringByAppendingString:@".preview.webp"]]) return nil;
+        [entries addObject:@{@"id":themeId, @"name":name, @"version":version, @"url":archive[@"url"],
+                             @"bytes":archive[@"bytes"], @"sha256":digest.lowercaseString,
+                             @"preview":preview[@"url"], @"license":spdx}];
+    }
+    return entries;
 }
 
 // 矩形同时识别 width/height 与 w/h，保留负原点，拒绝非有限值和非正尺寸

@@ -194,7 +194,11 @@ LCUpdateChecker 会检查 `githubdulong/LCUpdateChecker` 的 GitHub Release 最�
 
 将「触发方式」设为「桌面宠物」，打开「宠物形象」。可选择内置形象，点「自定义图片」填写 PNG / JPG 图片直链（≤5 MB），或点鲸鱼娘在线获取完整主题。
 
-**添加本地主题：解压主题文件夹 → 拷进 `Documents/pets` → 打开设置，在「宠物形象」里点选。**
+**直接下载（0.7.0 起）**：进入「宠物形象」→「下载主题」，查看 Clawd 官方目录的预览、版本、大小和许可。点选主题即可下载，下载中可查看进度或取消。校验通过后，插件会把 ZIP 解压到当前主题目录并自动扫描。返回「宠物形象」点选启用。若已有同名文件夹，请先移走旧文件夹；下载失败后可重新点选。
+
+当前播放器支持带贴边模式的 PNG、APNG 和 WebP 主题。官方目录中的鲸鱼娘和哈希仙人可被识别；机器猫、克码人生和元气 Clawd 的当前版本使用 SVG，下载后显示「暂不可用」。内置哆啦A梦不受影响。使用主题前请查看相应许可。
+
+**手动添加本地主题**：解压主题文件夹 → 拷进 `Documents/pets` → 打开设置，在「宠物形象」里点选。
 
 1. 从 [Clawd on Desk 官方清单](https://raw.githubusercontent.com/rullerzhou-afk/clawd-themes/main/catalog-v1.json) 的 `archive.url` 下载许可允许且支持贴边模式的主题 ZIP，或准备自己的主题。可在[发版记录](RELEASE_NOTES.md)查看下载和预览链接。
 2. 在 LiveContainer 的 `Documents` 下创建或打开 `pets`。每个主题放一个子目录，例如 `pets/whale-chan/theme.json` 和 `pets/whale-chan/assets/`。如果清单声明了主题 ID，目录名应与该 ID 一致。
@@ -235,6 +239,7 @@ LCUpdateChecker 会检查 `githubdulong/LCUpdateChecker` 的 GitHub Release 最�
 | 诊断信息 | 查看最近一次检测日志 |
 | 立即检测 | 立即执行一次完整检测 |
 | 宠物形象 | 内置哆啦A梦、自定义图片、鲸鱼娘及本地主题 |
+| 宠物形象 → 下载主题 | 浏览 Clawd 官方目录，下载并自动解压到当前主题目录 |
 | 宠物形象 → 存储 | 选择主题目录、缓存目录或清理下载缓存 |
 | 桌面宠物大小 | 24–120 滑块 |
 | 靠边后透明度 | 10%–90% 滑块 |

@@ -442,6 +442,88 @@ static void TestDownloadCacheCleanup(NSString *sandbox) {
           [missing clearDownloadCacheProtectingDirectories:nil error:&error] && !error, "Missing cache is a successful no-op");
 }
 
+static NSData *MakeThemeZip(NSString *assetPath, uint16_t method, uint32_t declaredSize) {
+    NSMutableData *zip = [NSMutableData data], *central = [NSMutableData data];
+    NSArray *names = @[@"pet/theme.json", assetPath, @"pet/assets/link"];
+    NSArray *contents = @[@"{\"version\":\"1\",\"id\":\"pet\"}", @"test asset", @"../../outside"];
+    for (NSUInteger index = 0; index < names.count; index++) {
+        NSData *name = [names[index] dataUsingEncoding:NSUTF8StringEncoding];
+        NSData *raw = [contents[index] dataUsingEncoding:NSUTF8StringEncoding];
+        uint16_t compression = index == 1 ? method : 0;
+        NSData *payload = raw;
+        if (compression == 8) {
+            uint8_t buffer[128];
+            size_t length = compression_encode_buffer(buffer, sizeof(buffer), raw.bytes, raw.length, NULL, COMPRESSION_ZLIB);
+            payload = [NSData dataWithBytes:buffer length:length];
+        }
+        uint32_t size = index == 1 ? declaredSize : (uint32_t)raw.length;
+        uint32_t offset = (uint32_t)zip.length;
+        uint16_t local[15] = {0x4b50, 0x0403, 20, 0, compression, 0, 0, 0, 0, (uint16_t)payload.length,
+                              0, (uint16_t)size, (uint16_t)(size >> 16), (uint16_t)name.length, 0};
+        [zip appendBytes:local length:sizeof(local)];
+        [zip appendData:name];
+        [zip appendData:payload];
+        uint16_t record[23] = {0x4b50, 0x0201, 0x314};
+        memcpy(record + 3, local + 2, 26);
+        record[20] = index == 2 ? S_IFLNK : S_IFREG;
+        record[21] = offset;
+        [central appendBytes:record length:sizeof(record)];
+        [central appendData:name];
+    }
+    uint16_t end[11] = {0x4b50, 0x0605, 0, 0, 3, 3, (uint16_t)central.length, 0, (uint16_t)zip.length, 0, 0};
+    [zip appendData:central];
+    [zip appendBytes:end length:sizeof(end)];
+    return zip;
+}
+
+static void TestArchiveInstall(NSString *sandbox) {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSURL *archive = [NSURL fileURLWithPath:[sandbox stringByAppendingPathComponent:@"download.zip"]];
+    NSString *root = [sandbox stringByAppendingPathComponent:@"installed"];
+    [manager createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *target = [root stringByAppendingPathComponent:@"pet"];
+    NSString *name = @"pet/assets/idle.svg";
+    NSData *valid = MakeThemeZip(name, 8, 10);
+    NSMutableDictionary *entry = [@{@"id":@"pet", @"version":@"1"} mutableCopy];
+    BOOL (^install)(NSData *, BOOL (^)(void)) = ^BOOL(NSData *data, BOOL (^cancel)(void)) {
+        [data writeToURL:archive atomically:YES];
+        entry[@"bytes"] = @(data.length);
+        entry[@"sha256"] = LCUCSHA256Hex(data);
+        NSError *error = nil;
+        BOOL success = LCUCInstallThemeArchive(archive, root, entry, cancel, &error);
+        CHECK(success || error, "Installation failures include a message");
+        return success;
+    };
+    for (NSString *unsafe in @[@"pet/../../outside", @"pet/../outside", @"pet/assets/../idle.svg",
+                                @"/tmp/outside", @"other/assets/idle.svg", @"pet/assets/..\\outside"]) {
+        CHECK(!install(MakeThemeZip(unsafe, 0, 10), nil), "Reject invalid archive path %s", unsafe.UTF8String);
+    }
+    CHECK(![manager fileExistsAtPath:[root stringByAppendingPathComponent:@"outside"]], "No traversal side effects");
+    CHECK(!install(MakeThemeZip(name, 99, 10), nil), "Reject unsupported compression");
+    CHECK(!install(MakeThemeZip(name, 8, 9), nil), "Reject output larger than the declared length");
+    CHECK(!install(MakeThemeZip(name, 0, 49 * 1024 * 1024), nil), "Reject oversized member");
+    CHECK(!install([valid subdataWithRange:NSMakeRange(0, valid.length - 4)], nil), "Reject truncated archive");
+    CHECK(!install(MakeThemeZip(@"pet/README", 0, 10), nil), "Reject missing assets");
+    entry[@"version"] = @"2";
+    CHECK(!install(valid, nil), "Check theme version");
+    entry[@"version"] = @"1";
+    entry[@"sha256"] = @"wrong";
+    CHECK(!LCUCInstallThemeArchive(archive, root, entry, nil, NULL), "Reject SHA mismatch");
+    __block NSUInteger checks = 0;
+    CHECK(!install(valid, ^BOOL{ return ++checks >= 3; }), "Cancel partway through extraction");
+    CHECK(![manager contentsOfDirectoryAtPath:root error:NULL].count, "No partial theme or staging folders");
+    CHECK(install(valid, nil), "Install stored manifest and deflated asset");
+    NSString *asset = [root stringByAppendingPathComponent:name];
+    CHECK([[NSString stringWithContentsOfFile:asset encoding:NSUTF8StringEncoding error:NULL] isEqual:@"test asset"],
+          "Extract exact asset contents");
+    CHECK(![manager attributesOfItemAtPath:[target stringByAppendingPathComponent:@"assets/link"] error:NULL],
+          "Skip symbolic links");
+    [@"user file" writeToFile:asset atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    CHECK(!install(valid, nil) &&
+          [[NSString stringWithContentsOfFile:asset encoding:NSUTF8StringEncoding error:NULL] isEqual:@"user file"],
+          "Existing theme is never overwritten");
+}
+
 int main(void) {
     @autoreleasepool {
         NSString *sandbox = [NSTemporaryDirectory() stringByAppendingPathComponent:
@@ -468,6 +550,7 @@ int main(void) {
         TestLegacyPreferences();
         TestThemeDirectory([sandbox stringByAppendingPathComponent:@"Documents"], minWebP);
         TestDownloadCacheCleanup([sandbox stringByAppendingPathComponent:@"Cleanup"]);
+        TestArchiveInstall(sandbox);
         CHECK(LCUCThemeValidateAssetData(minWebP, @"webp", NULL), "Minimal synthetic WebP decodes cleanly");
         CHECK(!LCUCThemeValidateAssetData([@"<html>404 SPA</html>" dataUsingEncoding:NSUTF8StringEncoding], @"webp", NULL),
               "Reject HTML fallback page disguised as webp");

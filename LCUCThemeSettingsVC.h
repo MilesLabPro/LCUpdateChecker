@@ -1,5 +1,6 @@
 #pragma once
 #import "LCUCThemeRuntime+Render.h"
+#import "LCUCThemeDownloadVC.h"
 
 @interface LCUCThemeSettingsVC : UITableViewController <UIDocumentPickerDelegate>
 @property (copy) void (^editCustomImage)(UIViewController *presenter);
@@ -8,6 +9,9 @@
 @implementation LCUCThemeSettingsVC {
     NSArray<NSDictionary *> *_entries;
     LCUCThemeCacheStore *_downloads;
+    LCUCThemeDownloadVC *_catalogPage;
+    NSString *_catalogStatus;
+    BOOL _rescanPending;
     LCUCThemeSnapshot *_currentSnapshot;
     NSString *_currentFolder;
     NSString *_busyTheme;
@@ -65,6 +69,19 @@
         NSArray *local = [store scanThemeDirectory:directory];
         NSDictionary *preferred = [LCUCThemeCacheStore preferredEntry:saved inThemes:local];
         NSMutableArray *entries = [local mutableCopy];
+        NSSet *valid = [NSSet setWithArray:[local valueForKey:@"folder"]];
+        for (NSString *name in [store subdirectories:directory]) {
+            NSString *folder = [directory stringByAppendingPathComponent:name];
+            if ([valid containsObject:folder] || !LCUCThemeIsPermitted(name)) continue;
+            NSString *path = [[store directoryPath:folder] stringByAppendingPathComponent:@"theme.json"];
+            NSData *data = LCUCReadThemeFile(path, 1024 * 1024);
+            if (!data) continue;
+            NSDictionary *manifest = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+            if (![manifest isKindOfClass:NSDictionary.class] || ![manifest[@"version"] isKindOfClass:NSString.class]) continue;
+            NSDictionary *names = manifest[@"name"];
+            NSString *title = [names isKindOfClass:NSDictionary.class] ? names[@"zh"] ?: names[@"en"] : nil;
+            [entries addObject:@{@"name":[title isKindOfClass:NSString.class] ? title : name, @"unsupported":@YES}];
+        }
         BOOL hasWhale = NO;
         for (NSDictionary *entry in local) {
             if ([[entry[@"snapshot"] themeId] isEqual:kLCUCThemeIdWhale]) hasWhale = YES;
@@ -92,6 +109,11 @@
         unsigned long long bytes = [store downloadCacheBytesProtectingDirectories:protected];
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_scanning = NO;
+            if (self->_rescanPending) {
+                self->_rescanPending = NO;
+                [self _scanThemes];
+                return;
+            }
             if (store != LCUCSharedThemeStore() || ![directory isEqual:LCUCThemeDirectory()] ||
                 ![(saved ?: @"") isEqual:([UD() stringForKey:kLCUCThemeFolder] ?: @"")] ||
                 ![(selected ?: @"") isEqual:([UD() stringForKey:kLCUCSelectedThemeId] ?: @"")] ||
@@ -128,7 +150,7 @@
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 1;
-    if (section == 1) return 2 + _entries.count;
+    if (section == 1) return 3 + _entries.count;
     return 3;
 }
 
@@ -137,7 +159,7 @@
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 1) return _scanning ? @"扫描中…" : @"内置形象与主题均可点选。可在「主题目录」选择本地主题所在文件夹。";
+    if (section == 1) return _scanning ? @"扫描中…" : @"下载完成后，点选可用的主题即可启用。";
     if (section == 2) return @"清理下载缓存，本地主题不受影响。";
     return nil;
 }
@@ -190,14 +212,23 @@
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
         }
     } else if (ip.section == 1) {
-        if (ip.row < 2) {
-            BOOL custom = ip.row == 1;
+        if (ip.row == 0) {
+            cell.textLabel.text = @"下载主题";
+            cell.detailTextLabel.text = _catalogStatus ?: @"Clawd 官方目录";
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else if (ip.row < 3) {
+            BOOL custom = ip.row == 2;
             cell.textLabel.text = custom ? @"自定义图片" : @"哆啦A梦";
             cell.detailTextLabel.text = custom ? ([UD() stringForKey:@"LCUC.floatCustomURL"].length ? @"已设置" : @"未设置") : @"内置";
             if (style == (custom ? 5 : 9) || (!custom && (style < 5 || style == 6 || style == 7)))
                 cell.accessoryType = UITableViewCellAccessoryCheckmark;
         } else {
-            NSDictionary *entry = _entries[ip.row - 2];
+            NSDictionary *entry = _entries[ip.row - 3];
+            if (entry[@"unsupported"]) {
+                cell.textLabel.text = entry[@"name"];
+                cell.detailTextLabel.text = @"暂不可用";
+                return cell;
+            }
             if (entry[@"snapshot"]) [self _configureCell:cell snapshot:entry[@"snapshot"] folder:entry[@"folder"] current:NO];
             else {
                 cell.textLabel.text = entry[@"name"];
@@ -232,8 +263,25 @@
     if (ip.section == 0) {
         if (_currentSnapshot) [self _showAttribution];
     } else if (ip.section == 1) {
-        if (ip.row < 2) {
-            if (ip.row == 1) {
+        if (ip.row == 0) {
+            if (!_catalogPage) {
+                _catalogPage = [[LCUCThemeDownloadVC alloc] initWithStyle:UITableViewStyleInsetGrouped];
+                __weak typeof(self) weakSelf = self;
+                _catalogPage.statusChanged = ^(NSString *status, BOOL installed) {
+                    __strong typeof(weakSelf) self = weakSelf;
+                    if (!self) return;
+                    self->_catalogStatus = status;
+                    if (installed) {
+                        if (self->_scanning) self->_rescanPending = YES;
+                        else [self _scanThemes];
+                    }
+                    NSIndexPath *index = [NSIndexPath indexPathForRow:0 inSection:1];
+                    [self.tableView cellForRowAtIndexPath:index].detailTextLabel.text = status;
+                };
+            }
+            [self.navigationController pushViewController:_catalogPage animated:YES];
+        } else if (ip.row < 3) {
+            if (ip.row == 2) {
                 if (self.editCustomImage) self.editCustomImage(self);
                 return;
             }
@@ -243,7 +291,11 @@
             [self _notifyThemeChange];
             [tableView reloadData];
         } else {
-            NSDictionary *entry = _entries[ip.row - 2];
+            NSDictionary *entry = _entries[ip.row - 3];
+            if (entry[@"unsupported"]) {
+                [self _showError:@"主题暂不可用" message:@"请检查主题清单和素材。当前仅支持带贴边模式的 PNG、APNG 或 WebP 主题，暂不支持 SVG。"];
+                return;
+            }
             if (![self _isCurrentEntry:entry]) [self _selectEntry:entry];
         }
     } else if (ip.row == 2) {
