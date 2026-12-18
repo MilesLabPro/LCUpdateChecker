@@ -2615,7 +2615,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"桌面宠物说明"
         message:@"先把「触发方式」选为「桌面宠物」，以下参数才生效，改完立即生效不用重启：\n\n"
         @"• 桌面宠物形象：哆啦A梦（默认，多动作动态），或选「自定义图片」\n"
-        @"• 贴边主题：下载或导入鲸鱼娘，长按探头，轻点展开\n"
+        @"• 贴边主题：将主题文件夹放进 Documents/pets，长按探头，轻点展开\n"
         @"• 鲸鱼动画 / 哈希仙人动画：点开列表选哪个下载哪个原生动画缓存（每项目最多3个，超了自动覆盖最旧），透明底丝滑循环，之后离线用缓存\n"
         @"• 自定义形象地址：填 https 图片直链（png/jpg，≤5MB），保存后自动下载缓存到本机；选自定义形象时显示它，下载失败回退哆啦A梦\n"
         @"• 桌面宠物大小：滑块 24–120 连续调节，默认 56\n"

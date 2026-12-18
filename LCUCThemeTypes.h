@@ -181,6 +181,7 @@ typedef struct {
 + (instancetype)snapshotWithThemeId:(NSString *)themeId
                            jsonData:(NSData *)data
                               error:(NSString **)outError;
++ (instancetype)localSnapshotWithData:(NSData *)data folderName:(NSString *)folderName;
 
 - (NSString *)primaryFileForState:(NSString *)state mini:(BOOL)mini;
 - (NSArray<NSString *> *)allReferencedFiles;

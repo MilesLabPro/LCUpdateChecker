@@ -24,7 +24,24 @@
         if (outError) *outError = jsonErr.localizedDescription ?: @"主题清单 JSON 解析失败";
         return nil;
     }
-    NSDictionary *root = (NSDictionary *)rootObj;
+    return [self _snapshotWithThemeId:themeId manifest:rootObj error:outError];
+}
+
++ (instancetype)localSnapshotWithData:(NSData *)data folderName:(NSString *)folderName {
+    if (!data.length || [folderName.lowercaseString isEqual:kLCUCThemeIdHash]) return nil;
+    NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![root isKindOfClass:NSDictionary.class] || ![root[@"license"] isEqual:@"CC BY-NC-SA 4.0"]) return nil;
+    id name = root[@"name"];
+    if ([name isKindOfClass:NSDictionary.class]) name = name[@"en"] ?: name[@"zh"];
+    id identifier = root[@"id"] ?: root[@"themeId"] ?: name ?: folderName;
+    if ([identifier isEqual:@"鲸鱼娘"]) identifier = kLCUCThemeIdWhale;
+    if (![identifier isKindOfClass:NSString.class]) return nil;
+    NSString *themeId = [identifier lowercaseString];
+    if (![themeId isEqual:kLCUCThemeIdWhale] || !LCUCThemeIsPermitted(themeId)) return nil;
+    return [self _snapshotWithThemeId:themeId manifest:root error:NULL];
+}
+
++ (instancetype)_snapshotWithThemeId:(NSString *)themeId manifest:(NSDictionary *)root error:(NSString **)outError {
     double schemaVer = 0;
     if (!LCUCThemeParseFiniteNumber(root[@"schemaVersion"], &schemaVer) || (NSInteger)schemaVer != 1 || schemaVer != 1.0) {
         if (outError) *outError = @"未知 schemaVersion，仅支持 1";

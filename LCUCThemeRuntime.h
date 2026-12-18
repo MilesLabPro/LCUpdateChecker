@@ -13,9 +13,23 @@ static inline double LCUCNowMs(void) {
 }
 
 static NSString *const kLCUCThemeCacheFolder = @"LCUC.theme.cacheFolder";
+static NSString *const kLCUCThemeDirectory = @"LCUC.theme.directory";
+static NSString *const kLCUCThemeFolder = @"LCUC.theme.selectedFolder";
 static NSString *const kLCUCActivityFrequencyKey = @"LCUC.theme.activityFrequency";
 static LCUCThemeCacheStore *LCUCThemeStore;
 static void LCUCNotifyThemeCacheFallback(void);
+
+static NSString *LCUCThemeDirectory(void) {
+    return [NSUserDefaults.standardUserDefaults stringForKey:kLCUCThemeDirectory] ?: @"pets";
+}
+
+static LCUCThemeCacheStore *LCUCOpenThemeStore(NSString *path) {
+    LCUCThemeCacheStore *store = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:path];
+    NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:kLCUCThemeFolder];
+    if (saved.length && [saved.stringByDeletingLastPathComponent isEqual:LCUCThemeDirectory()])
+        [store selectLocalFolder:saved];
+    return store;
+}
 
 static BOOL LCUCSetThemeCacheFolder(NSString *name) {
     name = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -26,7 +40,7 @@ static BOOL LCUCSetThemeCacheFolder(NSString *name) {
     @synchronized (LCUCThemeCacheStore.class) {
         if (name.length) [NSUserDefaults.standardUserDefaults setObject:name forKey:kLCUCThemeCacheFolder];
         else [NSUserDefaults.standardUserDefaults removeObjectForKey:kLCUCThemeCacheFolder];
-        LCUCThemeStore = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:path];
+        LCUCThemeStore = LCUCOpenThemeStore(path);
     }
     return YES;
 }
@@ -40,14 +54,14 @@ static LCUCThemeCacheStore *LCUCSharedThemeStore(void) {
             NSString *path = LCUCThemeCachePath(docs, name, NO);
             if (path) {
                 if (![LCUCThemeStore.animCacheRootDir isEqualToString:path])
-                    LCUCThemeStore = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:path];
+                    LCUCThemeStore = LCUCOpenThemeStore(path);
                 return LCUCThemeStore;
             }
             [defaults removeObjectForKey:kLCUCThemeCacheFolder];
             LCUCThemeStore = nil;
             dispatch_async(dispatch_get_main_queue(), ^{ LCUCNotifyThemeCacheFallback(); });
         }
-        if (!LCUCThemeStore) LCUCThemeStore = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:nil];
+        if (!LCUCThemeStore) LCUCThemeStore = LCUCOpenThemeStore(nil);
         return LCUCThemeStore;
     }
 }
@@ -178,7 +192,8 @@ static inline BOOL LCUCThemePeriodicPeekOn(void) {
     }
     LCUCThemeCacheStore *store = LCUCSharedThemeStore();
     NSString *activeVer = [store activeVersionForThemeId:tid];
-    if (_activeStore == store && [_activeSnapshot.themeId isEqualToString:tid] &&
+    if (_activeStore == store && (!store.localEntry || store.localEntry[@"snapshot"] == _activeSnapshot) &&
+        [_activeSnapshot.themeId isEqualToString:tid] &&
         [_activeSnapshot.version isEqualToString:activeVer]) {
         return YES;
     }

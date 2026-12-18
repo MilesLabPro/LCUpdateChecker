@@ -13,7 +13,16 @@ static NSString *LCUCThemeCachePath(NSString *documents, NSString *name, BOOL cr
         ![manager isReadableFileAtPath:path] || ![manager isWritableFileAtPath:path]) return nil;
     return path;
 }
-#include <stdio.h>
+
+static BOOL LCUCThemeIsDirectory(NSString *path) {
+    return path.length && [[NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL].fileType isEqual:NSFileTypeDirectory];
+}
+
+static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
+    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL];
+    if (![attrs.fileType isEqual:NSFileTypeRegular] || attrs.fileSize > limit) return nil;
+    return [NSData dataWithContentsOfFile:path];
+}
 
 // ---------- 版本化主题缓存与按需下载管理器（文档 2.5 第 1–4 条） ----------
 // 目录结构（与旧 Documents/LCUCAnimCache/<project>/*.mp4|*.apng 及 3-item AnimLRU 完全隔离）：
@@ -30,11 +39,18 @@ static NSString *LCUCThemeCachePath(NSString *documents, NSString *name, BOOL cr
     unsigned long long _simulatedFreeDiskBytes;
 }
 @property (readonly, copy) NSString *animCacheRootDir; // 默认 Documents/LCUCAnimCache，单测可注入临时沙盒
+@property (atomic, copy) NSDictionary *localEntry;
 @property (copy) void (^customFetcher)(NSURL *url, void (^completion)(NSData *data, NSInteger httpCode, NSError *err));
 @property unsigned long long simulatedFreeDiskBytes; // 0 表示读取真实文件系统剩余空间
 
 - (instancetype)initWithAnimCacheRootDir:(NSString *)rootDir;
 - (BOOL)hasLocalTheme:(NSString *)themeId;
+- (NSString *)directoryPath:(NSString *)relative;
+- (NSArray<NSString *> *)subdirectories:(NSString *)relative;
+- (NSDictionary *)entryForFolder:(NSString *)folder;
+- (NSArray<NSDictionary *> *)scanThemeDirectory:(NSString *)relative;
+- (BOOL)selectLocalFolder:(NSString *)relative;
++ (NSDictionary *)preferredEntry:(NSString *)savedFolder inThemes:(NSArray<NSDictionary *> *)entries;
 
 - (NSString *)themesRootForThemeId:(NSString *)themeId;
 - (NSString *)versionDirForThemeId:(NSString *)themeId version:(NSString *)version;
@@ -55,7 +71,6 @@ static NSString *LCUCThemeCachePath(NSString *documents, NSString *name, BOOL cr
 @end
 
 @interface LCUCThemeCacheStore (LCUCTransfer)
-- (BOOL)importLocalFolder:(NSURL *)folder error:(NSString **)error;
 - (void)bootstrapTheme:(NSString *)themeId
               progress:(void (^)(NSString *stage, NSInteger doneCount, NSInteger totalCount))progress
             completion:(void (^)(LCUCThemeSnapshot *snapshot, NSString *errorMsg))completion;
@@ -87,21 +102,89 @@ static NSString *LCUCThemeCachePath(NSString *documents, NSString *name, BOOL cr
     return self;
 }
 
+- (NSString *)directoryPath:(NSString *)relative {
+    if (!relative || relative.isAbsolutePath || [relative containsString:@"\\"]) return nil;
+    NSString *path = _animCacheRootDir.stringByDeletingLastPathComponent;
+    for (NSString *component in relative.pathComponents) {
+        if ([component hasPrefix:@"."] || [component isEqual:@"/"]) return nil;
+        path = [path stringByAppendingPathComponent:component];
+        if (!LCUCThemeIsDirectory(path)) return nil;
+    }
+    return path;
+}
+
+- (NSArray<NSString *> *)subdirectories:(NSString *)relative {
+    NSString *path = [self directoryPath:relative];
+    if (!path) return @[];
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:path error:NULL]) {
+        if (![name hasPrefix:@"."] && LCUCThemeIsDirectory([path stringByAppendingPathComponent:name]))
+            [names addObject:name];
+    }
+    return [names sortedArrayUsingSelector:@selector(compare:)];
+}
+
+- (NSDictionary *)entryForFolder:(NSString *)folder {
+    NSString *name = folder.lastPathComponent;
+    if (!name.length || [name.lowercaseString isEqual:kLCUCThemeIdHash]) return nil;
+    NSString *path = [self directoryPath:folder];
+    if (!path) return nil;
+    NSData *manifest = LCUCReadThemeFile([path stringByAppendingPathComponent:@"theme.json"], 1024 * 1024);
+    LCUCThemeSnapshot *snapshot = [LCUCThemeSnapshot localSnapshotWithData:manifest folderName:name];
+    if (!snapshot || ![self versionDirForThemeId:snapshot.themeId version:snapshot.version]) return nil;
+    NSString *assets = [path stringByAppendingPathComponent:@"assets"];
+    if (!LCUCThemeIsDirectory(assets)) return nil;
+    for (NSString *file in snapshot.coreBootstrapFiles) {
+        @autoreleasepool {
+            NSData *data = LCUCReadThemeFile([assets stringByAppendingPathComponent:file], 48 * 1024 * 1024);
+            if (!LCUCThemeValidateAssetData(data, snapshot.expectedExtension, NULL)) return nil;
+        }
+    }
+    return @{@"folder":folder, @"snapshot":snapshot, @"manifest":manifest};
+}
+
+- (NSArray<NSDictionary *> *)scanThemeDirectory:(NSString *)relative {
+    NSMutableArray *entries = [NSMutableArray array];
+    for (NSString *name in [self subdirectories:relative]) {
+        @autoreleasepool {
+            NSDictionary *entry = [self entryForFolder:[relative stringByAppendingPathComponent:name]];
+            if (entry) [entries addObject:entry];
+        }
+    }
+    return entries;
+}
+
++ (NSDictionary *)preferredEntry:(NSString *)savedFolder inThemes:(NSArray<NSDictionary *> *)entries {
+    for (NSDictionary *entry in entries) {
+        if ([entry[@"folder"] isEqual:savedFolder]) return entry;
+    }
+    return entries.firstObject;
+}
+
+- (BOOL)selectLocalFolder:(NSString *)relative {
+    NSDictionary *entry = relative ? [self entryForFolder:relative] : nil;
+    if (relative && !entry) return NO;
+    self.localEntry = entry;
+    return YES;
+}
+
 - (NSString *)_localDirectory:(NSString *)themeId {
     if (![themeId isEqualToString:kLCUCThemeIdWhale] || !LCUCThemeIsPermitted(themeId)) return nil;
+    NSString *folder = self.localEntry[@"folder"];
+    if (folder) return [self directoryPath:folder];
     NSString *root = [_animCacheRootDir.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"LCUCThemesLocal"];
     return [root stringByAppendingPathComponent:themeId];
 }
 
 - (BOOL)hasLocalTheme:(NSString *)themeId {
     NSString *dir = [self _localDirectory:themeId];
-    NSFileManager *manager = NSFileManager.defaultManager;
-    return dir && [[manager attributesOfItemAtPath:dir error:NULL].fileType isEqual:NSFileTypeDirectory] &&
-           [[manager attributesOfItemAtPath:dir.stringByDeletingLastPathComponent error:NULL].fileType isEqual:NSFileTypeDirectory];
+    return LCUCThemeIsDirectory(dir) && LCUCThemeIsDirectory(dir.stringByDeletingLastPathComponent);
 }
 
 - (NSString *)_installedDirectory:(NSString *)themeId version:(NSString *)version {
     NSString *online = [self versionDirForThemeId:themeId version:version];
+    LCUCThemeSnapshot *direct = self.localEntry[@"snapshot"];
+    if (direct) return [direct.version isEqual:version] ? [self _localDirectory:themeId] : nil;
     return online && [self hasLocalTheme:themeId] ? [self _localDirectory:themeId] : online;
 }
 
@@ -146,6 +229,8 @@ static NSString *LCUCThemeCachePath(NSString *documents, NSString *name, BOOL cr
 
 - (NSString *)activeVersionForThemeId:(NSString *)themeId {
     if (!LCUCThemeIsPermitted(themeId)) return nil;
+    LCUCThemeSnapshot *direct = self.localEntry[@"snapshot"];
+    if ([direct.themeId isEqual:themeId]) return [self hasLocalTheme:themeId] ? direct.version : nil;
     if ([self hasLocalTheme:themeId]) {
         NSString *path = [[self _localDirectory:themeId] stringByAppendingPathComponent:@"version"];
         return [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
@@ -172,7 +257,11 @@ static NSString *LCUCThemeCachePath(NSString *documents, NSString *name, BOOL cr
     NSString *ext = LCUCThemeExpectedExtension(themeId);
     if (!LCUCThemeIsSafeAssetFileName(fileName, ext)) return nil;
     NSString *vdir = [self _installedDirectory:themeId version:version];
-    return vdir ? [[vdir stringByAppendingPathComponent:@"assets"] stringByAppendingPathComponent:fileName] : nil;
+    NSString *assets = [vdir stringByAppendingPathComponent:@"assets"];
+    NSString *path = [assets stringByAppendingPathComponent:fileName];
+    if (self.localEntry && (!LCUCThemeIsDirectory(assets) ||
+        ![[NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL].fileType isEqual:NSFileTypeRegular])) return nil;
+    return path;
 }
 
 - (BOOL)isAssetReady:(NSString *)fileName themeId:(NSString *)themeId version:(NSString *)version {
@@ -186,6 +275,10 @@ static NSString *LCUCThemeCachePath(NSString *documents, NSString *name, BOOL cr
     if (!LCUCThemeIsPermitted(themeId)) return nil;
     NSString *vdir = [self _installedDirectory:themeId version:(version ?: [self activeVersionForThemeId:themeId])];
     if (!vdir) return nil;
+    if (self.localEntry) {
+        NSData *data = LCUCReadThemeFile([vdir stringByAppendingPathComponent:@"LICENSE"], 1024 * 1024);
+        return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+    }
     return [NSString stringWithContentsOfFile:[vdir stringByAppendingPathComponent:@"LICENSE"]
                                      encoding:NSUTF8StringEncoding error:nil];
 }
@@ -220,6 +313,8 @@ static NSString *LCUCThemeCachePath(NSString *documents, NSString *name, BOOL cr
         if (outError) *outError = @"主题未获授权，禁止读取缓存";
         return nil;
     }
+    LCUCThemeSnapshot *direct = self.localEntry[@"snapshot"];
+    if ([direct.themeId isEqual:themeId]) return [self hasLocalTheme:themeId] ? direct : nil;
     BOOL local = [self hasLocalTheme:themeId];
     NSArray<NSString *> *candidates = local ? @[[self activeVersionForThemeId:themeId] ?: @""] : @[
         [self activeVersionForThemeId:themeId] ?: @"",

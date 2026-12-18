@@ -1,17 +1,90 @@
 #pragma once
 #import "LCUCThemeRuntime+Render.h"
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static NSUserDefaults *UD(void);
 static NSArray<NSString *> *LCUCActivityChoices(void) {
     return @[@"low", @"medium", @"high"];
 }
 
-@interface LCUCThemeSettingsVC : UITableViewController <UIDocumentPickerDelegate>
+@interface LCUCThemeDirectoryVC : UITableViewController
+@property (copy) NSString *relative;
+@property (copy) NSArray<NSString *> *children;
+@end
+
+@implementation LCUCThemeDirectoryVC
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"手动输入"
+        style:UIBarButtonItemStylePlain target:self action:@selector(_typePath)];
+    [self _browse:self.relative];
+}
+
+- (void)_browse:(NSString *)path {
+    LCUCThemeCacheStore *store = LCUCSharedThemeStore();
+    self.relative = [store directoryPath:path] ? path : @"";
+    self.title = self.relative.length ? self.relative.lastPathComponent : @"Documents";
+    self.children = [store subdirectories:self.relative];
+    [self.tableView reloadData];
+}
+
+- (void)_choose:(NSString *)path {
+    if (![LCUCSharedThemeStore() directoryPath:path]) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"目录不可用"
+            message:@"请输入 Documents 下已有的目录。" preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    [UD() setObject:path forKey:kLCUCThemeDirectory];
+    [self.navigationController popViewControllerAnimated:YES];
+}
+
+- (void)_typePath {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"主题目录"
+        message:@"相对 Documents 的路径，留空恢复 pets。" preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = self.relative;
+        field.clearButtonMode = UITextFieldViewModeAlways;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    }];
+    __weak UIAlertController *prompt = alert;
+    [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *path = [prompt.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if ([path hasPrefix:@"Documents/"]) path = [path substringFromIndex:@"Documents/".length];
+        [self _choose:path.length ? [NSString pathWithComponents:path.pathComponents] : @"pets"];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return section ? self.children.count : (self.relative.length ? 2 : 1);
+}
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return section ? @"子目录" : [@"Documents" stringByAppendingPathComponent:self.relative];
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    cell.textLabel.text = ip.section ? self.children[ip.row] : (ip.row ? @"上一级" : @"使用此目录");
+    if (ip.section) cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    else cell.textLabel.textColor = self.view.tintColor;
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    if (ip.section) [self _browse:[self.relative stringByAppendingPathComponent:self.children[ip.row]]];
+    else if (ip.row) [self _browse:self.relative.stringByDeletingLastPathComponent];
+    else [self _choose:self.relative];
+}
+@end
+
+@interface LCUCThemeSettingsVC : UITableViewController
 @end
 
 @implementation LCUCThemeSettingsVC {
     NSString *_progressStage;
+    NSArray<NSDictionary *> *_entries;
 }
 
 - (instancetype)init {
@@ -27,24 +100,63 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
                                                                              action:@selector(_confirmClearCache)];
 }
 
-// 仅列出通过许可门控的主题（默认仅 whale-chan；hash-sage 未获书面授权前不出现在设置入口）
-- (NSArray<NSDictionary *> *)_availablePermittedThemes {
-    NSMutableArray *arr = [NSMutableArray array];
-    if (LCUCThemeIsPermitted(kLCUCThemeIdWhale)) {
-        [arr addObject:@{
-            @"id": kLCUCThemeIdWhale,
-            @"title": @"鲸鱼娘",
-            @"version": @"1.0.2"
-        }];
-    }
-    if (LCUCThemeIsPermitted(kLCUCThemeIdHash)) {
-        [arr addObject:@{
-            @"id": kLCUCThemeIdHash,
-            @"title": @"哈希仙人",
-            @"version": @"1.0.0"
-        }];
-    }
-    return arr;
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (_progressStage) return;
+    LCUCThemeCacheStore *store = LCUCSharedThemeStore();
+    NSString *directory = LCUCThemeDirectory();
+    _entries = nil;
+    [self _setProgress:@"扫描中…"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray *entries = [store scanThemeDirectory:directory];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![directory isEqual:LCUCThemeDirectory()] || store != LCUCSharedThemeStore()) {
+                [self _setProgress:nil];
+                return;
+            }
+            self->_entries = entries;
+            [self _setProgress:nil];
+            NSString *saved = [UD() stringForKey:kLCUCThemeFolder];
+            NSDictionary *entry = [LCUCThemeCacheStore preferredEntry:saved inThemes:entries];
+            if (!entry) {
+                if (store.localEntry) {
+                    [store selectLocalFolder:nil];
+                    [self _refreshTheme];
+                }
+                return;
+            }
+            BOOL first = !saved.length;
+            BOOL changed = ![store.localEntry[@"folder"] isEqual:entry[@"folder"]] ||
+                           ![store.localEntry[@"manifest"] isEqual:entry[@"manifest"]];
+            BOOL enabled = [UD() integerForKey:@"LCUC.floatStyle"] == 8 && LCUCSelectedPermittedThemeId().length;
+            if (first || changed) {
+                store.localEntry = entry;
+                [UD() setObject:entry[@"folder"] forKey:kLCUCThemeFolder];
+                if (first || enabled) [self _enableTheme:[entry[@"snapshot"] themeId]];
+                else [self.tableView reloadData];
+            }
+        });
+    });
+}
+
+- (void)_selectEntry:(NSDictionary *)entry {
+    LCUCThemeCacheStore *store = LCUCSharedThemeStore();
+    NSString *folder = entry[@"folder"];
+    [self _setProgress:@"校验中…"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDictionary *validated = [store entryForFolder:folder];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self _setProgress:nil];
+            if (!validated || store != LCUCSharedThemeStore() ||
+                ![folder.stringByDeletingLastPathComponent isEqual:LCUCThemeDirectory()]) {
+                [self _showError:@"主题不可用" message:@"请检查清单和素材。"];
+                return;
+            }
+            store.localEntry = validated;
+            [UD() setObject:folder forKey:kLCUCThemeFolder];
+            [self _enableTheme:[store.localEntry[@"snapshot"] themeId]];
+        });
+    });
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
@@ -56,7 +168,7 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 1) return [self _availablePermittedThemes].count + 1;
+    if (section == 1) return MAX(1, _entries.count) + 1;
     return 2;
 }
 
@@ -73,29 +185,30 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
             cell.accessoryType = UITableViewCellAccessoryCheckmark;
         }
     } else if (ip.section == 1) {
-        NSArray *themes = [self _availablePermittedThemes];
-        if (ip.row == themes.count) {
+        if (ip.row == MAX(1, _entries.count)) {
             cell.textLabel.text = @"授权与署名";
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             return cell;
         }
-        NSDictionary *item = themes[ip.row];
-        NSString *themeId = item[@"id"];
         LCUCThemeCacheStore *store = LCUCSharedThemeStore();
-        LCUCThemeSnapshot *snapshot = _progressStage ? nil : [store loadInstalledSnapshotForThemeId:themeId error:NULL];
-        cell.textLabel.text = [NSString stringWithFormat:@"%@ v%@", item[@"title"], snapshot.version ?: item[@"version"]];
-        if (_progressStage) {
-            cell.detailTextLabel.text = _progressStage;
-            UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-            [spinner startAnimating];
-            cell.accessoryView = spinner;
-        } else if (!snapshot) {
-            cell.detailTextLabel.text = @"点击下载";
-        } else {
-            cell.detailTextLabel.text = [store hasLocalTheme:themeId] ? @"本地已导入" :
-                [NSString stringWithFormat:@"已缓存 %.1f MB", [store cachedBytesForThemeId:themeId] / 1048576.0];
-            if ([selected isEqualToString:themeId]) cell.accessoryType = UITableViewCellAccessoryCheckmark;
+        if (!_entries.count) {
+            cell.textLabel.text = _progressStage ?: @"未找到可用主题";
+            if (!_progressStage) {
+                LCUCThemeSnapshot *fallback = [store loadInstalledSnapshotForThemeId:kLCUCThemeIdWhale error:NULL];
+                if (fallback) {
+                    cell.textLabel.text = [NSString stringWithFormat:@"%@ v%@", fallback.displayName, fallback.version];
+                    cell.detailTextLabel.text = @"已缓存";
+                    if ([selected isEqual:fallback.themeId]) cell.accessoryType = UITableViewCellAccessoryCheckmark;
+                } else cell.detailTextLabel.text = @"点击下载鲸鱼娘";
+            }
+            return cell;
         }
+        NSDictionary *entry = _entries[ip.row];
+        LCUCThemeSnapshot *snapshot = entry[@"snapshot"];
+        cell.textLabel.text = [NSString stringWithFormat:@"%@ v%@", snapshot.displayName, snapshot.version];
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@", [entry[@"folder"] lastPathComponent], snapshot.license];
+        if ([selected isEqual:snapshot.themeId] && [entry[@"folder"] isEqual:store.localEntry[@"folder"]])
+            cell.accessoryType = UITableViewCellAccessoryCheckmark;
     } else if (ip.section == 2) {
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         if (ip.row == 0) {
@@ -113,9 +226,9 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
             cell.accessoryView = control;
         }
     } else {
-        cell.textLabel.text = ip.row == 0 ? @"本地目录" : @"缓存目录";
-        cell.detailTextLabel.text = ip.row == 0 ? @"选择文件夹" :
-            [@"Documents" stringByAppendingPathComponent:LCUCSharedThemeStore().animCacheRootDir.lastPathComponent];
+        cell.textLabel.text = ip.row == 0 ? @"主题目录" : @"缓存目录";
+        NSString *folder = ip.row == 0 ? LCUCThemeDirectory() : LCUCSharedThemeStore().animCacheRootDir.lastPathComponent;
+        cell.detailTextLabel.text = [@"Documents" stringByAppendingPathComponent:folder];
         cell.detailTextLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     }
@@ -145,24 +258,23 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
     if (_progressStage && ip.section != 2) return;
     if (ip.section == 0) {
         if (ip.row == 0) {
-            NSString *themeId = [UD() stringForKey:kLCUCSelectedThemeId];
-            if (!LCUCThemeIsPermitted(themeId)) themeId = [self _availablePermittedThemes].firstObject[@"id"];
-            [self _activateOrDownloadThemeId:themeId];
+            NSDictionary *entry = [LCUCThemeCacheStore preferredEntry:[UD() stringForKey:kLCUCThemeFolder] inThemes:_entries];
+            if (entry) [self _selectEntry:entry];
+            else [self _activateOrDownloadThemeId:kLCUCThemeIdWhale];
         } else {
             [UD() setObject:@"clip" forKey:kLCUCStyle8Mode];
             if ([UD() stringForKey:@"LCUC.animSelected"].length) [UD() setInteger:8 forKey:@"LCUC.floatStyle"];
             [self _refreshTheme];
         }
     } else if (ip.section == 1) {
-        NSArray *themes = [self _availablePermittedThemes];
-        if (ip.row == themes.count) [self _showAttributionAlert];
-        else [self _activateOrDownloadThemeId:themes[ip.row][@"id"]];
+        if (ip.row == MAX(1, _entries.count)) [self _showAttributionAlert];
+        else if (_entries.count) [self _selectEntry:_entries[ip.row]];
+        else [self _activateOrDownloadThemeId:kLCUCThemeIdWhale];
     } else if (ip.section == 3) {
         if (ip.row == 0) {
-            UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
-                initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
-            picker.delegate = self;
-            [self presentViewController:picker animated:YES completion:nil];
+            LCUCThemeDirectoryVC *browser = [[LCUCThemeDirectoryVC alloc] initWithStyle:UITableViewStyleInsetGrouped];
+            browser.relative = LCUCThemeDirectory();
+            [self.navigationController pushViewController:browser animated:YES];
         } else {
             [self _chooseCacheFolder];
         }
@@ -209,36 +321,6 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
         if (snapshot && !message.length) [weakSelf _enableTheme:themeId];
         else [weakSelf _showError:@"下载失败" message:message ?: @"请检查网络后重试"];
     }];
-}
-
-- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    NSURL *folder = urls.firstObject;
-    if (!folder || _progressStage || !LCUCThemeIsPermitted(kLCUCThemeIdWhale)) return;
-    [self _setProgress:@"导入中…"];
-    LCUCThemeCacheStore *store = LCUCSharedThemeStore();
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        __block NSString *message = nil;
-        __block BOOL imported = NO;
-        NSError *readError = nil;
-        BOOL scoped = [folder startAccessingSecurityScopedResource];
-        @try {
-            NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
-            [coordinator coordinateReadingItemAtURL:folder options:0 error:&readError byAccessor:^(NSURL *url) {
-                imported = [store importLocalFolder:url error:&message];
-            }];
-        } @finally {
-            if (scoped) [folder stopAccessingSecurityScopedResource];
-        }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (imported && [store hasLocalTheme:kLCUCThemeIdWhale]) {
-                [self _setProgress:nil];
-                [self _enableTheme:kLCUCThemeIdWhale];
-            } else {
-                [self _setProgress:nil];
-                [self _showError:@"导入失败" message:message ?: readError.localizedDescription ?: @"请选择鲸鱼娘主题目录"];
-            }
-        });
-    });
 }
 
 - (void)_chooseCacheFolder {
