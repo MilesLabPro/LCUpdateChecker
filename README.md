@@ -24,7 +24,7 @@
 
 LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak，未签名 `dylib`）。它读取 LiveContainer 已安装的 App，对比 AltStore 源、GitHub Release 或本地 IPA / 本地源 JSON 中的版本，在有更新时给出图标角标、系统通知和卡通悬浮按钮提醒，并支持在插件内直接下载 IPA 交给 LiveContainer 安装。
 
-插件同时带本体自检：检查 `githubdulong/LCUpdateChecker` 的最新 Release，发现新版本时悬浮卡通会红色闪烁，可在设置里下载新 `dylib` 替换升级。
+插件同时带本体自检：检查 `githubdulong/LCUpdateChecker` 的最新 Release，发现新版本时悬浮卡通会红色闪烁，可在设置里「检查本体更新」→「下载并自动替换」，点击该插件签名并重启 LiveContainer 完成升级。
 
 ## 功能特性
 
@@ -78,7 +78,7 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
 - 自动检测间隔、检测范围、本地检测开关。
 - 源管理：添加额外源、停用 / 启用源。
 - 诊断信息页：记录每次检测步骤、候选筛选、异常与限流原因。
-- **本体自检**：检查本仓库最新 GitHub Release，与当前版本比较；有更新时红色闪烁，设置页「检查本体更新」可查看说明并下载新 `dylib`。
+- **本体自检**：检查本仓库最新 GitHub Release，与当前版本比较；有更新时红色闪烁，设置页「检查本体更新」可查看说明并下载自动替换新 `dylib`。
 
 ## 依赖与致谢
 
@@ -111,7 +111,7 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
 ### 升级
 
 - **手动升级**：下载新版 `LCUpdateChecker.dylib`，覆盖 Tweaks 文件夹中的旧文件，回到 LiveContainer 重新点击该插件签名，然后重启 LiveContainer。
-- **插件内升级**：打开 LCUpdateChecker 设置 →「检查本体更新」→「下载新 dylib」。下载完成后，到「文件」App 的 LiveContainer Documents 目录取出新文件，替换 Tweaks 中的旧文件，重新签名并重启 LiveContainer。
+- **插件内升级**：打开 LCUpdateChecker 设置 →「检查本体更新」→「下载并自动替换」。插件会覆盖 Tweaks 文件夹中的旧 `dylib`，随后在 LiveContainer 里点击该插件签名，再重启 LiveContainer 生效。
 
 ### 卸载
 
@@ -187,8 +187,8 @@ GitHub 搜索可能遇到同名 App。插件会优先用 `bundleId` 精确反查
 LCUpdateChecker 会检查 `githubdulong/LCUpdateChecker` 的 GitHub Release 最新版本：
 
 - 检测到本体有新版本时，悬浮卡通红色闪烁。
-- 设置页 →「检查本体更新」显示当前版本 → 最新版本，可查看更新说明、下载新 `dylib` 或重新检查。
-- 下载的新文件会保存到 LiveContainer 的 Documents 目录（`LCUpdateChecker-版本号.dylib`），需要替换 Tweaks 文件夹中的旧文件并重新签名，重启 LiveContainer 后生效。
+- 设置页 →「检查本体更新」显示当前版本 → 最新版本，可查看更新说明、执行「下载并自动替换」或重新检查。
+- 下载后会自动覆盖 Tweaks 文件夹中的 `LCUpdateChecker.dylib`，在 LiveContainer 里点击该插件签名并重启 LiveContainer 后生效。
 
 ### 8. 悬浮按钮参数
 
@@ -303,7 +303,7 @@ IOS_SDK=/path/to/iPhoneOS.sdk ./build.sh
 - 后台常驻检测受 iOS 限制，仅在启动、回前台、定时唤醒与手动触发时检测。
 - 角标依赖 LiveContainer 的 `LCAppBannerRootView` 布局 hook 与 KVC 读取 `bundleId`；LiveContainer 大版本更新可能影响角标定位，设置页更新列表始终可用。
 - 通知跟随 LiveContainer 的通知权限；插件在前台时系统不显示横幅，可在后台或通知中心查看。
-- 本体自检下载的新 dylib 需手动替换 Tweaks 中的旧文件并重新签名，重启 LiveContainer 后生效。
+- 本体自检下载的新 dylib 会自动替换 Tweaks 中的旧文件，点击该插件签名并重启 LiveContainer 后生效。
 - 请仅将本插件用于你信任的源与 GitHub 仓库；全网 GitHub 搜索可能返回同名或非目标仓库，绑定前请核对。
 
 ## 致谢

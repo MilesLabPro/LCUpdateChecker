@@ -20,9 +20,17 @@ jobs:
         with:
           name: LCUpdateChecker
           path: LCUpdateChecker.dylib
+      # 铁律：每次发 Release 必须附带更新内容（RELEASE_NOTES.md），否则插件本体自检显示不出更新内容。
+      # 缺失/为空/版本对不上直接失败，不发空 Release。发布前先更新 RELEASE_NOTES.md 为本版内容。
+      - name: Verify release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          test -s RELEASE_NOTES.md || { echo "::error::RELEASE_NOTES.md missing or empty"; exit 1; }
+          grep -q "${GITHUB_REF_NAME#v}" RELEASE_NOTES.md || { echo "::error::RELEASE_NOTES.md does not mention ${GITHUB_REF_NAME}"; exit 1; }
+          cat RELEASE_NOTES.md
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: LCUpdateChecker.dylib
-          generate_release_notes: true
+          body_path: RELEASE_NOTES.md

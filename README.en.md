@@ -21,7 +21,7 @@
 
 LCUpdateChecker is an update-checking tweak (unsigned `dylib`) that runs inside **LiveContainer**. It reads the apps installed in LiveContainer and compares their versions against AltSources, GitHub Releases, or local IPA / local source JSON files. When updates are available, it shows icon badges, system notifications, and a cartoon floating button, and can download an IPA inside the tweak and hand it to LiveContainer for installation.
 
-The tweak also checks its own updates: it looks at the latest GitHub Release of `githubdulong/LCUpdateChecker`, flashes the floating cartoon in red when a new version is available, and lets you download the new `dylib` from Settings.
+The tweak also checks its own updates: it looks at the latest GitHub Release of `githubdulong/LCUpdateChecker` and flashes the floating cartoon in red when a new version is available; in Settings, use “Check Tweak Update” → “Download & Auto-Replace”, then sign and restart LiveContainer to finish upgrading.
 
 ## Features
 
@@ -75,7 +75,7 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 - Automatic check interval, detection scope, and local detection switch.
 - Source management: add extra sources, disable / enable sources.
 - Diagnostics page: logs every check step, candidate filtering result, error, and rate-limit reason.
-- **Self-update**: checks the latest GitHub Release of this repository against the current version; flashes red when an update is available, and the “Check Tweak Update” row in Settings shows release notes and downloads the new `dylib`.
+- **Self-update**: checks the latest GitHub Release of this repository against the current version; flashes red when an update is available, and the “Check Tweak Update” row in Settings shows release notes and auto-replaces the new `dylib`.
 
 ## Dependencies and Credits
 
@@ -108,7 +108,7 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 ### Upgrading
 
 - **Manual upgrade**: download the new `LCUpdateChecker.dylib`, overwrite the old file in the Tweaks folder, return to LiveContainer, tap the tweak to sign it again, and restart LiveContainer.
-- **In-tweak upgrade**: open LCUpdateChecker Settings → “Check Tweak Update” → “Download New dylib”. After downloading, take the new file from LiveContainer's Documents directory in the Files app, replace the old file in Tweaks, sign it again, and restart LiveContainer.
+- **In-tweak upgrade**: open LCUpdateChecker Settings → “Check Tweak Update” → “Download & Auto-Replace”. The tweak overwrites the old `dylib` in the Tweaks folder; then sign it in LiveContainer and restart LiveContainer to apply.
 
 ### Uninstalling
 
@@ -184,8 +184,8 @@ If the Release asset is not an IPA (for example zip / deb / tweak package), the 
 LCUpdateChecker checks the latest GitHub Release of `githubdulong/LCUpdateChecker`:
 
 - When a newer version exists, the floating cartoon flashes red.
-- Settings → “Check Tweak Update” shows current version → latest version, release notes, a download button for the new `dylib`, and a re-check button.
-- The downloaded file is saved to LiveContainer's Documents directory as `LCUpdateChecker-<version>.dylib`. Replace the old file in the Tweaks folder, sign it again, and restart LiveContainer to apply.
+- Settings → “Check Tweak Update” shows current version → latest version, release notes, a “Download & Auto-Replace” action, and a re-check button.
+- After downloading, the old `LCUpdateChecker.dylib` in the Tweaks folder is overwritten automatically; sign it in LiveContainer and restart LiveContainer to apply.
 
 ### 8. Floating Button Parameters
 
@@ -300,7 +300,7 @@ Frameworks: `UIKit`, `Foundation`, `Security`, `QuartzCore`, `CoreGraphics`, `Us
 - Persistent background checking is limited by iOS; checks run on launch, foreground return, scheduled wakeups, and manual triggers.
 - Badges rely on LiveContainer's `LCAppBannerRootView` layout hook and reading `bundleId` via KVC. Major LiveContainer updates may affect badge positioning; the Updates list in Settings always remains available.
 - Notifications follow LiveContainer's notification permission. While the tweak is in the foreground, iOS does not show banners; check Notification Center or the background.
-- A new dylib downloaded by the self-update check must be manually moved into Tweaks, signed again, and followed by a LiveContainer restart.
+- A self-update dylib downloaded by the tweak automatically replaces the old file in Tweaks; sign it again and restart LiveContainer to apply.
 - Use trusted sources and GitHub repositories only. Global GitHub search may return repositories with the same name or unrelated repositories; verify before binding.
 
 ## Credits

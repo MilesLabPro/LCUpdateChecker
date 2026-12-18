@@ -1,4 +1,4 @@
-// LCUpdateChecker 0.4.6 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
+// LCUpdateChecker 0.4.9 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
 // 三指按压打开设置；读 LCAltStoreSourceURLs 源，bundleId 匹配版本；图标红点，按压弹菜单。
 #import <UIKit/UIKit.h>
 #import <Security/Security.h>
@@ -7,8 +7,13 @@
 #import <UserNotifications/UserNotifications.h>
 #import <compression.h>
 #import <ImageIO/ImageIO.h>
+#import <dlfcn.h>
+#import <sys/stat.h>
+#import <unistd.h>
+#import <errno.h>
+#import <string.h>
 
-#define LCUC_VERSION @"0.4.6"
+#define LCUC_VERSION @"0.4.9"
 static NSString *const kLCUCRepo=@"githubdulong/LCUpdateChecker";
 
 static BOOL gSafeMode=NO;
@@ -216,7 +221,15 @@ static NSString *RepoHintFromDict(NSDictionary *d,NSString **keyOut){
     }
     return nil;
 }
+static NSArray<NSDictionary*> *gInstalledCache; static NSDate *gInstalledCacheAt;
 static NSArray<NSDictionary*> *InstalledAppsImpl(BOOL verbose){
+    // 8 秒缓存：启动校验/回前台/列表扫描/检测频繁扫 Applications+AppGroup，
+    // 每次逐个读 Info.plist 是首载卡顿大头；覆盖安装后 8 秒内自动刷新，
+    // 列表标签版本校验仍即时清红点，不受缓存影响。
+    @synchronized(NSNumber.class){
+        if(gInstalledCache&&gInstalledCacheAt&&[NSDate.date timeIntervalSinceDate:gInstalledCacheAt]<8)
+            return gInstalledCache;
+    }
     NSMutableArray *apps=[NSMutableArray array];
     NSMutableArray *dirs=[NSMutableArray array];
     NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
@@ -249,6 +262,7 @@ static NSArray<NSDictionary*> *InstalledAppsImpl(BOOL verbose){
             }
         }
     }
+    @synchronized(NSNumber.class){ gInstalledCache=[apps copy]; gInstalledCacheAt=NSDate.date; }
     if(verbose){
         Diag(@"已安装 app: %lu 个",(unsigned long)apps.count);
         for(NSDictionary *a in apps)Diag(@"  %@ %@ v%@%@",a[@"name"],a[@"bundleId"],a[@"version"],a[@"repoHint"]?[NSString stringWithFormat:@" 包内仓库:%@(%@)",a[@"repoHint"],a[@"hintKey"]]:@"");
@@ -397,6 +411,22 @@ static id FetchJSONSync(NSString *urlStr,NSInteger *codeOut){
 }
 
 // ---------- 本体自检（GitHub Release） ----------
+
+// Release body 清理：去掉 Markdown 标记，弹窗里直接显示更新内容（截断防过长）
+static NSString *CleanReleaseNotes(NSString *raw,NSUInteger limit){
+    if(!raw.length)return nil;
+    NSMutableArray *lines=[NSMutableArray array];
+    for(NSString *line0 in [raw componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]){
+        NSString *line=[line0 stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        while([line hasPrefix:@"#"])line=[[line substringFromIndex:1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        line=[line stringByReplacingOccurrencesOfString:@"**" withString:@""];
+        line=[line stringByReplacingOccurrencesOfString:@"`" withString:@""];
+        if(line.length)[lines addObject:line];
+    }
+    NSString *txt=[lines componentsJoinedByString:@"\n"];
+    if(limit&&txt.length>limit)txt=[[txt substringToIndex:limit] stringByAppendingString:@"…"];
+    return txt.length?txt:nil;
+}
 static void LoadSelfCache(void){
     gSelfLatestVersion=SafeString([UD() objectForKey:kSelfLatest]);
     gSelfDownloadURL=SafeString([UD() objectForKey:kSelfDL]);
@@ -430,7 +460,7 @@ static void CheckSelfUpdate(void(^done)(void)){
                 [UD() setObject:newVer forKey:kSelfLatest];
                 if(dl.length)[UD() setObject:dl forKey:kSelfDL];else[UD() removeObjectForKey:kSelfDL];
                 if(html.length)[UD() setObject:html forKey:kSelfRelease];
-                if(notes.length)[UD() setObject:notes forKey:kSelfNotes];
+                if(notes.length)[UD() setObject:notes forKey:kSelfNotes];else[UD() removeObjectForKey:kSelfNotes];
                 [UD() setBool:YES forKey:kSelfChecked];
                 LCUC_LOG(@"self update check: current %@ latest %@ %@%@",LCUC_VERSION,newVer,
                     SelfUpdateAvailable()?@"有更新":@"已是最新",
@@ -443,6 +473,95 @@ static void CheckSelfUpdate(void(^done)(void)){
             if(done)done();
         });
     });
+}
+// 本体更新目标路径：固定文件名 LCUpdateChecker.dylib（不带版本号），
+// 优先 dladdr 定位自身当前加载路径所在目录（即 Tweaks 文件夹），自动覆盖替换，用户只需重新签名+重启。
+static NSString *SelfDylibTargetPath(void){
+    NSFileManager *fm=NSFileManager.defaultManager;
+    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    Dl_info info; memset(&info,0,sizeof(info));
+    NSString *loaded=nil;
+    if(dladdr((void *)LCUCFileLog,&info)&&info.dli_fname)
+        loaded=[NSString stringWithUTF8String:info.dli_fname];
+    // 1) 自身加载路径在 Tweaks 目录内：直接覆盖同目录固定文件名
+    if(loaded.length&&loaded.isAbsolutePath&&[loaded.stringByDeletingLastPathComponent.lastPathComponent isEqualToString:@"Tweaks"])
+        return [loaded.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"LCUpdateChecker.dylib"];
+    // 2) Documents/Tweaks 里已有旧版：覆盖它
+    if(docs.length){
+        NSString *tweaks=[docs stringByAppendingPathComponent:@"Tweaks/LCUpdateChecker.dylib"];
+        if([fm fileExistsAtPath:tweaks])return tweaks;
+        // 3) Documents 一级子目录里找旧版（兼容不同存放位置）
+        for(NSString *sub in [fm contentsOfDirectoryAtPath:docs error:nil]?:@[]){
+            NSString *cand=[[docs stringByAppendingPathComponent:sub] stringByAppendingPathComponent:@"LCUpdateChecker.dylib"];
+            BOOL isDir=NO;
+            if([fm fileExistsAtPath:[docs stringByAppendingPathComponent:sub] isDirectory:&isDir]&&isDir&&[fm fileExistsAtPath:cand])
+                return cand;
+        }
+    }
+    // 4) 自身加载路径同目录
+    if(loaded.length&&loaded.isAbsolutePath&&[fm fileExistsAtPath:loaded])
+        return [loaded.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"LCUpdateChecker.dylib"];
+    // 5) 兜底 Documents/Tweaks（不存在则建目录），再不行 Documents
+    if(docs.length){
+        NSString *dir=[docs stringByAppendingPathComponent:@"Tweaks"];
+        if([fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil]||[fm fileExistsAtPath:dir])
+            return [dir stringByAppendingPathComponent:@"LCUpdateChecker.dylib"];
+        return [docs stringByAppendingPathComponent:@"LCUpdateChecker.dylib"];
+    }
+    return nil;
+}
+// 原子替换：同目录写临时文件→fsync→备份旧版→rename 覆盖→校验大小，失败回滚。
+// rename 只换目录项，正在运行的旧 dylib 映射不受影响，重启 LC 后加载新版。
+static BOOL AtomicReplaceSelfDylib(NSData *data,NSString *target,NSString **errMsg){
+    NSFileManager *fm=NSFileManager.defaultManager;
+    NSString *dir=target.stringByDeletingLastPathComponent;
+    NSString *tmp=[dir stringByAppendingPathComponent:[NSString stringWithFormat:@".LCUpdateChecker.dylib.tmp-%d",(int)getpid()]];
+    NSString *bak=[dir stringByAppendingPathComponent:@".LCUpdateChecker.dylib.bak"];
+    NSError *e=nil;
+    [fm removeItemAtPath:tmp error:nil];
+    if(![data writeToFile:tmp options:0 error:&e]){
+        if(errMsg)*errMsg=[NSString stringWithFormat:@"写入临时文件失败：%@",e.localizedDescription?:@"未知错误"];
+        return NO;
+    }
+    NSFileHandle *fh=[NSFileHandle fileHandleForUpdatingAtPath:tmp];
+    if(fh){@try{[fh synchronizeFile];}@catch(NSException *ex){} [fh closeFile];}
+    // 权限：沿用旧文件权限，无旧文件用 0644
+    struct stat st;
+    mode_t mode=(stat(target.fileSystemRepresentation,&st)==0)?(st.st_mode&0777):0644;
+    chmod(tmp.fileSystemRepresentation,mode);
+    BOOL hadOld=[fm fileExistsAtPath:target];
+    [fm removeItemAtPath:bak error:nil];
+    if(hadOld&&![fm copyItemAtPath:target toPath:bak error:&e]){
+        [fm removeItemAtPath:tmp error:nil];
+        if(errMsg)*errMsg=[NSString stringWithFormat:@"备份旧版失败：%@",e.localizedDescription?:@"未知错误"];
+        return NO;
+    }
+    if(rename(tmp.fileSystemRepresentation,target.fileSystemRepresentation)!=0){
+        int en=errno;
+        [fm removeItemAtPath:tmp error:nil];
+        [fm removeItemAtPath:bak error:nil]; // rename 失败时旧文件原样未动，无需回滚
+        if(errMsg)*errMsg=[NSString stringWithFormat:@"自动替换失败（%s）",strerror(en)];
+        return NO;
+    }
+    unsigned long long sz=[[fm attributesOfItemAtPath:target error:nil][NSFileSize] unsignedLongLongValue];
+    if(sz!=data.length){ // 校验不过：用备份回滚
+        if(hadOld)rename(bak.fileSystemRepresentation,target.fileSystemRepresentation);
+        else[fm removeItemAtPath:target error:nil];
+        if(errMsg)*errMsg=@"替换后校验失败，已回滚旧版";
+        return NO;
+    }
+    [fm removeItemAtPath:bak error:nil];
+    return YES;
+}
+// 清理旧版本带版本号的下载残留（LCUpdateChecker-x.y.z.dylib），只留固定文件名
+static void CleanupVersionedSelfDownloads(void){
+    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    if(!docs.length)return;
+    NSFileManager *fm=NSFileManager.defaultManager;
+    for(NSString *name in [fm contentsOfDirectoryAtPath:docs error:nil]?:@[]){
+        if([name hasPrefix:@"LCUpdateChecker-"]&&[name.lowercaseString hasSuffix:@".dylib"])
+            [fm removeItemAtPath:[docs stringByAppendingPathComponent:name] error:nil];
+    }
 }
 static void DownloadSelfUpdate(void){
     NSString *urlStr=SafeString(gSelfDownloadURL);
@@ -466,7 +585,7 @@ static void DownloadSelfUpdate(void){
     req.timeoutInterval=60;
     [req setValue:@"LCUpdateChecker" forHTTPHeaderField:@"User-Agent"];
     [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
-        BOOL ok=NO; NSString *saved=nil,*msg=nil;
+        BOOL ok=NO,replaced=NO; NSString *saved=nil,*msg=nil;
         NSInteger code=[resp isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)resp).statusCode:0;
         if(err)msg=err.localizedDescription;
         else if(code>=400)msg=[NSString stringWithFormat:@"下载失败 HTTP %ld",(long)code];
@@ -478,20 +597,34 @@ static void DownloadSelfUpdate(void){
                 ||(b[0]==0xca&&b[1]==0xfe&&b[2]==0xba&&b[3]==0xbe);
             if(!macho)msg=@"下载内容不是 Mach-O 动态库";
             else{
-                NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
-                NSString *name=[NSString stringWithFormat:@"LCUpdateChecker-%@.dylib",gSelfLatestVersion?:@"new"];
-                saved=docs?[docs stringByAppendingPathComponent:name]:nil;
-                NSError *we=nil;
-                ok=saved&&[data writeToFile:saved options:NSDataWritingAtomic error:&we];
-                if(!ok)msg=we.localizedDescription?:@"写入失败";
-                else{if(msg)msg=nil;}
+                // 固定文件名 LCUpdateChecker.dylib，下载后直接自动覆盖 Tweaks 里的旧版
+                NSString *target=SelfDylibTargetPath();
+                NSString *replaceErr=nil;
+                if(target.length&&AtomicReplaceSelfDylib(data,target,&replaceErr)){
+                    ok=YES; replaced=YES; saved=target; msg=nil;
+                    CleanupVersionedSelfDownloads();
+                }else{
+                    // 自动替换失败才兜底：固定文件名存 Documents，提示手动替换并说明原因
+                    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+                    saved=docs?[docs stringByAppendingPathComponent:@"LCUpdateChecker.dylib"]:nil;
+                    NSError *we=nil;
+                    ok=saved&&[data writeToFile:saved options:NSDataWritingAtomic error:&we];
+                    if(ok)msg=replaceErr?:@"未能定位 Tweaks 文件夹";
+                    else msg=we.localizedDescription?:replaceErr?:@"写入失败";
+                }
             }
         }
-        LCUC_LOG(@"self update download ok=%d %@",ok,saved?:msg?:@"-");
+        LCUC_LOG(@"self update download ok=%d replaced=%d %@ %@",ok,replaced,saved?:@"-",msg?:@"");
         dispatch_async(dispatch_get_main_queue(),^{
-            if(ok){
+            if(ok&&replaced){
+                UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"本体更新完成"
+                    message:[NSString stringWithFormat:@"已自动替换为 v%@（LCUpdateChecker.dylib）。\n\n请在 LiveContainer 里点几下签名，然后重启 LiveContainer 生效。",gSelfLatestVersion?:@""]
+                    preferredStyle:UIAlertControllerStyleAlert];
+                [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                [TopVC() presentViewController:ac animated:YES completion:nil];
+            }else if(ok){
                 UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"新版本已下载"
-                    message:[NSString stringWithFormat:@"已保存为 %@（LiveContainer 的 Documents 目录）。\n\n请用「文件」App 把它替换 Tweaks 文件夹里的 LCUpdateChecker.dylib，然后重启 LiveContainer。",saved.lastPathComponent]
+                    message:[NSString stringWithFormat:@"自动替换没成功（%@），已保存为 LCUpdateChecker.dylib（LiveContainer 的 Documents 目录）。\n\n请用「文件」App 把它替换 Tweaks 文件夹里的 LCUpdateChecker.dylib，签名后重启 LiveContainer。",msg?:@"未知原因"]
                     preferredStyle:UIAlertControllerStyleAlert];
                 [ac addAction:[UIAlertAction actionWithTitle:@"复制路径" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
                     UIPasteboard.generalPasteboard.string=saved;}]];
@@ -898,6 +1031,13 @@ static void LoadCache(void){
 static NSDate *gLastRevalidate;
 static BOOL RevalidateUpdatesAgainstInstalled(NSString *reason,BOOL post){
     if(!gUpdates.count)return NO;
+    // 文件系统扫描不占主线程：启动/回前台/安装后调用都转后台，校验完主线程刷 UI
+    if(NSThread.isMainThread){
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+            @try{RevalidateUpdatesAgainstInstalled(reason,post);}
+            @catch(NSException *e){LCUC_LOG(@"revalidate exception: %@",e);} });
+        return NO;
+    }
     gLastRevalidate=NSDate.date;
     NSMutableDictionary<NSString*,NSString*> *verByBid=[NSMutableDictionary dictionary];
     for(NSDictionary *a in InstalledAppsImpl(NO)){
@@ -1077,11 +1217,21 @@ static void CheckUpdates(BOOL force,NSString *source,void(^done)(void)){
     gChecking=YES;
     dispatch_async(dispatch_get_main_queue(),^{
         [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];});
-    @try{CheckUpdatesImpl(force,source,^{ gChecking=NO;
-        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];
-        if(done)done();
-        if(gPendingForce){gPendingForce=NO; CheckUpdates(YES,@"手动",nil);} });}
-    @catch(NSException *e){gChecking=NO;LCUC_LOG(@"CheckUpdates exception: %@",e);SetProgress(@"检测异常，看诊断");if(done)done();}
+    // 检测全程后台队列：已安装扫描/本地 IPA 解析/源拉取都是同步重活，
+    // 旧版在主线程跑，启动后约 4 秒起冻住界面约 5 秒，设置页首开跟着卡。
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+      @try{CheckUpdatesImpl(force,source,^{
+        dispatch_async(dispatch_get_main_queue(),^{
+            gChecking=NO;
+            [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];
+            if(done)done();
+            if(gPendingForce){gPendingForce=NO; CheckUpdates(YES,@"手动",nil);}
+        });});}
+      @catch(NSException *e){
+        dispatch_async(dispatch_get_main_queue(),^{
+            gChecking=NO;LCUC_LOG(@"CheckUpdates exception: %@",e);
+            SetProgress(@"检测异常，看诊断");if(done)done();});}
+    });
 }
 // ---------- 内嵌详情 + 直接下载安装（不跳 Web） ----------
 // 交给 LC 安装：下载到 Documents/LCUCDownloads 后 openURL livecontainer://install?url=file://…
@@ -1152,7 +1302,7 @@ static NSString *DownloadPathForUpdate(LCUCUpdate *up){
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"取消" style:UIBarButtonItemStylePlain target:self action:@selector(cancel)];
     self.statusLabel=[UILabel new];
     self.statusLabel.numberOfLines=0; self.statusLabel.textAlignment=NSTextAlignmentCenter;
-    self.statusLabel.font=[UIFont systemFontOfSize:15];
+    self.statusLabel.font=[UIFont systemFontOfSize:14];
     self.statusLabel.textColor=UIColor.labelColor;
     self.statusLabel.translatesAutoresizingMaskIntoConstraints=NO;
     [self.view addSubview:self.statusLabel];
@@ -1314,7 +1464,7 @@ static void StartUpdateDownload(LCUCUpdate *up){
     card.translatesAutoresizingMaskIntoConstraints=NO;
     [self.view addSubview:card];
     UILabel *ver=[UILabel new]; ver.translatesAutoresizingMaskIntoConstraints=NO;
-    ver.font=[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    ver.font=[UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
     ver.text=[NSString stringWithFormat:@"%@  →  %@",LiveLocalVersion(self.update),self.update.latestVersion];
     UILabel *src=[UILabel new]; src.translatesAutoresizingMaskIntoConstraints=NO;
     src.font=[UIFont systemFontOfSize:13]; src.textColor=UIColor.secondaryLabelColor;
@@ -1322,7 +1472,7 @@ static void StartUpdateDownload(LCUCUpdate *up){
     [card addSubview:ver]; [card addSubview:src];
     UITextView *tv=[UITextView new];
     tv.translatesAutoresizingMaskIntoConstraints=NO;
-    tv.editable=NO; tv.font=[UIFont systemFontOfSize:15];
+    tv.editable=NO; tv.font=[UIFont systemFontOfSize:14];
     tv.textColor=UIColor.labelColor; tv.backgroundColor=UIColor.clearColor;
     tv.textContainerInset=UIEdgeInsetsMake(4,0,24,0);
     tv.text=self.update.notes.length?self.update.notes:@"（源 / Release 未提供更新说明）";
@@ -1657,7 +1807,10 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
 @implementation LCUCBindingVC
 - (instancetype)init{ return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad{ [super viewDidLoad]; self.title=@"GitHub 绑定";
-    self.tableView.backgroundColor=UIColor.systemGroupedBackgroundColor; }
+    self.tableView.backgroundColor=UIColor.systemGroupedBackgroundColor;
+    if(@available(iOS 15.0,*))self.tableView.sectionHeaderTopPadding=0; }
+- (CGFloat)tableView:(UITableView*)t heightForFooterInSection:(NSInteger)s{ return 2; }
+- (UIView*)tableView:(UITableView*)t viewForFooterInSection:(NSInteger)s{ return [UIView new]; }
 - (NSDictionary*)bindings{ return SafeDict([UD() objectForKey:kBindings]); }
 - (NSDictionary*)candidates{ return SafeDict([UD() objectForKey:kCandidates]); }
 - (NSArray*)bindingKeys{ return [self.bindings.allKeys sortedArrayUsingSelector:@selector(compare:)]; }
@@ -1790,10 +1943,13 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
 - (instancetype)init{ return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad{
     [super viewDidLoad]; self.title=@"LCUpdateChecker";
-    self.tableView.backgroundColor=UIColor.systemGroupedBackgroundColor;
-    self.tableView.rowHeight=54;
+    self.tableView.backgroundColor=[UIColor colorWithDynamicProvider:^UIColor*(UITraitCollection *tr){
+        return tr.userInterfaceStyle==UIUserInterfaceStyleDark?UIColor.systemGroupedBackgroundColor:[UIColor colorWithWhite:0.965 alpha:1];}];
+    self.tableView.rowHeight=46;
     self.tableView.separatorInset=UIEdgeInsetsMake(0,16,0,16);
-    self.tableView.sectionHeaderTopPadding=18;
+    if(@available(iOS 15.0,*))self.tableView.sectionHeaderTopPadding=0;
+    self.tableView.estimatedSectionHeaderHeight=52;
+    self.tableView.estimatedSectionFooterHeight=2;
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:@"LCUCUpdatesChanged" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(progressChanged) name:@"LCUCProgressChanged" object:nil];
@@ -1861,10 +2017,17 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
 - (void)close{[self dismissViewControllerAnimated:YES completion:nil];}
 - (void)reload{[self.tableView reloadData];}
 - (NSArray*)sectionItems{
-    // 设置项逻辑分组：常用 / 可更新 / 检测 / GitHub / 悬浮卡通 / 通知 / 诊断与关于
+    // 设置项逻辑分组：常用 / 可更新 / 检测 / GitHub / 设置 UI / 通知 / 诊断与关于
     // 数字为旧行号 id（cell/点击逻辑按 id 分发），100+ 为状态行
+    // 设置 UI 只显示当前触发方式的设置，切换方式动态刷新本组，避免全部堆出来迷糊
+    NSArray *ui;
+    switch(TriggerType()){
+        case 0: case 1: ui=@[@1,@2]; break;                 // 多指点按/长按：只有指数
+        case 2: ui=@[@1]; break;                            // 摇一摇：无多余项
+        default: ui=@[@1,@16,@17,@18,@19,@20,@21]; break;   // 悬浮按钮：形象与靠边参数
+    }
     return @[@[@0,@15],@[],@[@3,@4,@5,@23,@8,@11,@10],@[@6,@7,@9],
-             @[@1,@2,@16,@17,@18,@19,@20,@21],@[@12,@13],@[@14,@22,@100,@101,@102,@103]];
+             ui,@[@12,@13],@[@14,@22,@100,@101,@102,@103]];
 }
 - (NSInteger)itemForIndexPath:(NSIndexPath*)ip{
     if(ip.section==1)return -1;
@@ -1875,29 +2038,34 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     return s==1?MAX((NSInteger)gUpdates.count,1):(NSInteger)[self.sectionItems[s] count];
 }
 - (UIView*)tableView:(UITableView*)t viewForHeaderInSection:(NSInteger)s{
-    NSArray *titles=@[@"常用",@"可更新",@"检测",@"GitHub",@"悬浮卡通",@"通知",@"诊断与关于"];
+    NSArray *titles=@[@"常用",@"可更新",@"检测",@"GitHub",@"设置 UI",@"通知",@"诊断与关于"];
     NSArray *descs=@[@"启用检测与手动立即检测。",@"有新版的 App，点按查看与更新。",
         @"检测频率、范围与来源，同类项都在这里。",@"Token 额度与仓库绑定。",
-        @"触发方式与卡通形象、靠边参数。",@"更新提醒与权限。",@"诊断日志、本体更新与状态。"];
+        @"打开设置的方式，只显示当前方式的设置。",@"更新提醒与权限。",@"诊断日志、本体更新与状态。"];
     UIView *v=[UIView new]; v.backgroundColor=UIColor.clearColor;
     UILabel *ti=[UILabel new]; ti.translatesAutoresizingMaskIntoConstraints=NO;
-    ti.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    ti.font=[UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
     ti.textColor=UIColor.secondaryLabelColor; ti.text=titles[s];
     UILabel *de=[UILabel new]; de.translatesAutoresizingMaskIntoConstraints=NO;
-    de.font=[UIFont systemFontOfSize:13]; de.textColor=UIColor.tertiaryLabelColor;
+    de.font=[UIFont systemFontOfSize:12]; de.textColor=UIColor.tertiaryLabelColor;
     de.numberOfLines=0; de.text=descs[s];
     [v addSubview:ti]; [v addSubview:de];
     [NSLayoutConstraint activateConstraints:@[
         [ti.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:20],
         [ti.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-20],
-        [ti.topAnchor constraintEqualToAnchor:v.topAnchor constant:14],
+        [ti.topAnchor constraintEqualToAnchor:v.topAnchor constant:(s==0?6:15)],
+        [ti.heightAnchor constraintEqualToConstant:16],
         [de.leadingAnchor constraintEqualToAnchor:ti.leadingAnchor],
         [de.trailingAnchor constraintEqualToAnchor:ti.trailingAnchor],
-        [de.topAnchor constraintEqualToAnchor:ti.bottomAnchor constant:3],
-        [de.bottomAnchor constraintEqualToAnchor:v.bottomAnchor constant:-8]]];
+        [de.topAnchor constraintEqualToAnchor:ti.bottomAnchor constant:2],
+        [de.heightAnchor constraintEqualToConstant:15],
+        [de.bottomAnchor constraintEqualToAnchor:v.bottomAnchor constant:-4]]];
     return v;
 }
-- (CGFloat)tableView:(UITableView*)t heightForHeaderInSection:(NSInteger)s{ return 58; }
+// 分组间距实测：footer 2 + 标题上方 15 = 卡片到下一标题空白 17pt，标题区 52pt 紧凑贴卡
+- (CGFloat)tableView:(UITableView*)t heightForHeaderInSection:(NSInteger)s{ return s==0?43:52; }
+- (CGFloat)tableView:(UITableView*)t heightForFooterInSection:(NSInteger)s{ return 2; }
+- (UIView*)tableView:(UITableView*)t viewForFooterInSection:(NSInteger)s{ return [UIView new]; }
 - (UITableViewCell*)tableView:(UITableView*)t cellForRowAtIndexPath:(NSIndexPath*)ip{
     NSInteger item=[self itemForIndexPath:ip];
     if(item>=18&&item<=20)return [self sliderCellForRow:item table:t];
@@ -1905,8 +2073,8 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     c.accessoryView=nil; c.accessoryType=UITableViewCellAccessoryNone; c.detailTextLabel.text=nil;
     c.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
     c.textLabel.textAlignment=NSTextAlignmentLeft;
-    c.textLabel.textColor=UIColor.labelColor; c.textLabel.font=[UIFont systemFontOfSize:16];
-    c.detailTextLabel.font=[UIFont systemFontOfSize:14]; c.detailTextLabel.textColor=UIColor.secondaryLabelColor;
+    c.textLabel.textColor=UIColor.labelColor; c.textLabel.font=[UIFont systemFontOfSize:15];
+    c.detailTextLabel.font=[UIFont systemFontOfSize:13]; c.detailTextLabel.textColor=UIColor.secondaryLabelColor;
     c.selectionStyle=UITableViewCellSelectionStyleDefault;
     if(item>=0&&item<100){
         NSArray *titles=@[@"启用更新检测",@"触发方式",@"触发指数",@"检测间隔",@"检测范围",@"本地检测（IPA/本地源）",@"GitHub Token",@"验证 Token / 额度",@"源管理",@"GitHub 绑定",@"忽略列表",@"红点样式",@"更新通知",@"测试通知",@"诊断信息",@"立即检测",@"悬浮按钮形象",@"自定义形象地址",@"悬浮按钮大小",@"靠边透明度",@"靠边隐藏延迟",@"悬浮按钮说明",@"检查本体更新",@"内置大源聚合"];
@@ -1921,7 +2089,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
             [sg addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
             c.accessoryView=sg; c.selectionStyle=UITableViewCellSelectionStyleNone;}
         if(item==5){UISwitch *sw=[UISwitch new];sw.on=LocalCheckOn();[sw addTarget:self action:@selector(toggleLocal:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
-        if(item==6)c.detailTextLabel.text=KeychainGet(@"github-token").length?@"已填写":@"未填写";
+        if(item==6)c.detailTextLabel.text=[UD() boolForKey:@"LCUC.tokenSet"]?@"已填写":@"未填写"; // 不在 cell 同步读钥匙串（首开慢），填写/清除时维护标记
         if(item==7)c.detailTextLabel.text=SafeString([UD() objectForKey:kTokenInfo])?:@"未验证";
         if(item==8)c.detailTextLabel.text=[NSString stringWithFormat:@"额外%lu 停用%lu",(unsigned long)[SafeArray([UD() objectForKey:kExtraSources]) count],(unsigned long)[SafeArray([UD() objectForKey:kDisabledSources]) count]];
         if(item==9){NSDictionary *b=SafeDict([UD() objectForKey:kBindings]);NSDictionary *cd=SafeDict([UD() objectForKey:kCandidates]);
@@ -1936,7 +2104,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
         if(item==13)c.detailTextLabel.text=self.notifStatus?:@"查询中…";
         if(item==16)c.detailTextLabel.text=FloatStyleName(FloatStyle());
         if(item==17){NSString *u=SafeString([UD() objectForKey:kFloatCustomURL]);
-            c.detailTextLabel.text=u.length?(FloatCustomImage()?@"已缓存":@"已填，未缓存"):@"未填写";}
+            c.detailTextLabel.text=u.length?([NSFileManager.defaultManager fileExistsAtPath:FloatCustomCachePath()?:@""]?@"已缓存":@"已填，未缓存"):@"未填写";} // 只查文件存在，不同步解码图片
         if(item==18)c.detailTextLabel.text=[NSString stringWithFormat:@"%ld",(long)FloatSize()];
         if(item==19)c.detailTextLabel.text=[NSString stringWithFormat:@"%ld%%",(long)lround(FloatDockAlpha()*100)];
         if(item==20)c.detailTextLabel.text=FloatDockDelay()<=0?@"永不靠边":[NSString stringWithFormat:@"%ld 秒",(long)FloatDockDelay()];
@@ -1952,7 +2120,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
         }
         if([@[@1,@2,@3,@6,@7,@8,@9,@10,@13,@14,@16,@17,@21,@22] containsObject:@(item)])
             c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
-        if(item==15)c.textLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+        if(item==15)c.textLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
     }else if(ip.section==1){
         if(!gUpdates.count){c.textLabel.text=@"暂无更新";c.textLabel.textColor=UIColor.secondaryLabelColor;
             c.textLabel.textAlignment=NSTextAlignmentCenter;c.selectionStyle=UITableViewCellSelectionStyleNone;}
@@ -1961,9 +2129,9 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
             c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
             c.detailTextLabel.text=[NSString stringWithFormat:@"%@ → %@",up.localVersion,up.latestVersion];}
     }else if(item>=100){
-        c.textLabel.font=[UIFont systemFontOfSize:13];c.textLabel.textColor=UIColor.secondaryLabelColor;
+        c.textLabel.font=[UIFont systemFontOfSize:12];c.textLabel.textColor=UIColor.secondaryLabelColor;
         c.selectionStyle=UITableViewCellSelectionStyleNone;
-        NSDateFormatter *df=[NSDateFormatter new]; df.dateFormat=@"MM-dd HH:mm";
+        static NSDateFormatter *df; static dispatch_once_t dfOnce; dispatch_once(&dfOnce,^{df=[NSDateFormatter new];df.dateFormat=@"MM-dd HH:mm";});
         NSTimeInterval lastAuto=[UD() doubleForKey:kLastAutoCheck];
         NSTimeInterval lastAny=[UD() doubleForKey:kLastCheck];
         if(item==100){
@@ -2110,7 +2278,12 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
                ||[key isEqualToString:kFloatStyle]||[key isEqualToString:kFloatSize]
                ||[key isEqualToString:kFloatAlpha]||[key isEqualToString:kFloatDockDelay])
                 [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
-            [self reload];
+            if([key isEqualToString:kTriggerType]){
+                // 切换触发方式只刷「设置 UI」组，行增减带动画，一眼看清当前方式的设置
+                @try{[self.tableView reloadSections:[NSIndexSet indexSetWithIndex:4]
+                    withRowAnimation:UITableViewRowAnimationAutomatic];}
+                @catch(NSException *e){[self reload];}
+            }else [self reload];
             // 改间隔立即按新间隔判定一次：已到期就自动检，未到期日志记下次时间
             if([key isEqualToString:kInterval])CheckUpdates(NO,@"间隔变更",^{ [self reload]; });
             }]];
@@ -2219,16 +2392,18 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     [self presentViewController:ac animated:YES completion:nil];
 }
 - (void)presentSelfUpdateAlert{
+    NSString *notes=CleanReleaseNotes(gSelfNotes,700);
     UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"LCUpdateChecker 有新版本"
-        message:[NSString stringWithFormat:@"当前 %@ → 最新 %@\n\n下载新 dylib 后，替换 LiveContainer Tweaks 文件夹里的 LCUpdateChecker.dylib，并重新启动 LiveContainer 生效。",LCUC_VERSION,gSelfLatestVersion]
+        message:[NSString stringWithFormat:@"当前 %@ → 最新 %@\n\n更新内容：\n%@\n\n点「下载并自动替换」后会自动覆盖 Tweaks 文件夹里的 LCUpdateChecker.dylib，你只需再点几下签名、重启 LiveContainer 生效。",
+            LCUC_VERSION,gSelfLatestVersion,notes?:@"（Release 未提供更新说明）"]
         preferredStyle:UIAlertControllerStyleAlert];
-    if(gSelfDownloadURL.length)[ac addAction:[UIAlertAction actionWithTitle:@"下载新 dylib" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+    if(gSelfDownloadURL.length)[ac addAction:[UIAlertAction actionWithTitle:@"下载并自动替换" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
         DownloadSelfUpdate();}]];
     else if(gSelfReleaseURL.length)[ac addAction:[UIAlertAction actionWithTitle:@"打开 Release" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
         [UIApplication.sharedApplication openURL:[NSURL URLWithString:gSelfReleaseURL] options:@{} completionHandler:nil];}]];
     [ac addAction:[UIAlertAction actionWithTitle:@"查看更新说明" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
         UIAlertController *d=[UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"v%@ 更新说明",gSelfLatestVersion]
-            message:gSelfNotes.length?gSelfNotes:@"（Release 未提供更新说明）" preferredStyle:UIAlertControllerStyleAlert];
+            message:CleanReleaseNotes(gSelfNotes,0)?:@"（Release 未提供更新说明）" preferredStyle:UIAlertControllerStyleAlert];
         [d addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
         [self presentViewController:d animated:YES completion:nil];}]];
     [ac addAction:[UIAlertAction actionWithTitle:@"重新检查" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
@@ -2319,10 +2494,10 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
             tf.placeholder=@"ghp_… / github_pat_…"; tf.secureTextEntry=YES;
             tf.text=KeychainGet(@"github-token");}];
         [ac addAction:[UIAlertAction actionWithTitle:@"保存并验证" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
-            KeychainSet(@"github-token",[ac.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]);
+            NSString *_tk=[ac.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];KeychainSet(@"github-token",_tk);[UD() setBool:_tk.length>0 forKey:@"LCUC.tokenSet"];
             [self reload];[self validateToken];}]];
         [ac addAction:[UIAlertAction actionWithTitle:@"清除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
-            KeychainSet(@"github-token",nil);[UD() removeObjectForKey:kTokenInfo];[self reload];}]];
+            KeychainSet(@"github-token",nil);[UD() setBool:NO forKey:@"LCUC.tokenSet"];[UD() removeObjectForKey:kTokenInfo];[self reload];}]];
         [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
         [self presentViewController:ac animated:YES completion:nil];
     }
@@ -2926,6 +3101,7 @@ __attribute__((constructor)) static void LCUCInit(void){
             [UD() setObject:cd forKey:kCandidates];
             LCUC_LOG(@"upgraded to 0.3.6: guard+empty candidates cleared");
         }
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{ if(KeychainGet(@"github-token").length)[UD() setBool:YES forKey:@"LCUC.tokenSet"]; });
         @try{LoadCache();}@catch(NSException *e){LCUC_LOG(@"LoadCache exception: %@",e);gUpdates=[NSMutableDictionary dictionary];}
         if(!gUpdates)gUpdates=[NSMutableDictionary dictionary];
         @try{RevalidateUpdatesAgainstInstalled(@"启动",NO);} @catch(NSException *e){LCUC_LOG(@"startup revalidate exception: %@",e);}
@@ -2940,9 +3116,11 @@ __attribute__((constructor)) static void LCUCInit(void){
                 if(n>0){
                     Class *buf=(__unsafe_unretained Class*)malloc(sizeof(Class)*n);
                     if(buf){objc_getClassList(buf,n);
+                        // C 字符串后缀比较，不给上万个类逐个建 NSString（首载卡顿）
+                        const char *suffix="LCAppBannerRootView"; size_t sl=strlen(suffix);
                         for(int i=0;i<n;i++){
-                            NSString *cn=NSStringFromClass(buf[i]);
-                            if([cn hasSuffix:@"LCAppBannerRootView"]){banner=buf[i];break;}
+                            const char *cn=class_getName(buf[i]); size_t cl=strlen(cn);
+                            if(cl>=sl&&strcmp(cn+cl-sl,suffix)==0){banner=buf[i];break;}
                         }
                         free(buf);
                     }
