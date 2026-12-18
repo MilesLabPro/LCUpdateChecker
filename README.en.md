@@ -32,12 +32,24 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
   - **Installed source URLs**: reads the AltSource JSON files added in LiveContainer and matches versions by exact `bundleId`;
   - **Global GitHub**: searches GitHub Releases by app name and filters candidates strictly before matching repositories;
   - **Local IPA and local source JSON**: compares versions using local IPA files or local source JSON files.
+- **Enhanced detection (0.4.3)**:
+  - **Exact bundleId reverse lookup on GitHub**: searches repository descriptions with the real `bundleId` first, then falls back to progressively broader name queries, so apps with Chinese names can also be matched;
+  - **Repository extraction from bundle metadata**: extracts `owner/repo` from link fields in `Info.plist` / `LCAppInfo.plist`; a clear in-bundle link is bound automatically as a high-confidence match;
+  - **Five built-in source aggregation**: adds SideStore Community, AltGallery, CyPwn, Quantum Source++, and WuXu by default; can be disabled in Settings;
+  - **Confidence tiers**: a top candidate scoring ≥100 and leading the runner-up by ≥25 is auto-bound and checked in the same run; the rest stay pending confirmation to prevent same-name mismatches.
 - **Strict GitHub candidate filtering**: a candidate must match the app name, show iOS signals, and provide an installable asset (IPA / TIPA, etc.) in its Release, reducing false matches from apps with the same name.
 - **Candidate binding management**: confirm candidates one by one, bind the best candidate for all pending apps, bind manually with `owner/repo` or a repository URL, unbind a single app, or clear all bindings and re-match.
 - **Optional GitHub Token**: you can supply your own token, stored in the local Keychain, with token validation and remaining-quota lookup. Anonymous quota is used when no token is set.
 - **Automatic checks**: intervals of 1 / 3 / 6 / 12 / 24 hours or manual only; checks run on launch, when returning to the foreground, and on scheduled wakeups (limited by iOS; no persistent background execution).
 - **Progress and result summary**: an immediate check shows live progress, then summarizes updatable apps, pending candidates, elapsed time, and errors.
-- **Result caching**: detection results and candidates are cached locally so the last results survive restarts.
+- **Result cache and invalidation**: detection results and candidates are cached locally; after overwriting an app with a newer version, the tweak validates the installed version, immediately clears stale update prompts and badges, and shows the live version in details.
+
+### Cache Invalidation Fixes (0.4.3)
+
+- After installing a new version over an old one, launch, list refresh, and badge redraw validate the installed version; when the local version is ≥ the cached `latestVersion`, the update entry and red dot / badge are removed immediately.
+- Update details and the badge menu read the live local version instead of a stale cached version.
+- Fixed the new-version pill rendering `vv1.3.4` when `latestVersion` already includes a `v` prefix.
+- If a brief stale item remains after overwriting an app, restart LiveContainer or tap “Check Now” once to refresh.
 
 ### Badges and Update Actions
 
@@ -121,6 +133,8 @@ The default trigger is the **cartoon floating button**; tap it to open Settings.
 
 The “Local detection (IPA / local source)” switch is independent and enables local IPA and local source JSON checks.
 
+“Built-in source aggregation” is enabled by default and adds SideStore Community, AltGallery, CyPwn, Quantum Source++, and WuXu, matching strictly by `bundleId`. Turn it off at the bottom of Settings if not needed.
+
 ### 3. Create and Enter a GitHub Token
 
 Without a token, the anonymous quota is about 60 requests/hour. Supplying your own token raises the free quota to **5,000 requests/hour** (the GitHub Search API has a separate per-minute limit).
@@ -145,7 +159,7 @@ The token is stored only in the local Keychain and is used only for GitHub API r
 
 ### 5. GitHub Candidates and Bindings
 
-GitHub search can return apps with the same name, so only repositories that pass “name match + iOS signal + Release with an installable asset” are listed as candidates:
+GitHub search can return apps with the same name. In 0.4.3 the tweak first performs an exact `bundleId` reverse lookup and extracts repository links from `Info.plist` / `LCAppInfo.plist`; candidates are ranked by confidence: high-confidence matches are auto-bound and checked in the same run, while low-confidence ones stay pending. The candidate list keeps only repositories that pass strict “name match + iOS signal + Release with an installable asset” filtering:
 
 - Open Settings → “GitHub Bindings” and review candidates (repository name, stars, latest version, description). Tap the correct repository to bind it and re-check.
 - **Bind Best Candidates for All**: binds the best strictly filtered candidate for every pending app.
@@ -215,6 +229,7 @@ In Settings → “Floating Button Style”, choose a built-in character or ente
 | Dockside Hide Delay | 0–15 second slider |
 | Floating Button Help | Explains floating button interactions and parameters |
 | Check Tweak Update | Checks for and downloads a new version of the tweak itself |
+| Built-in Source Aggregation | Enabled by default; aggregates SideStore Community / AltGallery / CyPwn / Quantum Source++ / WuXu, can be disabled |
 
 ## FAQ
 
@@ -252,6 +267,10 @@ Open Settings → “GitHub Bindings”:
 - Confirm the device has enough free storage;
 - “Downloaded content is not a valid IPA” usually means the source URL is stale or returned a web page / error page; re-check or bind manually;
 - Installation is handled by LiveContainer. If LiveContainer does not show the install prompt, check that LiveContainer is running normally and supports `livecontainer://install`.
+
+### Updates or a red badge still show after overwriting with a new version. What should I do?
+
+0.4.3 fixes cache invalidation: after installing a new version, the tweak validates the installed version and immediately clears stale update prompts and badges. If a brief stale item remains, restart LiveContainer or tap “Check Now”; if it still persists, check “Diagnostics” to see which local version was read.
 
 ### Why is the red badge / icon badge missing?
 
