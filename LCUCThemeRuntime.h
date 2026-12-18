@@ -12,11 +12,44 @@ static inline double LCUCNowMs(void) {
     return CACurrentMediaTime() * 1000.0;
 }
 
-static inline LCUCThemeCacheStore *LCUCSharedThemeStore(void) {
-    static LCUCThemeCacheStore *s;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ s = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:nil]; });
-    return s;
+static NSString *const kLCUCThemeCacheFolder = @"LCUC.theme.cacheFolder";
+static NSString *const kLCUCActivityFrequencyKey = @"LCUC.theme.activityFrequency";
+static LCUCThemeCacheStore *LCUCThemeStore;
+static void LCUCNotifyThemeCacheFallback(void);
+
+static BOOL LCUCSetThemeCacheFolder(NSString *name) {
+    name = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([name isEqualToString:@"LCUCAnimCache"]) name = @"";
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *path = LCUCThemeCachePath(docs, name.length ? name : @"LCUCAnimCache", YES);
+    if (!path) return NO;
+    @synchronized (LCUCThemeCacheStore.class) {
+        if (name.length) [NSUserDefaults.standardUserDefaults setObject:name forKey:kLCUCThemeCacheFolder];
+        else [NSUserDefaults.standardUserDefaults removeObjectForKey:kLCUCThemeCacheFolder];
+        LCUCThemeStore = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:path];
+    }
+    return YES;
+}
+
+static LCUCThemeCacheStore *LCUCSharedThemeStore(void) {
+    @synchronized (LCUCThemeCacheStore.class) {
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        NSString *name = [defaults stringForKey:kLCUCThemeCacheFolder];
+        if (name.length) {
+            NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+            NSString *path = LCUCThemeCachePath(docs, name, NO);
+            if (path) {
+                if (![LCUCThemeStore.animCacheRootDir isEqualToString:path])
+                    LCUCThemeStore = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:path];
+                return LCUCThemeStore;
+            }
+            [defaults removeObjectForKey:kLCUCThemeCacheFolder];
+            LCUCThemeStore = nil;
+            dispatch_async(dispatch_get_main_queue(), ^{ LCUCNotifyThemeCacheFallback(); });
+        }
+        if (!LCUCThemeStore) LCUCThemeStore = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:nil];
+        return LCUCThemeStore;
+    }
 }
 
 // 仅当样式为 8、显式选择了完整主题模式、主题通过许可门控、且本地核心缓存已就绪时，主题控制器才接管悬浮按钮；
@@ -53,6 +86,7 @@ static inline BOOL LCUCThemePeriodicPeekOn(void) {
     BOOL _hasAnyUpdateDot;
     BOOL _urgentRedGlow;
     LCUCThemeSnapshot *_activeSnapshot;
+    LCUCThemeCacheStore *_activeStore;
     LCUCThemeStateMachine *_stateMachine;
     LCUCThemeDisplayDecision *_lastDecision;
     BOOL _isControllingButton;
@@ -96,7 +130,7 @@ static inline BOOL LCUCThemePeriodicPeekOn(void) {
 
 @interface LCUCThemeRuntimeController (LCUCRenderAndGesture)
 - (void)_applyDecision:(LCUCThemeDisplayDecision *)dec;
-- (BOOL)handleTapReturningShouldOpenSettings:(BOOL *)outOpenSettings;
+- (void)handleTapReaction:(NSString *)name openSettings:(dispatch_block_t)openSettings;
 - (void)handleHoldPressBegan;
 - (void)handleHoldPressEnded;
 - (void)handlePan:(UIPanGestureRecognizer *)gr inWindow:(UIWindow *)w clampYBlock:(CGFloat (^)(CGFloat y, CGFloat h))clampY;
@@ -142,18 +176,22 @@ static inline BOOL LCUCThemePeriodicPeekOn(void) {
         _stateMachine = nil;
         return NO;
     }
-    NSString *activeVer = [LCUCSharedThemeStore() activeVersionForThemeId:tid];
-    if (_activeSnapshot && [_activeSnapshot.themeId isEqualToString:tid] &&
-        (!activeVer.length || [_activeSnapshot.version isEqualToString:activeVer])) {
+    LCUCThemeCacheStore *store = LCUCSharedThemeStore();
+    NSString *activeVer = [store activeVersionForThemeId:tid];
+    if (_activeStore == store && [_activeSnapshot.themeId isEqualToString:tid] &&
+        [_activeSnapshot.version isEqualToString:activeVer]) {
         return YES;
     }
-    LCUCThemeSnapshot *snap = [LCUCSharedThemeStore() loadInstalledSnapshotForThemeId:tid error:nil];
+    LCUCThemeSnapshot *snap = [store loadInstalledSnapshotForThemeId:tid error:NULL];
     if (!snap) {
         _activeSnapshot = nil;
         _stateMachine = nil;
         return NO;
     }
+    _activeStore = store;
     _activeSnapshot = snap;
+    _currentClipFile = nil;
+    [_knownClipDurationsMs removeAllObjects];
     double now = LCUCNowMs();
     if (_stateMachine) {
         [_stateMachine replaceSnapshot:snap nowMs:now];
@@ -164,7 +202,7 @@ static inline BOOL LCUCThemePeriodicPeekOn(void) {
     _stateMachine.assetReadyLookup = ^BOOL(NSString *fn) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self || !self->_activeSnapshot) return NO;
-        return [LCUCSharedThemeStore() isAssetReady:fn
+        return [self->_activeStore isAssetReady:fn
                                             themeId:self->_activeSnapshot.themeId
                                             version:self->_activeSnapshot.version];
     };
@@ -174,7 +212,7 @@ static inline BOOL LCUCThemePeriodicPeekOn(void) {
         NSNumber *hit = self->_knownClipDurationsMs[fn];
         if (hit) return hit.doubleValue;
         if (!self->_activeSnapshot) return 0.0;
-        NSString *p = [LCUCSharedThemeStore() assetPathForFile:fn
+        NSString *p = [self->_activeStore assetPathForFile:fn
                                                        themeId:self->_activeSnapshot.themeId
                                                        version:self->_activeSnapshot.version];
         if (!p || ![NSFileManager.defaultManager fileExistsAtPath:p]) return 0.0;
@@ -210,6 +248,7 @@ static inline BOOL LCUCThemePeriodicPeekOn(void) {
 
 - (void)detachFromButton {
     _isControllingButton = NO;
+    _activeStore = nil;
     [_deadlineTimer invalidate]; _deadlineTimer = nil;
     [_frameLink invalidate]; _frameLink = nil;
     _currentClip = nil;
@@ -247,6 +286,7 @@ static inline BOOL LCUCThemePeriodicPeekOn(void) {
         _stateMachine.screenScale = w.screen.scale > 0 ? w.screen.scale : UIScreen.mainScreen.scale;
     }
     _stateMachine.periodicPeekEnabled = LCUCThemePeriodicPeekOn();
+    [_stateMachine setActivityFrequency:[NSUserDefaults.standardUserDefaults stringForKey:kLCUCActivityFrequencyKey] ?: @"high"];
 }
 
 - (void)syncParametersWithFloatSize:(CGFloat)sz

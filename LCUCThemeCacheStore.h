@@ -1,6 +1,20 @@
 #pragma once
 #import "LCUCThemeRollingClip.h"
 
+static NSString *LCUCThemeCachePath(NSString *documents, NSString *name, BOOL create) {
+    if (!documents.length || !name.length || [name hasPrefix:@"."] || [name containsString:@"/"] ||
+        [name containsString:@"\\"] || [name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+        [name.lowercaseString isEqualToString:@"lcucthemeslocal"] ||
+        [name.lowercaseString isEqualToString:@"lcucwhalecache"]) return nil;
+    NSString *path = [documents stringByAppendingPathComponent:name];
+    NSFileManager *manager = NSFileManager.defaultManager;
+    if (create && ![manager createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:NULL]) return nil;
+    if (![[manager attributesOfItemAtPath:path error:NULL].fileType isEqualToString:NSFileTypeDirectory] ||
+        ![manager isReadableFileAtPath:path] || ![manager isWritableFileAtPath:path]) return nil;
+    return path;
+}
+#include <stdio.h>
+
 // ---------- 版本化主题缓存与按需下载管理器（文档 2.5 第 1–4 条） ----------
 // 目录结构（与旧 Documents/LCUCAnimCache/<project>/*.mp4|*.apng 及 3-item AnimLRU 完全隔离）：
 // Documents/LCUCAnimCache/<whale|hash>/themes/<themeId>/<version>/
@@ -20,6 +34,7 @@
 @property unsigned long long simulatedFreeDiskBytes; // 0 表示读取真实文件系统剩余空间
 
 - (instancetype)initWithAnimCacheRootDir:(NSString *)rootDir;
+- (BOOL)hasLocalTheme:(NSString *)themeId;
 
 - (NSString *)themesRootForThemeId:(NSString *)themeId;
 - (NSString *)versionDirForThemeId:(NSString *)themeId version:(NSString *)version;
@@ -40,6 +55,7 @@
 @end
 
 @interface LCUCThemeCacheStore (LCUCTransfer)
+- (BOOL)importLocalFolder:(NSURL *)folder error:(NSString **)error;
 - (void)bootstrapTheme:(NSString *)themeId
               progress:(void (^)(NSString *stage, NSInteger doneCount, NSInteger totalCount))progress
             completion:(void (^)(LCUCThemeSnapshot *snapshot, NSString *errorMsg))completion;
@@ -69,6 +85,24 @@
         _session = [NSURLSession sessionWithConfiguration:cfg];
     }
     return self;
+}
+
+- (NSString *)_localDirectory:(NSString *)themeId {
+    if (![themeId isEqualToString:kLCUCThemeIdWhale] || !LCUCThemeIsPermitted(themeId)) return nil;
+    NSString *root = [_animCacheRootDir.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"LCUCThemesLocal"];
+    return [root stringByAppendingPathComponent:themeId];
+}
+
+- (BOOL)hasLocalTheme:(NSString *)themeId {
+    NSString *dir = [self _localDirectory:themeId];
+    NSFileManager *manager = NSFileManager.defaultManager;
+    return dir && [[manager attributesOfItemAtPath:dir error:NULL].fileType isEqual:NSFileTypeDirectory] &&
+           [[manager attributesOfItemAtPath:dir.stringByDeletingLastPathComponent error:NULL].fileType isEqual:NSFileTypeDirectory];
+}
+
+- (NSString *)_installedDirectory:(NSString *)themeId version:(NSString *)version {
+    NSString *online = [self versionDirForThemeId:themeId version:version];
+    return online && [self hasLocalTheme:themeId] ? [self _localDirectory:themeId] : online;
 }
 
 - (NSString *)_projectKeyForThemeId:(NSString *)themeId {
@@ -112,6 +146,10 @@
 
 - (NSString *)activeVersionForThemeId:(NSString *)themeId {
     if (!LCUCThemeIsPermitted(themeId)) return nil;
+    if ([self hasLocalTheme:themeId]) {
+        NSString *path = [[self _localDirectory:themeId] stringByAppendingPathComponent:@"version"];
+        return [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    }
     id v = [self _readVersionIndexForThemeId:themeId][@"active"];
     return [v isKindOfClass:NSString.class] && [(NSString *)v length] ? v : nil;
 }
@@ -124,7 +162,7 @@
 
 - (NSString *)versionDirForThemeId:(NSString *)themeId version:(NSString *)version {
     if (!LCUCThemeIsPermitted(themeId) || !version.length) return nil;
-    if ([version containsString:@"/"] || [version containsString:@".."]) return nil;
+    if ([version hasPrefix:@"."] || [version containsString:@"/"] || [version containsString:@".."]) return nil;
     NSString *root = [self themesRootForThemeId:themeId];
     return root ? [root stringByAppendingPathComponent:version] : nil;
 }
@@ -133,7 +171,7 @@
     if (!LCUCThemeIsPermitted(themeId)) return nil;
     NSString *ext = LCUCThemeExpectedExtension(themeId);
     if (!LCUCThemeIsSafeAssetFileName(fileName, ext)) return nil;
-    NSString *vdir = [self versionDirForThemeId:themeId version:version];
+    NSString *vdir = [self _installedDirectory:themeId version:version];
     return vdir ? [[vdir stringByAppendingPathComponent:@"assets"] stringByAppendingPathComponent:fileName] : nil;
 }
 
@@ -141,19 +179,19 @@
     NSString *p = [self assetPathForFile:fileName themeId:themeId version:version];
     if (!p) return NO;
     NSDictionary *a = [NSFileManager.defaultManager attributesOfItemAtPath:p error:nil];
-    return a && [a[NSFileSize] unsignedLongLongValue] >= 24;
+    return [a[NSFileType] isEqual:NSFileTypeRegular] && [a[NSFileSize] unsignedLongLongValue] >= 24;
 }
 
 - (NSString *)licenseTextForThemeId:(NSString *)themeId version:(NSString *)version {
     if (!LCUCThemeIsPermitted(themeId)) return nil;
-    NSString *vdir = [self versionDirForThemeId:themeId version:(version ?: [self activeVersionForThemeId:themeId])];
+    NSString *vdir = [self _installedDirectory:themeId version:(version ?: [self activeVersionForThemeId:themeId])];
     if (!vdir) return nil;
     return [NSString stringWithContentsOfFile:[vdir stringByAppendingPathComponent:@"LICENSE"]
                                      encoding:NSUTF8StringEncoding error:nil];
 }
 
 - (unsigned long long)cachedBytesForThemeId:(NSString *)themeId {
-    NSString *root = [self themesRootForThemeId:themeId];
+    NSString *root = [self hasLocalTheme:themeId] ? [self _localDirectory:themeId] : [self themesRootForThemeId:themeId];
     if (!root) return 0;
     unsigned long long total = 0;
     NSDirectoryEnumerator *en = [NSFileManager.defaultManager enumeratorAtPath:root];
@@ -182,18 +220,19 @@
         if (outError) *outError = @"主题未获授权，禁止读取缓存";
         return nil;
     }
-    NSArray<NSString *> *candidates = @[
+    BOOL local = [self hasLocalTheme:themeId];
+    NSArray<NSString *> *candidates = local ? @[[self activeVersionForThemeId:themeId] ?: @""] : @[
         [self activeVersionForThemeId:themeId] ?: @"",
         [self previousVersionForThemeId:themeId] ?: @""
     ];
     for (NSString *ver in candidates) {
         if (!ver.length) continue;
-        NSString *vdir = [self versionDirForThemeId:themeId version:ver];
+        NSString *vdir = [self _installedDirectory:themeId version:ver];
         NSData *json = vdir ? [NSData dataWithContentsOfFile:[vdir stringByAppendingPathComponent:@"theme.json"]] : nil;
         if (!json.length) continue;
         NSString *err = nil;
         LCUCThemeSnapshot *snap = [LCUCThemeSnapshot snapshotWithThemeId:themeId jsonData:json error:&err];
-        if (!snap) continue;
+        if (![snap.version isEqualToString:ver]) continue;
         // 核验核心待机文件存在性
         NSString *idle = [snap primaryFileForState:@"idle" mini:NO];
         NSString *mIdle = [snap primaryFileForState:@"mini-idle" mini:YES];

@@ -60,6 +60,8 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 
 @interface LCUCThemeStateMachine : NSObject {
     double _lastInteractMs, _dockDeadlineMs, _stageMoveStartMs, _stageMoveEndMs, _clipEndMs;
+    NSString *_activityFrequency, *_visualFile, *_requestedFile;
+    double _activityAtMs, _activityAfterPeekMs, _visualEndMs, _reactionDurationMs;
     double _minDisplayUntilMs, _autoReturnAtMs, _sleepStageEndMs, _periodicPeekAtMs, _dockDelayMs;
     BOOL _periodicPeekActive, _inBackground, _peekWasSleeping, _peekClipFinished;
     BOOL _hasPendingBatch, _pendingHasNew, _pendingHadError, _onLeft, _holdingPeek, _hasErrorHint, _periodicPeekEnabled;
@@ -99,6 +101,8 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 
 - (instancetype)initWithSnapshot:(LCUCThemeSnapshot *)snapshot nowMs:(double)nowMs;
 - (void)replaceSnapshot:(LCUCThemeSnapshot *)snapshot nowMs:(double)nowMs;
+- (void)setActivityFrequency:(NSString *)frequency;
+- (NSTimeInterval)playReaction:(NSString *)name;
 
 // 交互事件
 - (LCUCThemeDisplayDecision *)beginDragOnLeft:(BOOL)onLeft nowMs:(double)nowMs;
@@ -123,6 +127,7 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 @end
 
 @interface LCUCThemeStateMachine (LCUCTimeline)
+- (double)_activityDelayMsFirst:(BOOL)first;
 - (LCUCThemeDisplayDecision *)currentDecisionAtMs:(double)nowMs;
 - (LCUCThemeDisplayDecision *)advanceToMs:(double)nowMs;
 - (LCUCThemeDisplayDecision *)setChecking:(BOOL)checking nowMs:(double)nowMs;
@@ -153,6 +158,8 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
         _dockAlpha = 0.35;
         _dockDelayMs = 3000.0;
         _periodicPeekEnabled = NO;
+        _activityFrequency = @"high";
+        if (snapshot.activityStates.count) _activityAtMs = nowMs + [self _activityDelayMsFirst:YES];
         _lastInteractMs = nowMs;
         [self _scheduleDockFromMs:nowMs];
     }
@@ -161,18 +168,55 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 
 - (void)_bumpGeneration {
     _generation++;
+    _visualFile = nil;
+    _activityAtMs = _visualEndMs = _reactionDurationMs = 0;
+    _requestedFile = nil;
+}
+
+- (void)setActivityFrequency:(NSString *)frequency {
+    if (![@[@"low", @"medium", @"high"] containsObject:frequency]) frequency = @"high";
+    if ([_activityFrequency isEqualToString:frequency]) return;
+    _activityFrequency = [frequency copy];
+    _activityAtMs = _activityAfterPeekMs = 0;
+}
+
+- (NSTimeInterval)playReaction:(NSString *)name {
+    if (_inBackground || _positionStage != LCUCThemePosExpanded ||
+        _taskKind != LCUCThemeTaskIdle || _sleepStage != LCUCThemeSleepAwake ||
+        !name.length || [name isEqualToString:@"drag"]) return 0;
+    NSArray *files = _snapshot.reactionFiles[name];
+    if (!files.count) return 0;
+    [self _bumpGeneration];
+    _visualFile = files[arc4random_uniform((uint32_t)files.count)];
+    NSString *candidate = _onLeft ? (_snapshot.mirroredFiles[_visualFile] ?: _visualFile) : _visualFile;
+    if (_assetReadyLookup && !_assetReadyLookup(candidate)) {
+        _requestedFile = _visualFile;
+        _visualFile = nil;
+        return 0;
+    }
+    _reactionDurationMs = _snapshot.reactionDurationsMs[name].doubleValue;
+    if (_reactionDurationMs <= 0) {
+        _reactionDurationMs = [self _clipOneShotDurationMsForFile:candidate fallbackMs:3000];
+    }
+    return _reactionDurationMs / 1000.0;
 }
 
 - (void)replaceSnapshot:(LCUCThemeSnapshot *)snapshot nowMs:(double)nowMs {
     if (!snapshot) return;
     _snapshot = snapshot;
     [self _bumpGeneration];
+    _lastInteractMs = nowMs;
     _stageMoveStartMs = 0; _stageMoveEndMs = 0; _clipEndMs = 0;
     _minDisplayUntilMs = 0; _autoReturnAtMs = 0; _sleepStageEndMs = 0;
-    _holdingPeek = NO; _periodicPeekActive = NO;
+    _holdingPeek = NO;
+    [self _cancelPeekTimers];
+    _sleepStage = LCUCThemeSleepAwake;
+    _hasErrorHint = NO;
+    if (_taskKind != LCUCThemeTaskChecking) _taskKind = LCUCThemeTaskIdle;
     if ([self _isMiniPosition]) _positionStage = LCUCThemePosDocked;
-    else if (_positionStage != LCUCThemePosDragging) _positionStage = LCUCThemePosExpanded;
+    else _positionStage = LCUCThemePosExpanded;
     [self _scheduleDockFromMs:nowMs];
+    [self _consumePendingBatchIfReadyAtMs:nowMs];
 }
 
 - (BOOL)_isMiniPosition {
@@ -217,6 +261,7 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 }
 
 - (void)_cancelPeekTimers {
+    _activityAfterPeekMs = 0;
     _stageMoveStartMs = 0;
     _stageMoveEndMs = 0;
     _clipEndMs = 0;
@@ -321,6 +366,7 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
     if ([self _isMiniPosition] || _positionStage == LCUCThemePosCrabwalk) {
         return [self expandFromMiniAtMs:nowMs];
     }
+    [self _bumpGeneration];
     [self _wakeIfSleepingAtMs:nowMs playWake:NO];
     [self _scheduleDockFromMs:nowMs];
     if (outOpenSettings) *outOpenSettings = YES;
@@ -385,6 +431,11 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 }
 
 - (LCUCThemeDisplayDecision *)beginHoldPeekAtMs:(double)nowMs {
+    if (_positionStage == LCUCThemePosExpanded && _visualFile) {
+        [self _bumpGeneration];
+        _lastInteractMs = nowMs;
+        [self _scheduleDockFromMs:nowMs];
+    }
     // 仅在贴边态允许触发探头（展开态不触发探头）
     if (![self _isMiniPosition] || _positionStage == LCUCThemePosEnteringMini) {
         return [self currentDecisionAtMs:nowMs];
@@ -450,7 +501,7 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
     _periodicPeekActive = NO;
     _clipEndMs = 0;
     _peekClipFinished = NO;
-    if (!_peekWasSleeping) _lastInteractMs = nowMs;
+    if (!_peekWasSleeping && !_activityAfterPeekMs) _lastInteractMs = nowMs;
 
     if (wasWaiting) {
         // 375ms 延迟前提前松开：取消等待，尚未探出，直接回 Docked，不再探出（文档 2.4 & 3.1 步骤 4）

@@ -31,6 +31,10 @@ static NSData *SyntheticWhaleJSON(void) {
         @"states": @{
             @"idle": @[@"whale-chan-idle.webp"],
             @"working": @[@"whale-chan-working.webp"],
+            @"thinking": @[@"thinking.webp"],
+            @"sweeping": @[@"sweeping.webp"],
+            @"juggling": @[@"juggling.webp"],
+            @"carrying": @[@"carrying.webp"],
             @"attention": @[@"whale-chan-done.webp"],
             @"notification": @[@"whale-chan-notify.webp"],
             @"error": @[@"whale-chan-error.webp"],
@@ -41,7 +45,12 @@ static NSData *SyntheticWhaleJSON(void) {
             @"waking": @[@"whale-chan-sleep-cloud-to-idle.webp"],
             @"roam": @[@"whale-chan-bus.webp"]
         },
-        @"reactions": @{@"drag": @{@"file": @"whale-chan-drag.webp"}},
+        @"reactions": @{
+            @"drag": @{@"file": @"whale-chan-drag.webp"},
+            @"clickLeft": @{@"file": @"poke.webp", @"duration": @5042},
+            @"clickRight": @{@"file": @"right.webp", @"duration": @3200},
+            @"double": @{@"files": @[@"double.webp"], @"duration": @4000}
+        },
         @"hitBoxes": @{
             @"default": @{@"x": @255, @"y": @106, @"w": @475, @"h": @724},
             @"sleeping": @{@"x": @166, @"y": @196, @"w": @669, @"h": @536}
@@ -160,6 +169,139 @@ static NSData *SyntheticHashJSON(void) {
     return [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
 }
 
+static LCUCThemeSnapshot *ActivitySnapshot(NSDictionary *root) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
+    return [LCUCThemeSnapshot snapshotWithThemeId:kLCUCThemeIdWhale jsonData:data error:nil];
+}
+
+static void TestActivities(LCUCThemeSnapshot *whale) {
+    NSArray *expected = @[@"working", @"thinking", @"sweeping", @"juggling", @"carrying", @"attention"];
+    CHECK([[NSSet setWithArray:whale.activityStates] isEqual:[NSSet setWithArray:expected]], "Only decorative states");
+    NSArray *mini = @[@"mini-working", @"mini-happy"];
+    CHECK([[NSSet setWithArray:whale.miniActivityStates] isEqual:[NSSet setWithArray:mini]], "Safe mini pool");
+    CHECK([[whale allReferencedFiles] containsObject:@"double.webp"], "Double is importable");
+    NSArray *prefetch = [whale prefetchFilesForLeftSide:YES];
+    CHECK(![prefetch containsObject:@"thinking.webp"] && ![prefetch containsObject:@"poke.webp"], "Lazy assets");
+    CHECK([whale prefetchFilesForLeftSide:NO].count == whale.coreBootstrapFiles.count, "Only bootstrap assets are prefetched");
+    LCUCThemeStateMachine *periodic = [[LCUCThemeStateMachine alloc] initWithSnapshot:whale nowMs:0];
+    periodic.periodicPeekEnabled = YES;
+    [periodic enterMiniNowAtMs:1 skipCrabwalk:YES];
+    LCUCThemeDisplayDecision *step = [periodic advanceToMs:1300];
+    NSString *restingFile = step.actualFile;
+    BOOL sawActivity = NO;
+    for (NSInteger index = 0; index < 50 && step.nextDeadlineMs > 0 && step.nextDeadlineMs < 24000; index++) {
+        step = [periodic advanceToMs:step.nextDeadlineMs];
+        if (step.positionStage == LCUCThemePosDocked && ![step.actualFile isEqual:restingFile]) sawActivity = YES;
+    }
+    CHECK(sawActivity, "Automatic peeks must not starve mini activities");
+
+    NSMutableDictionary *root = [NSJSONSerialization JSONObjectWithData:SyntheticWhaleJSON()
+        options:NSJSONReadingMutableContainers error:nil];
+    root[@"timings"][@"mouseIdleTimeout"] = @0;
+    root[@"timings"][@"mouseSleepTimeout"] = @0;
+    root[@"timings"][@"autoReturn"][@"sweeping"] = @298150;
+    root[@"states"] = @{@"idle": @[@"idle.webp"], @"sweeping": @[@"sweeping.webp"]};
+    root[@"mirroredFiles"][@"sweeping.webp"] = @"left.webp";
+    LCUCThemeSnapshot *single = ActivitySnapshot(root);
+    root[@"reactions"][@"double"][@"files"] = @[@"../escape.webp"];
+    CHECK(!ActivitySnapshot(root), "Reject unsafe reaction array");
+    root[@"reactions"][@"double"][@"files"] = @[@"double.webp"];
+    root[@"reactions"][@"double"][@"duration"] = @(-1);
+    CHECK(!ActivitySnapshot(root), "Reject negative reaction duration");
+
+    NSDictionary *ranges = @{@"low": @[@30,@45,@120,@180], @"medium": @[@20,@30,@60,@100],
+                             @"high": @[@12,@18,@30,@50]};
+    for (NSString *frequency in ranges) {
+        NSArray<NSNumber *> *range = ranges[frequency];
+        LCUCThemeStateMachine *machine = [[LCUCThemeStateMachine alloc] initWithSnapshot:single nowMs:0];
+        machine.dockDelayMs = 0;
+        [machine setActivityFrequency:frequency];
+        double first = [machine currentDecisionAtMs:0].nextDeadlineMs;
+        CHECK(first >= range[0].doubleValue * 1000 && first < range[1].doubleValue * 1000, "First interval");
+        LCUCThemeDisplayDecision *beat = [machine advanceToMs:first];
+        CHECK([beat.logicalState isEqual:@"idle"] && beat.taskKind == LCUCThemeTaskIdle &&
+              [beat.actualFile isEqual:@"sweeping.webp"], "Decorative overlay only");
+        CHECK(beat.nextDeadlineMs == first + 8000, "Clamp long compaction hold");
+        [machine setActivityFrequency:frequency];
+        LCUCThemeDisplayDecision *rest = [machine advanceToMs:beat.nextDeadlineMs];
+        double repeat = rest.nextDeadlineMs - beat.nextDeadlineMs;
+        CHECK([rest.actualFile isEqual:@"idle.webp"] && repeat >= range[2].doubleValue * 1000 &&
+              repeat < range[3].doubleValue * 1000, "Repeat interval");
+        [machine advanceToMs:rest.nextDeadlineMs];
+        CHECK([[machine beginDragOnLeft:YES nowMs:rest.nextDeadlineMs + 1].actualFile isEqual:@"whale-chan-drag.webp"],
+              "Drag interrupts beat");
+    }
+
+    LCUCThemeStateMachine *machine = [[LCUCThemeStateMachine alloc] initWithSnapshot:single nowMs:0];
+    machine.dockDelayMs = 0;
+    machine.assetReadyLookup = ^BOOL(NSString *file) { return [file isEqual:@"idle.webp"]; };
+    LCUCThemeDisplayDecision *rest = [machine endDragToLeft:YES alreadyNearEdge:NO nowMs:0];
+    CHECK(rest.nextDeadlineMs >= 12000 && rest.nextDeadlineMs < 18000, "Default high");
+    LCUCThemeDisplayDecision *miss = [machine advanceToMs:rest.nextDeadlineMs];
+    CHECK(miss.usedFallbackAsset && [miss.originalFile isEqual:@"sweeping.webp"] &&
+          [miss.actualFile isEqual:@"idle.webp"] && miss.onLeft, "Request missing mirrored beat via fallback");
+    machine.assetReadyLookup = nil;
+    CHECK([[machine currentDecisionAtMs:rest.nextDeadlineMs + 1].actualFile isEqual:@"idle.webp"], "No late replay");
+    CHECK([[machine advanceToMs:miss.nextDeadlineMs].actualFile isEqual:@"left.webp"], "Retry mirrored beat");
+
+    machine = [[LCUCThemeStateMachine alloc] initWithSnapshot:whale nowMs:0];
+    machine.dockDelayMs = 0;
+    [machine advanceToMs:19999];
+    CHECK([machine advanceToMs:20000].sleepStage == LCUCThemeSleepYawning, "Sleep preempts decorative activity");
+    CHECK([machine playReaction:@"double"] == 0, "No reaction over sleep");
+    BOOL open = NO;
+    [machine tapAtMs:21000 didOpenSettings:&open];
+    machine.dockDelayMs = 3000;
+    CHECK(open && [machine playReaction:@"clickLeft"] == 5.042, "Tap wakes then reacts in seconds");
+    LCUCThemeDisplayDecision *poke = [machine currentDecisionAtMs:21000];
+    CHECK([poke.actualFile isEqual:@"poke.webp"] && poke.nextDeadlineMs == 26042, "Dock waits for poke");
+    CHECK([machine playReaction:@"double"] == 4 && [[machine currentDecisionAtMs:21100].actualFile isEqual:@"double.webp"],
+          "Double replaces poke");
+    CHECK([[machine setChecking:YES nowMs:21200].logicalState isEqual:@"working"] &&
+          [machine playReaction:@"clickRight"] == 0, "Real check wins");
+    [machine setChecking:NO nowMs:21300];
+    CHECK([machine playReaction:@"clickRight"] == 3.2, "Right click duration");
+    [machine currentDecisionAtMs:21300];
+    CHECK([[machine noteCheckBatch:77 hasNewUpdates:YES hadError:NO stillChecking:NO nowMs:21400].logicalState
+           isEqual:@"notification"], "Notification interrupts reaction");
+
+    machine = [[LCUCThemeStateMachine alloc] initWithSnapshot:whale nowMs:0];
+    machine.assetReadyLookup = ^BOOL(NSString *file) { return ![file isEqual:@"poke.webp"]; };
+    CHECK([machine playReaction:@"clickLeft"] == 0, "Missing reaction does not delay settings");
+    miss = [machine currentDecisionAtMs:0];
+    CHECK(miss.usedFallbackAsset && [miss.originalFile isEqual:@"poke.webp"], "Request missing poke");
+    [machine enterMiniNowAtMs:1 skipCrabwalk:YES];
+    rest = [machine advanceToMs:1300];
+    LCUCThemeDisplayDecision *beat = [machine advanceToMs:rest.nextDeadlineMs];
+    CHECK([beat.logicalState isEqual:@"mini-idle"] && ![beat.actualFile isEqual:rest.actualFile] &&
+          beat.targetCenterX == rest.targetCenterX, "Docked visual preserves geometry");
+    CHECK([[machine beginHoldPeekAtMs:rest.nextDeadlineMs + 1].logicalState isEqual:@"mini-peek"], "Peek wins");
+
+    machine = [[LCUCThemeStateMachine alloc] initWithSnapshot:whale nowMs:0];
+    machine.dockDelayMs = 0;
+    [machine playReaction:@"double"];
+    CHECK([[machine currentDecisionAtMs:100].actualFile isEqual:@"double.webp"], "Start at first decision");
+    CHECK([[machine advanceToMs:4100].actualFile isEqual:@"whale-chan-idle.webp"], "Reaction ends at duration");
+    [machine playReaction:@"clickLeft"];
+    [machine currentDecisionAtMs:4200];
+    CHECK([machine enterBackgroundAtMs:4300].nextDeadlineMs == 0, "Background cancels reaction");
+    CHECK([[machine enterForegroundAtMs:4400 isChecking:NO].actualFile isEqual:@"whale-chan-idle.webp"],
+          "Foreground does not replay poke");
+    [machine playReaction:@"clickRight"];
+    [machine currentDecisionAtMs:4500];
+    [machine replaceSnapshot:single nowMs:4600];
+    CHECK([[machine currentDecisionAtMs:4600].actualFile isEqual:@"idle.webp"], "Snapshot cancels old reaction");
+    [machine noteCheckBatch:78 hasNewUpdates:YES hadError:NO stillChecking:NO nowMs:4700];
+    [machine replaceSnapshot:whale nowMs:4800];
+    CHECK(machine.lastConsumedBatchId == 78 && machine.taskKind == LCUCThemeTaskIdle,
+          "Switching storage clears transient feedback without replaying an old batch");
+    rest = [machine currentDecisionAtMs:4800];
+    beat = [machine advanceToMs:rest.nextDeadlineMs];
+    CHECK(![beat.actualFile isEqual:rest.actualFile] &&
+          [[machine beginHoldPeekAtMs:rest.nextDeadlineMs + 1].actualFile isEqual:rest.actualFile],
+          "Pressing the expanded pet interrupts idle activity");
+}
+
 int main(void) {
     @autoreleasepool {
         // 1. 许可门控基线：默认关闭 Hash，拦截快照加载与下载源查询
@@ -183,6 +325,7 @@ int main(void) {
                                                                     error:&err];
         CHECK(whale != nil, "Whale snapshot parse failed: %s", err.UTF8String ?: "");
         CHECK(whale.miniStates.count == 11, "Whale must have 11 mini states");
+        TestActivities(whale);
         CHECK(whale.sleepPeekSpec.hasDelayMs && whale.sleepPeekSpec.delayMs == 0.0, "Explicit 0ms delay preserved");
         CHECK([whale.mirroredFiles[@"whale-chan-mini-sleep-idle.webp"] isEqualToString:@"whale-chan-mini-sleep-left.webp"],
               "Whale non-suffix sleep mirror mapping preserved");
@@ -261,9 +404,9 @@ int main(void) {
 
         // 4. 镜像变体与热区投影（文档 2.3）
         BOOL fb = NO;
-        NSString *resRight = LCUCThemeResolveAssetFile(whale, @"whale-chan-mini-sleep-idle.webp", NO, YES, ^BOOL(NSString *f){ return YES; }, &fb);
+        NSString *resRight = LCUCThemeResolveAssetFile(whale, @"whale-chan-mini-sleep-idle.webp", NO, YES, ^BOOL(NSString *file){ return file.length > 0; }, &fb);
         CHECK([resRight isEqualToString:@"whale-chan-mini-sleep-idle.webp"] && !fb, "Right side uses original file");
-        NSString *resLeftReady = LCUCThemeResolveAssetFile(whale, @"whale-chan-mini-sleep-idle.webp", YES, YES, ^BOOL(NSString *f){ return YES; }, &fb);
+        NSString *resLeftReady = LCUCThemeResolveAssetFile(whale, @"whale-chan-mini-sleep-idle.webp", YES, YES, ^BOOL(NSString *file){ return file.length > 0; }, &fb);
         CHECK([resLeftReady isEqualToString:@"whale-chan-mini-sleep-left.webp"] && !fb, "Left side uses mirrored variant when ready");
         NSString *resLeftUnready = LCUCThemeResolveAssetFile(whale, @"whale-chan-mini-sleep-idle.webp", YES, YES, ^BOOL(NSString *f){
             return ![f isEqualToString:@"whale-chan-mini-sleep-left.webp"];
@@ -288,7 +431,7 @@ int main(void) {
         sm.windowBounds = winBounds;
         sm.leftEdge = 0; sm.rightEdge = 390; sm.screenScale = 3.0;
         sm.dockDelayMs = 3000.0;
-        sm.clipDurationMsLookup = ^double(NSString *f) { return 1000.0; };
+        sm.clipDurationMsLookup = ^double(NSString *file) { return file.length ? 1000.0 : 0.0; };
 
         // 自动靠边入边 -> 播完 mini-enter 落稳 Docked
         LCUCThemeDisplayDecision *dec = [sm advanceToMs:4000.0];
@@ -311,7 +454,7 @@ int main(void) {
         // (b) 鲸鱼按住满 375ms 移动、500ms 到位、1292ms 切 mini-peek-hold，释放才收回（100 轮往返无累积误差）
         for (int round = 0; round < 20; round++) {
             double t0 = 10000.0 + round * 3000.0;
-            dec = [sm beginHoldPeekAtMs:t0];
+            [sm beginHoldPeekAtMs:t0];
             dec = [sm advanceToMs:t0 + 375.0];
             CHECK(dec.positionStage == LCUCThemePosPeekingOut, "Start moving at 375ms");
             CHECK_NEAR(dec.targetCenterX, 382.3333, 0.4, "Target peek center");
@@ -349,19 +492,19 @@ int main(void) {
         CHECK(dec.positionStage == LCUCThemePosPeekHolding && [dec.logicalState isEqualToString:@"mini-idle"],
               "Hash falls back to mini-idle after 1 round while keeping peek X");
         CHECK_NEAR(dec.targetCenterX, 360.0, 0.01, "Hash keeps peek X while holding");
-        dec = [hsm endHoldPeekAtMs:5600.0];
+        [hsm endHoldPeekAtMs:5600.0];
         dec = [hsm advanceToMs:5800.0];
         CHECK_NEAR(dec.targetCenterX, 385.0, 0.01, "Hash retracts to 385");
 
         // Hash 贴边满 60s 入睡 -> 睡眠探头保持 mini-sleep 仅平移 -> 松开仍为睡眠态
-        dec = [hsm advanceToMs:66000.0]; // 进 mini-enter-sleep
+        [hsm advanceToMs:66000.0];
         dec = [hsm advanceToMs:67500.0]; // 进 mini-sleep
         CHECK(dec.sleepStage == LCUCThemeSleepSleeping && [dec.logicalState isEqualToString:@"mini-sleep"], "Hash mini-sleep");
-        dec = [hsm beginHoldPeekAtMs:68000.0];
+        [hsm beginHoldPeekAtMs:68000.0];
         dec = [hsm advanceToMs:68200.0];
         CHECK([dec.logicalState isEqualToString:@"mini-sleep"] && fabs(dec.targetCenterX - 360.0) < 0.01,
               "Hash sleep peek only translates while keeping mini-sleep");
-        dec = [hsm endHoldPeekAtMs:68500.0];
+        [hsm endHoldPeekAtMs:68500.0];
         dec = [hsm advanceToMs:68700.0];
         CHECK(dec.sleepStage == LCUCThemeSleepSleeping && [dec.logicalState isEqualToString:@"mini-sleep"],
               "Releasing sleep peek returns to sleep base without waking");
@@ -381,10 +524,9 @@ int main(void) {
               "Error batch plays mini-alert with error indicator, NOT mini-happy");
 
         // 同一批次 101 重复通知：去重忽略
-        NSUInteger genBefore = dec.generation;
         dec = [sm advanceToMs:85000.0]; // 3583ms 后回 mini-idle
         CHECK([dec.logicalState isEqualToString:@"mini-idle"], "Auto-return after 3583ms");
-        genBefore = dec.generation;
+        NSUInteger genBefore = dec.generation;
         dec = [sm noteCheckBatch:101 hasNewUpdates:NO hadError:NO stillChecking:NO nowMs:85100.0];
         CHECK(dec.generation == genBefore && [dec.logicalState isEqualToString:@"mini-idle"],
               "Duplicate batchId 101 must NOT replay");

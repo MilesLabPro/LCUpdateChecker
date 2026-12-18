@@ -76,6 +76,91 @@ static void PumpMainLoopMs(int ms) {
     }
 }
 
+static void TestLocalImport(NSString *sandbox, NSData *webp) {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    CHECK(!LCUCThemeCachePath(sandbox, @"MyCache", NO), "Missing persisted folder signals fallback");
+    NSString *custom = LCUCThemeCachePath(sandbox, @"MyCache", YES);
+    CHECK([custom isEqual:[sandbox stringByAppendingPathComponent:@"MyCache"]], "Custom cache inside Documents");
+    CHECK([LCUCThemeCachePath(sandbox, @"MyCache", NO) isEqual:custom], "Reuse custom cache");
+    for (NSString *invalid in @[@"../Cache", @"a/b", @"LCUCThemesLocal", @".", @"LCUCWhaleCache"])
+        CHECK(!LCUCThemeCachePath(sandbox, invalid, YES), "Reject unsafe or reserved path");
+    [manager createSymbolicLinkAtPath:[sandbox stringByAppendingPathComponent:@"Alias"] withDestinationPath:custom error:NULL];
+    CHECK(!LCUCThemeCachePath(sandbox, @"Alias", NO), "Symlink cache root signals fallback");
+    NSString *source = [sandbox stringByAppendingPathComponent:@"Selected"];
+    NSURL *folder = [NSURL fileURLWithPath:source isDirectory:YES];
+    NSString *assets = [source stringByAppendingPathComponent:@"assets"];
+    NSString *manifest = [source stringByAppendingPathComponent:@"theme.json"];
+    NSString *idle = [assets stringByAppendingPathComponent:@"idle.webp"];
+    [manager createDirectoryAtPath:assets withIntermediateDirectories:YES attributes:nil error:NULL];
+    for (NSString *file in @[@"idle.webp", @"mini.webp", @"poke.webp"])
+        [webp writeToFile:[assets stringByAppendingPathComponent:file] atomically:YES];
+    [@"local license" writeToFile:[source stringByAppendingPathComponent:@"LICENSE"]
+                      atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    NSMutableDictionary *json = [@{
+        @"schemaVersion": @1, @"name": @{@"en": @"Whale-chan"}, @"version": @"2.0",
+        @"author": @"rullerzhou", @"license": @"CC BY-NC-SA 4.0",
+        @"viewBox": @{@"x": @0, @"y": @0, @"width": @100, @"height": @100},
+        @"states": @{@"idle": @[@"idle.webp"]},
+        @"miniMode": @{@"supported": @YES, @"offsetRatio": @0.45,
+                       @"states": @{@"mini-idle": @[@"mini.webp"]}}
+    } mutableCopy];
+    void (^save)(void) = ^{
+        [[NSJSONSerialization dataWithJSONObject:json options:0 error:NULL] writeToFile:manifest atomically:YES];
+    };
+    NSString *theme = kLCUCThemeIdWhale;
+    LCUCThemeCacheStore *store = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:
+                                 [sandbox stringByAppendingPathComponent:@"Cache"]];
+    NSString *failure = nil;
+    json[@"id"] = kLCUCThemeIdHash;
+    save();
+    CHECK(![store importLocalFolder:folder error:&failure] && ![store hasLocalTheme:kLCUCThemeIdHash],
+          "Explicit Hash ID blocked despite Whale name");
+    [json removeObjectForKey:@"id"];
+    save();
+    CHECK([store importLocalFolder:folder error:&failure], "Import local Whale: %s", failure.UTF8String);
+    json[@"version"] = @"2.1";
+    save();
+    CHECK([store importLocalFolder:folder error:&failure], "Atomic replacement: %s", failure.UTF8String);
+    [@"invalid" writeToFile:idle atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    json[@"version"] = @"2.2";
+    save();
+    CHECK(![store importLocalFolder:folder error:&failure] && failure.length, "Reject corrupt replacement");
+    [manager removeItemAtPath:idle error:NULL];
+    [manager createSymbolicLinkAtPath:idle withDestinationPath:[assets stringByAppendingPathComponent:@"mini.webp"] error:NULL];
+    CHECK(![store importLocalFolder:folder error:&failure], "Reject linked asset");
+    [manager removeItemAtPath:source error:NULL];
+    store = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:[sandbox stringByAppendingPathComponent:@"OtherCache"]];
+    [store _writeVersionIndex:@{@"active": @"1.0.2"} forThemeId:theme];
+    NSString *online = [[store versionDirForThemeId:theme version:@"1.0.2"] stringByAppendingPathComponent:@"assets"];
+    [manager createDirectoryAtPath:online withIntermediateDirectories:YES attributes:nil error:NULL];
+    [webp writeToFile:[online stringByAppendingPathComponent:@"absent.webp"] atomically:YES];
+    CHECK(![store isAssetReady:@"absent.webp" themeId:theme version:@"1.0.2"], "Never mix online assets into local theme");
+    __block int calls = 0;
+    store.customFetcher = ^(NSURL *url, void (^finish)(NSData *, NSInteger, NSError *)) {
+        calls++;
+        finish(nil, 404, nil);
+    };
+    CHECK([store hasLocalTheme:theme] && [[store activeVersionForThemeId:theme] isEqual:@"2.1"],
+          "Last valid import survives cache change and source removal");
+    CHECK([[store licenseTextForThemeId:theme version:nil] isEqual:@"local license"], "Offline license");
+    __block LCUCThemeSnapshot *snapshot = nil;
+    [store bootstrapTheme:theme progress:nil completion:^(LCUCThemeSnapshot *result, NSString *message) {
+        snapshot = result;
+    }];
+    PumpMainLoopMs(30);
+    CHECK([snapshot.version isEqual:@"2.1"], "Local bootstrap takes precedence");
+    [store prefetchForSnapshot:snapshot onLeft:YES];
+    [store evictNonCoreAssetsForSnapshot:snapshot protectedFiles:nil];
+    [store clearThemeCache:theme];
+    __block BOOL missing = NO, found = NO;
+    [store ensureAsset:@"absent.webp" snapshot:snapshot completion:^(BOOL ok, NSString *path) { missing = !ok && !path; }];
+    [store ensureAsset:@"poke.webp" snapshot:snapshot completion:^(BOOL ok, NSString *path) {
+        found = ok && [path hasSuffix:@"/LCUCThemesLocal/whale-chan/assets/poke.webp"];
+    }];
+    PumpMainLoopMs(30);
+    CHECK(found && missing && !calls, "Local optional assets survive eviction, misses never download");
+}
+
 int main(void) {
     @autoreleasepool {
         NSString *sandbox = [NSTemporaryDirectory() stringByAppendingPathComponent:
@@ -118,6 +203,7 @@ int main(void) {
         // 2. 构造符合批准摘要的测试版或者直接用真实批准 theme.json 结构的离线测试
         // 这里检验损坏包、断网回退、连续轮换 > 3 个主题动作无反复下载、且旧 3 个单片不受影响
         NSData *minWebP = MakeSyntheticMinimalWebP();
+        TestLocalImport([sandbox stringByAppendingPathComponent:@"Documents"], minWebP);
         CHECK(LCUCThemeValidateAssetData(minWebP, @"webp", NULL), "Minimal synthetic WebP decodes cleanly");
         CHECK(!LCUCThemeValidateAssetData([@"<html>404 SPA</html>" dataUsingEncoding:NSUTF8StringEncoding], @"webp", NULL),
               "Reject HTML fallback page disguised as webp");
@@ -207,6 +293,9 @@ int main(void) {
             }];
             PumpMainLoopMs(120);
             CHECK(installedSnap != nil && [installedSnap.version isEqualToString:@"1.0.2"], "Whale 1.0.2 bootstrapped atomically");
+            [store prefetchForSnapshot:installedSnap onLeft:NO];
+            PumpMainLoopMs(30);
+            CHECK(dlCounts.count == installedSnap.coreBootstrapFiles.count + 2, "No optional action prefetched");
 
             // 连续按需加载并轮换 7 个动作（超过旧 LRU=3 上限）
             NSArray *sevenActions = @[

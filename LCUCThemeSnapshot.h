@@ -77,16 +77,43 @@
         return nil;
     }
 
-    NSString *dragFile = nil;
+    NSMutableDictionary *reactionLists = [NSMutableDictionary dictionary];
+    NSMutableDictionary *durations = [NSMutableDictionary dictionary];
     if ([root[@"reactions"] isKindOfClass:NSDictionary.class]) {
-        id dragObj = root[@"reactions"][@"drag"];
-        if ([dragObj isKindOfClass:NSDictionary.class] && dragObj[@"file"] && dragObj[@"file"] != NSNull.null) {
-            if (!LCUCThemeIsSafeAssetFileName(dragObj[@"file"], ext)) {
-                if (outError) *outError = @"reactions.drag.file 文件名非法";
+        for (NSString *name in @[@"drag", @"clickLeft", @"clickRight", @"double"]) {
+            NSDictionary *entry = root[@"reactions"][name];
+            if (![entry isKindOfClass:NSDictionary.class]) continue;
+            id file = entry[@"file"];
+            if (file && file != NSNull.null && !LCUCThemeIsSafeAssetFileName(file, ext)) {
+                if (outError) *outError = [NSString stringWithFormat:@"reactions.%@.file 文件名非法", name];
                 return nil;
             }
-            dragFile = dragObj[@"file"];
+            if (entry[@"files"]) reactionLists[name] = entry[@"files"];
+            else if (file && file != NSNull.null) reactionLists[name] = @[file];
+            double duration = 0;
+            if (entry[@"duration"] && (!LCUCThemeParseFiniteNumber(entry[@"duration"], &duration) || duration < 0)) {
+                if (outError) *outError = [NSString stringWithFormat:@"reactions.%@.duration 非法", name];
+                return nil;
+            }
+            if (duration > 0) durations[name] = @(duration);
         }
+    }
+    NSDictionary *reactionFiles = nil;
+    if (!LCUCThemeParseStateFilesMap(reactionLists, ext, &reactionFiles, outError)) return nil;
+
+    NSArray *excluded = @[@"idle", @"roam", @"sleeping", @"waking", @"yawning", @"dozing",
+                          @"collapsing", @"error", @"notification", @"dizzy", @"alert"];
+    NSMutableArray *activities = [NSMutableArray array];
+    for (NSString *state in statesMap) {
+        if (![state hasPrefix:@"mini-"] && ![excluded containsObject:state]) [activities addObject:state];
+    }
+    NSMutableArray *miniActivities = [NSMutableArray array];
+    for (NSString *state in miniStatesMap) {
+        if (![state hasPrefix:@"mini-"]) continue;
+        NSString *action = [state substringFromIndex:5];
+        if ([excluded containsObject:action] || [action hasPrefix:@"enter"] || [action hasPrefix:@"peek"] ||
+            [action hasPrefix:@"sleep"] || [action isEqualToString:@"crabwalk"]) continue;
+        [miniActivities addObject:state];
     }
 
     NSString *sleepMode = @"full";
@@ -304,7 +331,11 @@
     snap->_layout = lay;
     snap->_states = statesMap;
     snap->_miniStates = miniStatesMap;
-    snap->_dragReactionFile = [dragFile copy];
+    snap->_reactionFiles = reactionFiles;
+    snap->_reactionDurationsMs = [durations copy];
+    snap->_dragReactionFile = [reactionFiles[@"drag"] firstObject];
+    snap->_activityStates = [activities copy];
+    snap->_miniActivityStates = [miniActivities copy];
     snap->_dndSleepTransitionFile = [dndFile copy];
     snap->_sleepSequenceMode = [sleepMode copy];
     snap->_idleAnimations = [idleAnims copy];
@@ -340,7 +371,7 @@
     NSMutableOrderedSet<NSString *> *set = [NSMutableOrderedSet orderedSet];
     for (NSArray<NSString *> *arr in self.states.allValues) [set addObjectsFromArray:arr];
     for (NSArray<NSString *> *arr in self.miniStates.allValues) [set addObjectsFromArray:arr];
-    if (self.dragReactionFile.length) [set addObject:self.dragReactionFile];
+    for (NSArray *files in self.reactionFiles.allValues) [set addObjectsFromArray:files];
     if (self.dndSleepTransitionFile.length) [set addObject:self.dndSleepTransitionFile];
     for (NSDictionary *ia in self.idleAnimations) if (ia[@"file"]) [set addObject:ia[@"file"]];
     for (NSString *orig in [set.array copy]) {
@@ -364,27 +395,14 @@
     return set.array;
 }
 
-// 按当前侧预取工作、反馈、睡眠及其变体
 - (NSArray<NSString *> *)prefetchFilesForLeftSide:(BOOL)onLeft {
-    NSMutableOrderedSet<NSString *> *set = [NSMutableOrderedSet orderedSetWithArray:[self coreBootstrapFiles]];
-    NSArray *miniKeys = @[@"mini-peek-hold", @"mini-working", @"mini-alert", @"mini-happy",
-                          @"mini-enter-sleep", @"mini-sleep", @"mini-sleep-peek", @"mini-crabwalk"];
-    for (NSString *k in miniKeys) {
-        NSString *f = [self primaryFileForState:k mini:YES];
-        if (!f) continue;
-        if (onLeft && self.mirroredFiles[f]) [set addObject:self.mirroredFiles[f]];
-        [set addObject:f];
+    NSArray *core = self.coreBootstrapFiles;
+    if (!onLeft) return core;
+    NSMutableOrderedSet *files = [NSMutableOrderedSet orderedSetWithArray:core];
+    for (NSString *file in core) {
+        if (self.mirroredFiles[file]) [files addObject:self.mirroredFiles[file]];
     }
-    NSArray *normKeys = @[@"working", @"notification", @"attention", @"error",
-                          @"yawning", @"dozing", @"collapsing", @"sleeping", @"waking"];
-    for (NSString *k in normKeys) {
-        NSString *f = [self primaryFileForState:k mini:NO];
-        if (!f) continue;
-        if (onLeft && self.mirroredFiles[f]) [set addObject:self.mirroredFiles[f]];
-        [set addObject:f];
-    }
-    if (self.dragReactionFile.length) [set addObject:self.dragReactionFile];
-    return set.array;
+    return files.array;
 }
 
 static inline BOOL LCUCUnboxRect(NSValue *val, CGRect *outR) {

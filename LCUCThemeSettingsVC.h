@@ -1,14 +1,17 @@
 #pragma once
 #import "LCUCThemeRuntime+Render.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-// ---------- 样式 8 完整主题管理与署名设置页（门控隐藏未授权 Hash） ----------
-@interface LCUCThemeSettingsVC : UITableViewController
+static NSUserDefaults *UD(void);
+static NSArray<NSString *> *LCUCActivityChoices(void) {
+    return @[@"low", @"medium", @"high"];
+}
+
+@interface LCUCThemeSettingsVC : UITableViewController <UIDocumentPickerDelegate>
 @end
 
 @implementation LCUCThemeSettingsVC {
-    BOOL _downloading;
     NSString *_progressStage;
-    float _progressFraction;
 }
 
 - (instancetype)init {
@@ -17,7 +20,7 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"完整贴边主题 (miniMode)";
+    self.title = @"贴边主题";
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"清理缓存"
                                                                               style:UIBarButtonItemStylePlain
                                                                              target:self
@@ -30,109 +33,108 @@
     if (LCUCThemeIsPermitted(kLCUCThemeIdWhale)) {
         [arr addObject:@{
             @"id": kLCUCThemeIdWhale,
-            @"title": @"鲸鱼娘 (Whale-chan)",
-            @"version": @"1.0.2",
-            @"subtitle": @"WebP · 11 贴边状态 · CC BY-NC-SA 4.0（非商业）"
+            @"title": @"鲸鱼娘",
+            @"version": @"1.0.2"
         }];
     }
     if (LCUCThemeIsPermitted(kLCUCThemeIdHash)) {
         [arr addObject:@{
             @"id": kLCUCThemeIdHash,
-            @"title": @"哈希仙人 (Hash Sage)",
-            @"version": @"1.0.0",
-            @"subtitle": @"APNG · 9 贴边状态 · 已获书面授权"
+            @"title": @"哈希仙人",
+            @"version": @"1.0.0"
         }];
     }
     return arr;
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 3; // 0: 模式切换（完整主题 vs 在线单片）, 1: 可用完整主题, 2: 贴边交互与授权署名
+    return 4;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == 0) return @"样式 8 运行模式";
-    if (section == 1) return @"可用完整主题（按需下载缓存，不随插件打包）";
-    return @"交互与授权署名";
-}
-
-- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0) {
-        return @"切回「在线单片循环」时自动恢复你原先选中的单个动画，不迁移、不清空原有单片配置与 3 片段缓存。";
-    }
-    if (section == 1) {
-        return _downloading ? (_progressStage ?: @"正在下载核心包…")
-                            : @"首次启用仅下载清单、署名与 4 个核心贴边片段，其余工作/反馈/睡眠动作按当前侧后台按需缓存。";
-    }
-    return @"鲸鱼娘主题新动画与整理文字由鹿鹿（rullerzhou-afk）按 CC BY-NC-SA 4.0 授权（仅限非商业使用），"
-           @"角色原作与上游参考归原作者所有（署名 ZipZipPipe、上善无形，上游 Neko3000/deepseek-whalechan）。";
+    return @[@"模式", @"主题", @"交互", @"存储"][section];
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 0) return 2;
-    if (section == 1) return (NSInteger)[self _availablePermittedThemes].count;
+    if (section == 1) return [self _availablePermittedThemes].count + 1;
     return 2;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)ip {
-    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-    c.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
-    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-    BOOL isThemeMode = ([[ud stringForKey:kLCUCStyle8Mode] isEqualToString:@"theme"] &&
-                        [ud integerForKey:@"LCUC.floatStyle"] == 8);
-
+    UITableViewCellStyle style = ip.section == 1 ? UITableViewCellStyleSubtitle : UITableViewCellStyleValue1;
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:style reuseIdentifier:nil];
+    cell.detailTextLabel.numberOfLines = 1;
+    BOOL style8 = [UD() integerForKey:@"LCUC.floatStyle"] == 8;
+    NSString *selected = style8 ? LCUCSelectedPermittedThemeId() : nil;
     if (ip.section == 0) {
-        if (ip.row == 0) {
-            c.textLabel.text = @"使用完整贴边主题（miniMode 状态机）";
-            c.detailTextLabel.text = @"支持按住探头、松开收回、短点展开、检测状态与结果反馈";
-            c.accessoryType = isThemeMode ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
-        } else {
-            NSString *clipTitle = [ud stringForKey:@"LCUC.animSelectedTitle"];
-            c.textLabel.text = @"使用在线单片循环（保留原行为）";
-            c.detailTextLabel.text = clipTitle.length ? [NSString stringWithFormat:@"已选单片：%@", clipTitle]
-                                                      : @"在「鲸鱼动画 / 哈希仙人动画」中任选单个片段循环";
-            c.accessoryType = (!isThemeMode && [ud integerForKey:@"LCUC.floatStyle"] == 8)
-                              ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        cell.textLabel.text = ip.row == 0 ? @"贴边主题" : @"单片循环";
+        if (ip.row == 1) cell.detailTextLabel.text = [UD() stringForKey:@"LCUC.animSelectedTitle"];
+        if (style8 && (ip.row == 0 ? selected != nil : selected == nil)) {
+            cell.accessoryType = UITableViewCellAccessoryCheckmark;
         }
     } else if (ip.section == 1) {
-        NSDictionary *item = [self _availablePermittedThemes][ip.row];
-        NSString *tid = item[@"id"];
-        LCUCThemeSnapshot *snap = [LCUCSharedThemeStore() loadInstalledSnapshotForThemeId:tid error:nil];
-        unsigned long long bytes = [LCUCSharedThemeStore() cachedBytesForThemeId:tid];
-        c.textLabel.text = [NSString stringWithFormat:@"%@ v%@", item[@"title"], item[@"version"]];
-        c.detailTextLabel.text = snap
-            ? [NSString stringWithFormat:@"%@ · 已缓存 %.1f MB", item[@"subtitle"], bytes / 1048576.0]
-            : [NSString stringWithFormat:@"%@ · 点按下载启用", item[@"subtitle"]];
-        c.detailTextLabel.numberOfLines = 2;
-        BOOL active = (isThemeMode && [[ud stringForKey:kLCUCSelectedThemeId] isEqualToString:tid] && snap != nil);
-        if (_downloading) {
-            UIActivityIndicatorView *sp = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-            [sp startAnimating];
-            c.accessoryView = sp;
+        NSArray *themes = [self _availablePermittedThemes];
+        if (ip.row == themes.count) {
+            cell.textLabel.text = @"授权与署名";
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            return cell;
+        }
+        NSDictionary *item = themes[ip.row];
+        NSString *themeId = item[@"id"];
+        LCUCThemeCacheStore *store = LCUCSharedThemeStore();
+        LCUCThemeSnapshot *snapshot = _progressStage ? nil : [store loadInstalledSnapshotForThemeId:themeId error:NULL];
+        cell.textLabel.text = [NSString stringWithFormat:@"%@ v%@", item[@"title"], snapshot.version ?: item[@"version"]];
+        if (_progressStage) {
+            cell.detailTextLabel.text = _progressStage;
+            UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+            [spinner startAnimating];
+            cell.accessoryView = spinner;
+        } else if (!snapshot) {
+            cell.detailTextLabel.text = @"点击下载";
         } else {
-            c.accessoryType = active ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryDisclosureIndicator;
+            cell.detailTextLabel.text = [store hasLocalTheme:themeId] ? @"本地已导入" :
+                [NSString stringWithFormat:@"已缓存 %.1f MB", [store cachedBytesForThemeId:themeId] / 1048576.0];
+            if ([selected isEqualToString:themeId]) cell.accessoryType = UITableViewCellAccessoryCheckmark;
+        }
+    } else if (ip.section == 2) {
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        if (ip.row == 0) {
+            cell.textLabel.text = @"自动探头";
+            UISwitch *toggle = [UISwitch new];
+            toggle.on = LCUCThemePeriodicPeekOn();
+            [toggle addTarget:self action:@selector(_toggleAutoPeek:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = toggle;
+        } else {
+            cell.textLabel.text = @"空闲动作频率";
+            UISegmentedControl *control = [[UISegmentedControl alloc] initWithItems:@[@"低", @"中", @"高"]];
+            NSUInteger index = [LCUCActivityChoices() indexOfObject:[UD() stringForKey:kLCUCActivityFrequencyKey] ?: @"high"];
+            control.selectedSegmentIndex = index == NSNotFound ? 2 : index;
+            [control addTarget:self action:@selector(_changeFrequency:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = control;
         }
     } else {
-        if (ip.row == 0) {
-            c.textLabel.text = @"空闲每 5 秒自动探头";
-            c.detailTextLabel.text = @"默认关闭（推荐按住探头、松开收回）；开启后仅空闲清醒贴边时触发";
-            c.selectionStyle = UITableViewCellSelectionStyleNone;
-            UISwitch *sw = [UISwitch new];
-            sw.on = LCUCThemePeriodicPeekOn();
-            [sw addTarget:self action:@selector(_toggleAutoPeek:) forControlEvents:UIControlEventValueChanged];
-            c.accessoryView = sw;
-        } else {
-            c.textLabel.text = @"查看完整署名与 CC BY-NC-SA 4.0 许可说明";
-            c.detailTextLabel.text = @"鹿鹿 (rullerzhou-afk) · ZipZipPipe · 上善无形 · Neko3000/deepseek-whalechan";
-            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        }
+        cell.textLabel.text = ip.row == 0 ? @"本地目录" : @"缓存目录";
+        cell.detailTextLabel.text = ip.row == 0 ? @"选择文件夹" :
+            [@"Documents" stringByAppendingPathComponent:LCUCSharedThemeStore().animCacheRootDir.lastPathComponent];
+        cell.detailTextLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     }
-    return c;
+    return cell;
+}
+
+- (void)_changeFrequency:(UISegmentedControl *)control {
+    NSInteger index = control.selectedSegmentIndex;
+    if (index < 0 || index >= (NSInteger)LCUCActivityChoices().count) return;
+    [UD() setObject:LCUCActivityChoices()[index] forKey:kLCUCActivityFrequencyKey];
+    [self _notifyInteractionChange];
 }
 
 - (void)_toggleAutoPeek:(UISwitch *)sw {
-    [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:kLCUCThemeAutoPeek];
-    [NSUserDefaults.standardUserDefaults synchronize];
+    [UD() setBool:sw.on forKey:kLCUCThemeAutoPeek];
+    [self _notifyInteractionChange];
+}
+
+- (void)_notifyInteractionChange {
     [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatParamsChanged"
                                                       object:nil
                                                     userInfo:@{@"redraw": @NO}];
@@ -140,128 +142,183 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tableView deselectRowAtIndexPath:ip animated:YES];
-    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    if (_progressStage && ip.section != 2) return;
     if (ip.section == 0) {
         if (ip.row == 0) {
-            NSArray *themes = [self _availablePermittedThemes];
-            if (!themes.count) return;
-            NSString *tid = [ud stringForKey:kLCUCSelectedThemeId];
-            if (!LCUCThemeIsPermitted(tid)) tid = themes.firstObject[@"id"];
-            [self _activateOrDownloadThemeId:tid];
+            NSString *themeId = [UD() stringForKey:kLCUCSelectedThemeId];
+            if (!LCUCThemeIsPermitted(themeId)) themeId = [self _availablePermittedThemes].firstObject[@"id"];
+            [self _activateOrDownloadThemeId:themeId];
         } else {
-            // 关闭完整主题，恢复原单片配置（文档 3.1 步骤 6）
-            [ud setObject:@"clip" forKey:kLCUCStyle8Mode];
-            if ([ud stringForKey:@"LCUC.animSelected"].length) {
-                [ud setInteger:8 forKey:@"LCUC.floatStyle"];
-            }
-            [ud synchronize];
-            [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
-            [self.tableView reloadData];
+            [UD() setObject:@"clip" forKey:kLCUCStyle8Mode];
+            if ([UD() stringForKey:@"LCUC.animSelected"].length) [UD() setInteger:8 forKey:@"LCUC.floatStyle"];
+            [self _refreshTheme];
         }
     } else if (ip.section == 1) {
-        if (_downloading) return;
-        NSDictionary *item = [self _availablePermittedThemes][ip.row];
-        [self _activateOrDownloadThemeId:item[@"id"]];
-    } else if (ip.section == 2 && ip.row == 1) {
-        [self _showAttributionAlert];
+        NSArray *themes = [self _availablePermittedThemes];
+        if (ip.row == themes.count) [self _showAttributionAlert];
+        else [self _activateOrDownloadThemeId:themes[ip.row][@"id"]];
+    } else if (ip.section == 3) {
+        if (ip.row == 0) {
+            UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+                initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
+            picker.delegate = self;
+            [self presentViewController:picker animated:YES completion:nil];
+        } else {
+            [self _chooseCacheFolder];
+        }
     }
 }
 
-- (void)_activateOrDownloadThemeId:(NSString *)tid {
-    if (!LCUCThemeIsPermitted(tid) || _downloading) return;
-    LCUCThemeSnapshot *snap = [LCUCSharedThemeStore() loadInstalledSnapshotForThemeId:tid error:nil];
-    if (snap) {
-        NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-        [ud setObject:tid forKey:kLCUCSelectedThemeId];
-        [ud setObject:@"theme" forKey:kLCUCStyle8Mode];
-        [ud setInteger:8 forKey:@"LCUC.floatStyle"];
-        [ud synchronize];
-        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
-        [self.tableView reloadData];
+- (void)_refreshTheme {
+    [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
+    [self.tableView reloadData];
+}
+
+- (void)_enableTheme:(NSString *)themeId {
+    if (!LCUCThemeIsPermitted(themeId)) return;
+    [UD() setObject:themeId forKey:kLCUCSelectedThemeId];
+    [UD() setObject:@"theme" forKey:kLCUCStyle8Mode];
+    [UD() setInteger:8 forKey:@"LCUC.floatStyle"];
+    [self _refreshTheme];
+}
+
+- (void)_setProgress:(NSString *)stage {
+    _progressStage = stage;
+    self.navigationItem.rightBarButtonItem.enabled = stage == nil;
+    [self.tableView reloadData];
+}
+
+- (void)_showError:(NSString *)title message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)_activateOrDownloadThemeId:(NSString *)themeId {
+    if (!LCUCThemeIsPermitted(themeId) || _progressStage) return;
+    if ([LCUCSharedThemeStore() loadInstalledSnapshotForThemeId:themeId error:NULL]) {
+        [self _enableTheme:themeId];
         return;
     }
-
-    _downloading = YES;
-    _progressStage = @"正在连接批准的 HTTPS 下载源…";
-    [self.tableView reloadData];
+    [self _setProgress:@"下载中…"];
     __weak typeof(self) weakSelf = self;
-    [LCUCSharedThemeStore() bootstrapTheme:tid progress:^(NSString *stage, NSInteger doneCount, NSInteger totalCount) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        self->_progressStage = [NSString stringWithFormat:@"%@ (%ld/%ld)", stage, (long)doneCount, (long)totalCount];
-        [self.tableView reloadData];
-    } completion:^(LCUCThemeSnapshot *installedSnap, NSString *errorMsg) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        self->_downloading = NO;
-        self->_progressStage = nil;
-        if (installedSnap && !errorMsg.length) {
-            NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-            [ud setObject:tid forKey:kLCUCSelectedThemeId];
-            [ud setObject:@"theme" forKey:kLCUCStyle8Mode];
-            [ud setInteger:8 forKey:@"LCUC.floatStyle"];
-            [ud synchronize];
-            [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
-            [self.tableView reloadData];
-            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"完整贴边主题已启用"
-                                                                        message:@"贴边后可长按探头、松开收回、短点展开；其余非核心动作将在后台按当前侧自动缓存。"
-                                                                 preferredStyle:UIAlertControllerStyleAlert];
-            [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-            [self presentViewController:ac animated:YES completion:nil];
-        } else {
-            [self.tableView reloadData];
-            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"主题准备未完成"
-                                                                        message:errorMsg ?: @"请检查网络后重试（原有形象保持不变）"
-                                                                 preferredStyle:UIAlertControllerStyleAlert];
-            [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
-            [self presentViewController:ac animated:YES completion:nil];
-        }
+    [LCUCSharedThemeStore() bootstrapTheme:themeId progress:^(NSString *stage, NSInteger done, NSInteger total) {
+        [weakSelf _setProgress:[NSString stringWithFormat:@"下载中 %ld/%ld", (long)done, (long)total]];
+    } completion:^(LCUCThemeSnapshot *snapshot, NSString *message) {
+        [weakSelf _setProgress:nil];
+        if (snapshot && !message.length) [weakSelf _enableTheme:themeId];
+        else [weakSelf _showError:@"下载失败" message:message ?: @"请检查网络后重试"];
     }];
 }
 
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *folder = urls.firstObject;
+    if (!folder || _progressStage || !LCUCThemeIsPermitted(kLCUCThemeIdWhale)) return;
+    [self _setProgress:@"导入中…"];
+    LCUCThemeCacheStore *store = LCUCSharedThemeStore();
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        __block NSString *message = nil;
+        __block BOOL imported = NO;
+        NSError *readError = nil;
+        BOOL scoped = [folder startAccessingSecurityScopedResource];
+        @try {
+            NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+            [coordinator coordinateReadingItemAtURL:folder options:0 error:&readError byAccessor:^(NSURL *url) {
+                imported = [store importLocalFolder:url error:&message];
+            }];
+        } @finally {
+            if (scoped) [folder stopAccessingSecurityScopedResource];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (imported && [store hasLocalTheme:kLCUCThemeIdWhale]) {
+                [self _setProgress:nil];
+                [self _enableTheme:kLCUCThemeIdWhale];
+            } else {
+                [self _setProgress:nil];
+                [self _showError:@"导入失败" message:message ?: readError.localizedDescription ?: @"请选择鲸鱼娘主题目录"];
+            }
+        });
+    });
+}
+
+- (void)_chooseCacheFolder {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"缓存目录"
+        message:@"输入 Documents 下的文件夹名，留空恢复默认。" preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = LCUCSharedThemeStore().animCacheRootDir.lastPathComponent;
+        field.clearButtonMode = UITextFieldViewModeAlways;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    __weak UIAlertController *prompt = alert;
+    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *name = [prompt.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+        BOOL saved = LCUCSetThemeCacheFolder(name);
+        [self _refreshTheme];
+        if (!saved) [self _showError:@"缓存目录不可用" message:@"请使用有效的文件夹名"];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)_showAttributionAlert {
-    NSString *cachedLic = [LCUCSharedThemeStore() licenseTextForThemeId:kLCUCThemeIdWhale version:nil];
-    NSString *fallbackCredits =
-        @"鲸鱼娘（Whale-chan）1.0.2 · 授权与署名\n\n"
-        @"• 动画、特效与整理文字：鹿鹿（rullerzhou-afk），在有权授权范围内采用 CC BY-NC-SA 4.0（知识共享 署名-非商业性使用-相同方式共享 4.0 国际）：https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans\n"
-        @"• 原始参考素材署名：ZipZipPipe（https://space.bilibili.com/4168597）、上善无形（https://space.bilibili.com/4456176）\n"
-        @"• 上游角色项目：https://github.com/Neko3000/deepseek-whalechan\n"
-        @"• 主题来源：rullerzhou-afk/clawd-on-desk (commit f48a5cdf) & rullerzhou-afk/clawd-themes\n"
-        @"• 适配说明：LCUpdateChecker 仅在非商业场景下按原样下载缓存透明 WebP 并在 iOS 窗口贴边渲染，未重编码修改原动画文件。\n"
-        @"• 非官方同人声明：与 DeepSeek 无关联，未获其授权或背书。";
-    UIViewController *vc = [UIViewController new];
-    vc.title = @"授权与署名";
-    vc.view.backgroundColor = UIColor.systemBackgroundColor;
-    UITextView *tv = [[UITextView alloc] initWithFrame:vc.view.bounds];
-    tv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    tv.editable = NO;
-    tv.font = [UIFont systemFontOfSize:13];
-    tv.textColor = UIColor.labelColor;
-    tv.textContainerInset = UIEdgeInsetsMake(16, 16, 32, 16);
-    tv.text = cachedLic.length ? [NSString stringWithFormat:@"%@\n\n---\n%@", fallbackCredits, cachedLic] : fallbackCredits;
-    [vc.view addSubview:tv];
-    [self.navigationController pushViewController:vc animated:YES];
+    NSString *credits =
+        @"鲸鱼娘 · Whale-chan\n\n"
+        @"动画与文字整理　鹿鹿（rullerzhou-afk）\n"
+        @"CC BY-NC-SA 4.0 · 署名、非商业、相同方式共享\n"
+        @"https://creativecommons.org/licenses/by-nc-sa/4.0/\n\n"
+        @"原始参考　ZipZipPipe、上善无形\n"
+        @"https://space.bilibili.com/4168597\nhttps://space.bilibili.com/4456176\n"
+        @"上游　Neko3000/deepseek-whalechan\n"
+        @"来源　rullerzhou-afk/clawd-on-desk（f48a5cdf）、clawd-themes\n\n"
+        @"仅适配 iOS 贴边显示，动画未修改。非官方同人作品，未经 DeepSeek 授权或背书。";
+    UIViewController *page = [self _pushText:credits title:@"授权与署名"];
+    if ([LCUCSharedThemeStore() licenseTextForThemeId:kLCUCThemeIdWhale version:nil].length) {
+        page.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"许可原文"
+            style:UIBarButtonItemStylePlain target:self action:@selector(_showLicense)];
+    }
+}
+
+- (void)_showLicense {
+    NSString *license = [LCUCSharedThemeStore() licenseTextForThemeId:kLCUCThemeIdWhale version:nil];
+    if (license.length) [self _pushText:license title:@"许可原文"];
+}
+
+- (UIViewController *)_pushText:(NSString *)text title:(NSString *)title {
+    UIViewController *page = [UIViewController new];
+    page.title = title;
+    UITextView *body = [UITextView new];
+    body.editable = NO;
+    body.dataDetectorTypes = UIDataDetectorTypeLink;
+    body.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    body.adjustsFontForContentSizeCategory = YES;
+    body.textContainerInset = UIEdgeInsetsMake(16, 16, 32, 16);
+    body.text = text;
+    page.view = body;
+    [self.navigationController pushViewController:page animated:YES];
+    return page;
 }
 
 - (void)_confirmClearCache {
-    unsigned long long sz = [LCUCSharedThemeStore() cachedBytesForThemeId:kLCUCThemeIdWhale];
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"清理完整主题缓存"
-                                                                message:[NSString stringWithFormat:@"当前完整主题缓存 %.1f MB（不会删除旧在线单片的 3 片段缓存）。清理后自动恢复原单片或默认形象。", sz / 1048576.0]
-                                                         preferredStyle:UIAlertControllerStyleAlert];
-    [ac addAction:[UIAlertAction actionWithTitle:@"清理" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-        [LCUCSharedThemeStore() clearThemeCache:kLCUCThemeIdWhale];
-        NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-        [ud setObject:@"clip" forKey:kLCUCStyle8Mode];
-        if (![ud stringForKey:@"LCUC.animSelected"].length && [ud integerForKey:@"LCUC.floatStyle"] == 8) {
-            [ud setInteger:9 forKey:@"LCUC.floatStyle"];
+    LCUCThemeCacheStore *store = LCUCSharedThemeStore();
+    BOOL local = [store hasLocalTheme:kLCUCThemeIdWhale];
+    NSString *message = local ? @"仅清理下载缓存，保留本地主题。" :
+        [NSString stringWithFormat:@"清理 %.1f MB，保留单片缓存。", [store cachedBytesForThemeId:kLCUCThemeIdWhale] / 1048576.0];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"清理主题缓存？"
+        message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"清理" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [store clearThemeCache:kLCUCThemeIdWhale];
+        if (!local && [LCUCSelectedPermittedThemeId() isEqualToString:kLCUCThemeIdWhale]) {
+            [UD() setObject:@"clip" forKey:kLCUCStyle8Mode];
+            if (![UD() stringForKey:@"LCUC.animSelected"].length && [UD() integerForKey:@"LCUC.floatStyle"] == 8) {
+                [UD() setInteger:9 forKey:@"LCUC.floatStyle"];
+            }
+            [[LCUCThemeRuntimeController shared] detachFromButton];
         }
-        [ud synchronize];
-        [[LCUCThemeRuntimeController shared] detachFromButton];
-        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
-        [self.tableView reloadData];
+        [self _refreshTheme];
     }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:ac animated:YES completion:nil];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 @end

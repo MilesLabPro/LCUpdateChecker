@@ -70,24 +70,24 @@
 }
 
 - (void)_ensureAndPlayAssetForDecision:(LCUCThemeDisplayDecision *)dec {
-    if (!dec.actualFile.length || !_activeSnapshot) return;
+    if (!_activeSnapshot) return;
     // 若原始文件（或左侧镜像变体）尚未下载，触发后台按需下载，就绪后核对代次刷新
     if (dec.usedFallbackAsset && dec.originalFile.length) {
         NSString *wantFile = (dec.onLeft && _activeSnapshot.mirroredFiles[dec.originalFile].length)
                              ? _activeSnapshot.mirroredFiles[dec.originalFile] : dec.originalFile;
-        NSString *expectTid = [dec.themeId copy];
-        NSString *expectVer = [dec.themeVersion copy];
+        LCUCThemeSnapshot *snapshot = _activeSnapshot;
+        NSUInteger generation = dec.generation;
         __weak UIButton *expectBtn = _button;
         __weak typeof(self) weakSelf = self;
         [LCUCSharedThemeStore() ensureAsset:wantFile snapshot:_activeSnapshot completion:^(BOOL ok, NSString *path) {
             __strong typeof(weakSelf) self = weakSelf;
             if (!ok || !self || !self->_isControllingButton || self->_button != expectBtn) return;
-            if (![self->_activeSnapshot.themeId isEqualToString:expectTid] ||
-                ![self->_activeSnapshot.version isEqualToString:expectVer]) return;
+            if (self->_activeSnapshot != snapshot || self->_stateMachine.generation != generation) return;
             [self _applyDecision:[self->_stateMachine currentDecisionAtMs:LCUCNowMs()]];
         }];
     }
 
+    if (!dec.actualFile.length) return;
     if ([_currentClipFile isEqualToString:dec.actualFile] && _currentClip) {
         [self _ensureDisplayLinkRunning];
         return;
@@ -189,13 +189,27 @@
 }
 
 // ---------- 手势与交互实现（文档 2.2） ----------
-- (BOOL)handleTapReturningShouldOpenSettings:(BOOL *)outOpenSettings {
-    if (!_isControllingButton || !_stateMachine) return NO;
+- (void)handleTapReaction:(NSString *)name openSettings:(dispatch_block_t)openSettings {
+    if (!_isControllingButton || !_stateMachine) return;
     BOOL open = NO;
-    LCUCThemeDisplayDecision *dec = [_stateMachine tapAtMs:LCUCNowMs() didOpenSettings:&open];
-    [self _applyDecision:dec];
-    if (outOpenSettings) *outOpenSettings = open;
-    return YES;
+    double now = LCUCNowMs();
+    LCUCThemeDisplayDecision *decision = [_stateMachine tapAtMs:now didOpenSettings:&open];
+    if (!open) {
+        [self _applyDecision:decision];
+        return;
+    }
+    NSTimeInterval duration = [_stateMachine playReaction:name];
+    [self _applyDecision:[_stateMachine currentDecisionAtMs:now]];
+    if (duration <= 0) {
+        openSettings();
+        return;
+    }
+    __weak UIButton *button = _button;
+    NSUInteger generation = _stateMachine.generation;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, MIN(duration, 0.5) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (button.window && self->_button == button && self->_stateMachine.generation == generation &&
+            UIApplication.sharedApplication.applicationState == UIApplicationStateActive) openSettings();
+    });
 }
 
 - (void)handleHoldPressBegan {

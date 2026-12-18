@@ -1,7 +1,92 @@
 #pragma once
 #import "LCUCThemeCacheStore.h"
 
+static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
+    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL];
+    if (![attrs[NSFileType] isEqual:NSFileTypeRegular] || [attrs[NSFileSize] unsignedLongLongValue] > limit) return nil;
+    return [NSData dataWithContentsOfFile:path];
+}
+
 @implementation LCUCThemeCacheStore (LCUCTransfer)
+
+- (NSString *)_stageLocalTheme:(LCUCThemeSnapshot *)snapshot from:(NSString *)source
+                      manifest:(NSData *)manifest into:(NSString *)stage {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSString *assets = [source stringByAppendingPathComponent:@"assets"];
+    NSString *target = [stage stringByAppendingPathComponent:@"assets"];
+    if (![[manager attributesOfItemAtPath:assets error:NULL][NSFileType] isEqual:NSFileTypeDirectory])
+        return @"无效的 assets 目录";
+    if (![manager createDirectoryAtPath:target withIntermediateDirectories:NO attributes:nil error:NULL] ||
+        ![manifest writeToFile:[stage stringByAppendingPathComponent:@"theme.json"] atomically:NO] ||
+        ![snapshot.version writeToFile:[stage stringByAppendingPathComponent:@"version"]
+                             atomically:NO encoding:NSUTF8StringEncoding error:NULL]) return @"无法写入主题清单";
+    NSString *licensePath = [source stringByAppendingPathComponent:@"LICENSE"];
+    if ([manager attributesOfItemAtPath:licensePath error:NULL]) {
+        NSData *license = LCUCReadThemeFile(licensePath, 1024 * 1024);
+        if (!license.length || ![license writeToFile:[stage stringByAppendingPathComponent:@"LICENSE"] atomically:NO])
+            return @"无法导入 LICENSE";
+    }
+    NSMutableSet *required = [NSMutableSet setWithArray:snapshot.coreBootstrapFiles];
+    for (NSString *name in [manager contentsOfDirectoryAtPath:assets error:NULL]) {
+        if (!LCUCThemeIsSafeAssetFileName(name, snapshot.expectedExtension)) continue;
+        @autoreleasepool {
+            NSData *data = LCUCReadThemeFile([assets stringByAppendingPathComponent:name], 48 * 1024 * 1024);
+            if (!LCUCThemeValidateAssetData(data, snapshot.expectedExtension, NULL) ||
+                ![data writeToFile:[target stringByAppendingPathComponent:name] atomically:NO])
+                return [NSString stringWithFormat:@"素材无效或无法写入：%@", name];
+            [required removeObject:name];
+        }
+    }
+    return required.count ? [NSString stringWithFormat:@"缺少核心素材：%@", required.anyObject] : nil;
+}
+
+- (BOOL)importLocalFolder:(NSURL *)folder error:(NSString **)error {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    if (!folder.isFileURL || ![[manager attributesOfItemAtPath:folder.path error:NULL][NSFileType] isEqual:NSFileTypeDirectory]) {
+        if (error) *error = @"请选择主题文件夹";
+        return NO;
+    }
+    NSData *manifest = LCUCReadThemeFile([folder.path stringByAppendingPathComponent:@"theme.json"], 1024 * 1024);
+    id json = manifest ? [NSJSONSerialization JSONObjectWithData:manifest options:0 error:NULL] : nil;
+    if (![json isKindOfClass:NSDictionary.class]) {
+        if (error) *error = @"无法读取 theme.json";
+        return NO;
+    }
+    id name = json[@"name"];
+    if ([name isKindOfClass:NSDictionary.class]) name = name[@"en"] ?: name[@"zh"];
+    id identifier = json[@"id"] ?: json[@"themeId"] ?: name ?: folder.lastPathComponent;
+    if ([identifier isEqual:@"鲸鱼娘"]) identifier = kLCUCThemeIdWhale;
+    NSString *themeId = [identifier isKindOfClass:NSString.class] ? [identifier lowercaseString] : nil;
+    NSString *destination = [self _localDirectory:themeId];
+    if (!destination || [folder.lastPathComponent.lowercaseString isEqual:kLCUCThemeIdHash] ||
+        ![json[@"license"] isEqual:@"CC BY-NC-SA 4.0"]) {
+        if (error) *error = @"仅支持已获许可的鲸鱼娘主题";
+        return NO;
+    }
+    LCUCThemeSnapshot *snapshot = [LCUCThemeSnapshot snapshotWithThemeId:themeId jsonData:manifest error:error];
+    if (!snapshot) return NO;
+    if (![self versionDirForThemeId:themeId version:snapshot.version]) {
+        if (error) *error = @"主题版本无效";
+        return NO;
+    }
+    NSString *parent = destination.stringByDeletingLastPathComponent;
+    NSString *stage = [parent stringByAppendingPathComponent:[@".import-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    if (![manager createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:NULL] ||
+        ![[manager attributesOfItemAtPath:parent error:NULL][NSFileType] isEqual:NSFileTypeDirectory] ||
+        ![manager createDirectoryAtPath:stage withIntermediateDirectories:NO attributes:nil error:NULL]) {
+        if (error) *error = @"无法创建本地主题目录";
+        return NO;
+    }
+    NSString *failure = [self _stageLocalTheme:snapshot from:folder.path manifest:manifest into:stage];
+    if (!failure) {
+        unsigned int flags = [manager fileExistsAtPath:destination] ? RENAME_SWAP : RENAME_EXCL;
+        if (renamex_np(stage.fileSystemRepresentation, destination.fileSystemRepresentation, flags) != 0)
+            failure = @"无法替换本地主题";
+    }
+    [manager removeItemAtPath:stage error:NULL];
+    if (error) *error = failure;
+    return !failure;
+}
 
 - (void)_downloadCoreFiles:(NSArray<NSString *> *)coreFiles
                      index:(NSInteger)idx
@@ -102,6 +187,12 @@
         });
         return;
     }
+    if ([self hasLocalTheme:themeId]) {
+        NSString *failure = nil;
+        LCUCThemeSnapshot *local = [self loadInstalledSnapshotForThemeId:themeId error:&failure];
+        if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(local, failure); });
+        return;
+    }
     LCUCThemeApprovedSource src = {0};
     if (!LCUCThemeGetApprovedSource(themeId, &src)) {
         if (completion) dispatch_async(dispatch_get_main_queue(), ^{
@@ -200,7 +291,7 @@
         return;
     }
     LCUCThemeApprovedSource src = {0};
-    if (!LCUCThemeGetApprovedSource(snapshot.themeId, &src)) {
+    if (!dst || [self hasLocalTheme:snapshot.themeId] || !LCUCThemeGetApprovedSource(snapshot.themeId, &src)) {
         if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(NO, nil); });
         return;
     }
@@ -260,12 +351,12 @@
 
 - (void)prefetchForSnapshot:(LCUCThemeSnapshot *)snapshot onLeft:(BOOL)onLeft {
     if (!snapshot || !LCUCThemeIsPermitted(snapshot.themeId)) return;
-    if ([self _isDiskTight]) return;
+    if ([self hasLocalTheme:snapshot.themeId] || [self _isDiskTight]) return;
     [self _prefetchFiles:[snapshot prefetchFilesForLeftSide:onLeft] index:0 snapshot:snapshot];
 }
 
 - (void)pruneVersionsForThemeId:(NSString *)themeId protectedFiles:(NSSet<NSString *> *)protectedFiles {
-    if (!LCUCThemeIsPermitted(themeId)) return;
+    if (!LCUCThemeIsPermitted(themeId) || [self hasLocalTheme:themeId]) return;
     NSString *root = [self themesRootForThemeId:themeId];
     if (!root) return;
     NSString *act = [self activeVersionForThemeId:themeId];
@@ -279,7 +370,7 @@
 }
 
 - (void)evictNonCoreAssetsForSnapshot:(LCUCThemeSnapshot *)snapshot protectedFiles:(NSSet<NSString *> *)protectedFiles {
-    if (!snapshot || !LCUCThemeIsPermitted(snapshot.themeId)) return;
+    if (!snapshot || !LCUCThemeIsPermitted(snapshot.themeId) || [self hasLocalTheme:snapshot.themeId]) return;
     // 先清上个旧版本
     NSString *prev = [self previousVersionForThemeId:snapshot.themeId];
     if (prev.length && ![prev isEqualToString:snapshot.version]) {

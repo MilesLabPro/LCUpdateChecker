@@ -146,6 +146,10 @@ typedef struct {
 @property (readonly, copy) NSDictionary<NSString *, NSArray<NSString *> *> *states;
 @property (readonly, copy) NSDictionary<NSString *, NSArray<NSString *> *> *miniStates;
 @property (readonly, copy) NSString *dragReactionFile;
+@property (readonly, copy) NSDictionary<NSString *, NSArray<NSString *> *> *reactionFiles;
+@property (readonly, copy) NSDictionary<NSString *, NSNumber *> *reactionDurationsMs;
+@property (readonly, copy) NSArray<NSString *> *activityStates;
+@property (readonly, copy) NSArray<NSString *> *miniActivityStates;
 @property (readonly, copy) NSString *dndSleepTransitionFile;
 @property (readonly, copy) NSString *sleepSequenceMode;
 @property (readonly, copy) NSArray<NSDictionary *> *idleAnimations;

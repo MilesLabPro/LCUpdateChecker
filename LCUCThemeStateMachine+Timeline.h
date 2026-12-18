@@ -3,6 +3,47 @@
 
 @implementation LCUCThemeStateMachine (LCUCTimeline)
 
+- (double)_activityDelayMsFirst:(BOOL)first {
+    if ([_activityFrequency isEqualToString:@"low"]) {
+        return first ? 30000 + arc4random_uniform(15000) : 120000 + arc4random_uniform(60000);
+    }
+    if ([_activityFrequency isEqualToString:@"medium"]) {
+        return first ? 20000 + arc4random_uniform(10000) : 60000 + arc4random_uniform(40000);
+    }
+    return first ? 12000 + arc4random_uniform(6000) : 30000 + arc4random_uniform(20000);
+}
+
+- (void)_updateIdleVisualAtMs:(double)nowMs {
+    BOOL docked = _positionStage == LCUCThemePosDocked;
+    if (_inBackground || _taskKind != LCUCThemeTaskIdle || _sleepStage != LCUCThemeSleepAwake ||
+        (!docked && _positionStage != LCUCThemePosExpanded)) return;
+    if (docked && _periodicPeekEnabled && !_periodicPeekAtMs) [self _schedulePeriodicPeekFromMs:nowMs];
+    if (_reactionDurationMs > 0 && !_visualEndMs) {
+        _lastInteractMs = nowMs;
+        _visualEndMs = nowMs + _reactionDurationMs;
+        [self _scheduleDockFromMs:nowMs];
+        if (_dockDeadlineMs > 0) _dockDeadlineMs = fmax(_dockDeadlineMs, _visualEndMs);
+    }
+    if (_visualEndMs > nowMs) return;
+    if (_visualFile) {
+        BOOL reaction = _reactionDurationMs > 0;
+        [self _bumpGeneration];
+        _activityAtMs = nowMs + [self _activityDelayMsFirst:reaction];
+    }
+    NSArray *states = docked ? _snapshot.miniActivityStates : _snapshot.activityStates;
+    if (!states.count) return;
+    if (!_activityAtMs) _activityAtMs = nowMs + [self _activityDelayMsFirst:YES];
+    if (nowMs < _activityAtMs) return;
+
+    NSString *state = states[arc4random_uniform((uint32_t)states.count)];
+    NSArray *files = (docked ? _snapshot.miniStates : _snapshot.states)[state];
+    [self _bumpGeneration];
+    _visualFile = files[arc4random_uniform((uint32_t)files.count)];
+    double base = (docked ? _snapshot.miniAutoReturnMs : _snapshot.autoReturnMs)[state].doubleValue;
+    double duration = round((base > 0 ? base : 3000) * (0.85 + arc4random_uniform(3000) / 10000.0));
+    _visualEndMs = nowMs + fmin(8000, fmax(2000, duration));
+}
+
 // ---------- 业务与生命周期事件 ----------
 - (LCUCThemeDisplayDecision *)setChecking:(BOOL)checking nowMs:(double)nowMs {
     if (checking) {
@@ -130,6 +171,8 @@
     }
     if (_positionStage == LCUCThemePosPeekingBack && _stageMoveEndMs > 0 && nowMs >= _stageMoveEndMs) {
         [self _bumpGeneration];
+        _activityAtMs = _activityAfterPeekMs;
+        _activityAfterPeekMs = 0;
         _stageMoveStartMs = 0;
         _stageMoveEndMs = 0;
         _positionStage = LCUCThemePosDocked;
@@ -207,7 +250,7 @@
                 _sleepStage = LCUCThemeSleepSleeping;
                 _periodicPeekAtMs = 0;
                 NSString *es = [_snapshot primaryFileForState:@"mini-enter-sleep" mini:YES];
-                if (es && (!self.assetReadyLookup || self.assetReadyLookup(es))) {
+                if (es) {
                     _positionStage = LCUCThemePosEnteringMini;
                     _clipEndMs = nowMs + [self _clipOneShotDurationMsForFile:es fallbackMs:2000.0];
                 }
@@ -219,8 +262,16 @@
     if (_periodicPeekEnabled && !_holdingPeek && !_periodicPeekActive &&
         _positionStage == LCUCThemePosDocked && _taskKind == LCUCThemeTaskIdle &&
         _sleepStage == LCUCThemeSleepAwake && _periodicPeekAtMs > 0 && nowMs >= _periodicPeekAtMs) {
+        if (_visualFile || (_activityAtMs > 0 && _activityAtMs <= nowMs)) {
+            [self _schedulePeriodicPeekFromMs:nowMs];
+            return [self currentDecisionAtMs:nowMs];
+        }
         _periodicPeekAtMs = 0;
+        double nextActivity = _activityAtMs;
+        double lastInteraction = _lastInteractMs;
         [self beginHoldPeekAtMs:nowMs];
+        _activityAfterPeekMs = nextActivity;
+        _lastInteractMs = lastInteraction;
         _holdingPeek = NO;
         _periodicPeekActive = YES;
         if (_clipEndMs <= 0) _clipEndMs = nowMs + 1800.0;
@@ -231,6 +282,7 @@
 
 // ---------- 输出唯一显示决定 ----------
 - (LCUCThemeDisplayDecision *)currentDecisionAtMs:(double)nowMs {
+    [self _updateIdleVisualAtMs:nowMs];
     LCUCThemeDisplayDecision *d = [LCUCThemeDisplayDecision new];
     d.generation = _generation;
     d.themeId = _snapshot.themeId;
@@ -309,13 +361,22 @@
     }
 
     BOOL usedFb = NO;
-    BOOL miniLookup = (mini || _positionStage == LCUCThemePosCrabwalk);
+    NSString *restFile = origFile;
+    if (_visualFile) origFile = _visualFile;
     NSString *actual = LCUCThemeResolveAssetFile(_snapshot, origFile, _onLeft, mini, self.assetReadyLookup, &usedFb);
+    if (_visualFile && usedFb) {
+        _requestedFile = _visualFile;
+        _visualFile = nil;
+        _visualEndMs = _reactionDurationMs = 0;
+        _activityAtMs = nowMs + 4000;
+        origFile = restFile;
+    }
     if (!actual.length) actual = origFile;
     d.logicalState = logical;
-    d.originalFile = origFile;
+    d.originalFile = _requestedFile ?: origFile;
     d.actualFile = actual;
-    d.usedFallbackAsset = usedFb;
+    d.usedFallbackAsset = usedFb || _requestedFile != nil;
+    _requestedFile = nil;
 
     // 视图框与画布尺寸（crabwalk 按 bus/roam 的文件框处理，mini 按 miniMode.viewBox 等比缩放）
     BOOL vbMini = mini; // crabwalk 在入边前，fileViewBoxes 中有 bus/roam 覆盖，会自动命中
@@ -376,7 +437,9 @@
         LCUC_CONSIDER_DEADLINE(_clipEndMs);
         LCUC_CONSIDER_DEADLINE(_minDisplayUntilMs);
         LCUC_CONSIDER_DEADLINE(_autoReturnAtMs);
-        LCUC_CONSIDER_DEADLINE(_dockDeadlineMs);
+        if (_dockDelayMs > 0) LCUC_CONSIDER_DEADLINE(_dockDeadlineMs);
+        LCUC_CONSIDER_DEADLINE(_activityAtMs);
+        LCUC_CONSIDER_DEADLINE(_visualEndMs);
         LCUC_CONSIDER_DEADLINE(_sleepStageEndMs);
         LCUC_CONSIDER_DEADLINE(_periodicPeekAtMs);
         if (_taskKind == LCUCThemeTaskIdle && !_holdingPeek && !_periodicPeekActive && ![self _isInTransition]) {
