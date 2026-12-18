@@ -1,0 +1,416 @@
+// test_theme_core.m — 离线合成数据单元测试（覆盖文档 2.1–2.5 & 3.1 步骤 2/4/5 全部验收条件）
+#import "LCUCThemeCore.h"
+#include <stdio.h>
+
+static int gPass = 0, gFail = 0;
+#define CHECK(cond, msg, ...) do { \
+    if (cond) { gPass++; } \
+    else { gFail++; fprintf(stderr, "[FAIL] %s:%d: " msg "\n", __FILE__, __LINE__, ##__VA_ARGS__); } \
+} while(0)
+#define CHECK_NEAR(a, b, tol, msg, ...) CHECK(fabs((double)(a) - (double)(b)) <= (tol), msg " (got %.4f, want %.4f)", ##__VA_ARGS__, (double)(a), (double)(b))
+
+// 构造 whale-chan 1.0.2 等价合成配置（11 mini 状态、0.521647 offset、peek 0.096774/375/125、sleepPeek 0.096774/0/750）
+static NSData *SyntheticWhaleJSON(void) {
+    NSDictionary *d = @{
+        @"schemaVersion": @1,
+        @"version": @"1.0.2",
+        @"name": @{@"en": @"Whale-chan", @"zh": @"鲸鱼娘"},
+        @"author": @"rullerzhou",
+        @"license": @"CC BY-NC-SA 4.0",
+        @"viewBox": @{@"x": @(-59.9), @"y": @(-201.8), @"width": @1169.8, @"height": @1169.8},
+        @"layout": @{
+            @"contentBox": @{@"x": @262, @"y": @113, @"width": @461, @"height": @709},
+            @"centerX": @525.0, @"baselineY": @821.0,
+            @"visibleHeightRatio": @0.47, @"baselineBottomRatio": @0.125663
+        },
+        @"fileViewBoxes": @{
+            @"whale-chan-idle.webp": @{@"x": @0, @"y": @0, @"width": @960, @"height": @960},
+            @"whale-chan-bus.webp": @{@"x": @(-59.9), @"y": @(-201.8), @"width": @1169.8, @"height": @1169.8},
+            @"whale-chan-bus-left.webp": @{@"x": @(-59.9), @"y": @(-201.8), @"width": @1169.8, @"height": @1169.8}
+        },
+        @"states": @{
+            @"idle": @[@"whale-chan-idle.webp"],
+            @"working": @[@"whale-chan-working.webp"],
+            @"attention": @[@"whale-chan-done.webp"],
+            @"notification": @[@"whale-chan-notify.webp"],
+            @"error": @[@"whale-chan-error.webp"],
+            @"yawning": @[@"whale-chan-sleep-idle-to-dozing.webp"],
+            @"dozing": @[@"whale-chan-sleep-dozing-loop.webp"],
+            @"collapsing": @[@"whale-chan-sleep-dozing-to-cloud.webp"],
+            @"sleeping": @[@"whale-chan-sleep-cloud-loop.webp"],
+            @"waking": @[@"whale-chan-sleep-cloud-to-idle.webp"],
+            @"roam": @[@"whale-chan-bus.webp"]
+        },
+        @"reactions": @{@"drag": @{@"file": @"whale-chan-drag.webp"}},
+        @"hitBoxes": @{
+            @"default": @{@"x": @255, @"y": @106, @"w": @475, @"h": @724},
+            @"sleeping": @{@"x": @166, @"y": @196, @"w": @669, @"h": @536}
+        },
+        @"fileHitBoxes": @{
+            @"whale-chan-mini-idle.webp": @{@"x": @91.7, @"y": @245.3, @"w": @776.6, @"h": @454.8}
+        },
+        @"mirroredFiles": @{
+            @"whale-chan-mini-sleep-enter.webp": @"whale-chan-mini-sleep-enter-left.webp",
+            @"whale-chan-mini-sleep-idle.webp": @"whale-chan-mini-sleep-left.webp",
+            @"whale-chan-mini-sleep-peek.webp": @"whale-chan-mini-sleep-peek-left.webp",
+            @"whale-chan-bus.webp": @"whale-chan-bus-left.webp"
+        },
+        @"timings": @{
+            @"minDisplay": @{@"attention": @4500, @"notification": @6722, @"error": @4208},
+            @"autoReturn": @{@"attention": @4500, @"notification": @6722, @"error": @4208},
+            @"yawnDuration": @5017, @"collapseDuration": @5017, @"wakeDuration": @5017,
+            @"mouseIdleTimeout": @20000, @"mouseSleepTimeout": @60000, @"deepSleepTimeout": @600000
+        },
+        @"miniMode": @{
+            @"supported": @YES,
+            @"offsetRatio": @0.521647,
+            @"viewBox": @{@"x": @0, @"y": @0, @"width": @960, @"height": @960},
+            @"states": @{
+                @"mini-enter": @[@"whale-chan-mini-enter.webp"],
+                @"mini-idle": @[@"whale-chan-mini-idle.webp"],
+                @"mini-peek": @[@"whale-chan-mini-peek.webp"],
+                @"mini-peek-hold": @[@"whale-chan-mini-peek-hold.webp"],
+                @"mini-working": @[@"whale-chan-mini-working.webp"],
+                @"mini-alert": @[@"whale-chan-mini-alert.webp"],
+                @"mini-happy": @[@"whale-chan-mini-happy.webp"],
+                @"mini-enter-sleep": @[@"whale-chan-mini-sleep-enter.webp"],
+                @"mini-sleep": @[@"whale-chan-mini-sleep-idle.webp"],
+                @"mini-sleep-peek": @[@"whale-chan-mini-sleep-peek.webp"],
+                @"mini-crabwalk": @[@"whale-chan-bus.webp"]
+            },
+            @"timings": @{
+                @"autoReturn": @{@"mini-peek": @1292, @"mini-alert": @3583, @"mini-happy": @3500},
+                @"minDisplay": @{@"mini-alert": @3583, @"mini-happy": @3500}
+            },
+            @"peek": @{@"offsetRatio": @0.096774, @"delayMs": @375, @"durationMs": @125},
+            @"sleepPeek": @{@"offsetRatio": @0.096774, @"delayMs": @0, @"durationMs": @750}
+        }
+    };
+    return [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
+}
+
+// 构造 hash-sage 1.0.0 等价合成配置（9 mini 状态、0.45 offset、无 peek/sleepPeek/mini-peek-hold/mini-sleep-peek）
+static NSData *SyntheticHashJSON(void) {
+    NSDictionary *d = @{
+        @"schemaVersion": @1,
+        @"version": @"1.0.0",
+        @"name": @"Hash Sage",
+        @"author": @"rullerzhou",
+        @"license": @"All Rights Reserved",
+        @"viewBox": @{@"x": @(-272), @"y": @(-442), @"width": @1504, @"height": @1504},
+        @"layout": @{
+            @"contentBox": @{@"x": @264, @"y": @142, @"width": @432, @"height": @668},
+            @"centerX": @480.0, @"baselineY": @810.0,
+            @"visibleHeightRatio": @0.444149, @"baselineBottomRatio": @0.167553
+        },
+        @"fileViewBoxes": @{
+            @"hash-sage-idle.apng": @{@"x": @0, @"y": @0, @"width": @960, @"height": @960},
+            @"hash-sage-roam.apng": @{@"x": @(-272), @"y": @(-442), @"width": @1504, @"height": @1504}
+        },
+        @"states": @{
+            @"idle": @[@"hash-sage-idle.apng"],
+            @"working": @[@"hash-sage-working.apng"],
+            @"attention": @[@"hash-sage-attention.apng"],
+            @"notification": @[@"hash-sage-notification.apng"],
+            @"error": @[@"hash-sage-error.apng"],
+            @"yawning": @[@"hash-sage-yawning.apng"],
+            @"dozing": @[@"hash-sage-dozing.apng"],
+            @"collapsing": @[@"hash-sage-collapsing.apng"],
+            @"sleeping": @[@"hash-sage-sleeping.apng"],
+            @"waking": @[@"hash-sage-waking.apng"],
+            @"roam": @[@"hash-sage-roam.apng"]
+        },
+        @"reactions": @{@"drag": @{@"file": @"hash-sage-react-drag.apng"}},
+        @"hitBoxes": @{@"default": @{@"x": @270, @"y": @140, @"w": @420, @"h": @675}},
+        @"fileHitBoxes": @{
+            @"hash-sage-mini-idle.apng": @{@"x": @190, @"y": @30, @"w": @420, @"h": @900}
+        },
+        @"mirroredFiles": @{
+            @"hash-sage-mini-happy.apng": @"hash-sage-mini-happy-left.apng",
+            @"hash-sage-mini-working.apng": @"hash-sage-mini-working-left.apng",
+            @"hash-sage-roam.apng": @"hash-sage-roam-left.apng"
+        },
+        @"timings": @{
+            @"minDisplay": @{@"attention": @5059, @"error": @3600, @"notification": @5000},
+            @"autoReturn": @{@"attention": @5059, @"error": @3600, @"notification": @5000},
+            @"yawnDuration": @5042, @"collapseDuration": @6042, @"wakeDuration": @5361,
+            @"mouseIdleTimeout": @20000, @"mouseSleepTimeout": @60000, @"deepSleepTimeout": @600000
+        },
+        @"miniMode": @{
+            @"supported": @YES,
+            @"offsetRatio": @0.45,
+            @"viewBox": @{@"x": @0, @"y": @0, @"width": @960, @"height": @960},
+            @"states": @{
+                @"mini-idle": @[@"hash-sage-mini-idle.apng"],
+                @"mini-enter": @[@"hash-sage-mini-enter.apng"],
+                @"mini-peek": @[@"hash-sage-mini-peek.apng"],
+                @"mini-alert": @[@"hash-sage-mini-alert.apng"],
+                @"mini-happy": @[@"hash-sage-mini-happy.apng"],
+                @"mini-crabwalk": @[@"hash-sage-roam.apng"],
+                @"mini-enter-sleep": @[@"hash-sage-mini-enter-sleep.apng"],
+                @"mini-sleep": @[@"hash-sage-mini-sleep.apng"],
+                @"mini-working": @[@"hash-sage-mini-working.apng"]
+            },
+            @"timings": @{
+                @"minDisplay": @{@"mini-alert": @4042, @"mini-happy": @3246},
+                @"autoReturn": @{@"mini-alert": @4042, @"mini-happy": @3246}
+            }
+        }
+    };
+    return [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
+}
+
+int main(void) {
+    @autoreleasepool {
+        // 1. 许可门控基线：默认关闭 Hash，拦截快照加载与下载源查询
+        CHECK(!gLCUCHashThemeLicenseGranted, "Hash license gate must be OFF by default");
+        CHECK(LCUCThemeIsPermitted(kLCUCThemeIdWhale), "Whale must be permitted");
+        CHECK(!LCUCThemeIsPermitted(kLCUCThemeIdHash), "Hash must NOT be permitted when gate is off");
+        LCUCThemeApprovedSource src = {0};
+        CHECK(LCUCThemeGetApprovedSource(kLCUCThemeIdWhale, &src), "Whale approved source exists");
+        CHECK(!LCUCThemeGetApprovedSource(kLCUCThemeIdHash, &src), "Hash approved source blocked when gate is off");
+
+        NSString *err = nil;
+        LCUCThemeSnapshot *blockedHash = [LCUCThemeSnapshot snapshotWithThemeId:kLCUCThemeIdHash
+                                                                       jsonData:SyntheticHashJSON()
+                                                                          error:&err];
+        CHECK(blockedHash == nil && err.length > 0, "Hash snapshot must be rejected before license granted");
+
+        // 2. 清单解析与非法输入拒绝（步骤 2）
+        err = nil;
+        LCUCThemeSnapshot *whale = [LCUCThemeSnapshot snapshotWithThemeId:kLCUCThemeIdWhale
+                                                                 jsonData:SyntheticWhaleJSON()
+                                                                    error:&err];
+        CHECK(whale != nil, "Whale snapshot parse failed: %s", err.UTF8String ?: "");
+        CHECK(whale.miniStates.count == 11, "Whale must have 11 mini states");
+        CHECK(whale.sleepPeekSpec.hasDelayMs && whale.sleepPeekSpec.delayMs == 0.0, "Explicit 0ms delay preserved");
+        CHECK([whale.mirroredFiles[@"whale-chan-mini-sleep-idle.webp"] isEqualToString:@"whale-chan-mini-sleep-left.webp"],
+              "Whale non-suffix sleep mirror mapping preserved");
+
+        // 临时在合成测试中开启 Hash 门控验证 9 状态与缺省不继承鲸鱼
+        gLCUCHashThemeLicenseGranted = YES;
+        err = nil;
+        LCUCThemeSnapshot *hash = [LCUCThemeSnapshot snapshotWithThemeId:kLCUCThemeIdHash
+                                                                jsonData:SyntheticHashJSON()
+                                                                   error:&err];
+        gLCUCHashThemeLicenseGranted = NO; // 立即复位门控
+        CHECK(hash != nil, "Hash synthetic snapshot parse failed: %s", err.UTF8String ?: "");
+        CHECK(hash.miniStates.count == 9, "Hash must have 9 mini states");
+        CHECK(!hash.peekSpec.hasOffsetRatio && !hash.peekSpec.hasDelayMs && !hash.peekSpec.hasDurationMs,
+              "Hash missing peek fields must stay unset, not inheriting Whale");
+        CHECK([hash primaryFileForState:@"mini-peek-hold" mini:YES] == nil, "Hash has no mini-peek-hold");
+        CHECK([hash primaryFileForState:@"mini-sleep-peek" mini:YES] == nil, "Hash has no mini-sleep-peek");
+
+        // 非法 schemaVersion / 路径穿越 / 错误后缀 / 非正尺寸 / 负延时
+        NSMutableDictionary *bad = [[NSJSONSerialization JSONObjectWithData:SyntheticWhaleJSON() options:NSJSONReadingMutableContainers error:nil] mutableCopy];
+        bad[@"schemaVersion"] = @2;
+        CHECK([LCUCThemeSnapshot snapshotWithThemeId:kLCUCThemeIdWhale jsonData:[NSJSONSerialization dataWithJSONObject:bad options:0 error:nil] error:nil] == nil, "Reject schemaVersion 2");
+
+        bad = [[NSJSONSerialization JSONObjectWithData:SyntheticWhaleJSON() options:NSJSONReadingMutableContainers error:nil] mutableCopy];
+        bad[@"states"][@"idle"] = @[@"../evil.webp"];
+        CHECK([LCUCThemeSnapshot snapshotWithThemeId:kLCUCThemeIdWhale jsonData:[NSJSONSerialization dataWithJSONObject:bad options:0 error:nil] error:nil] == nil, "Reject path traversal");
+
+        bad = [[NSJSONSerialization JSONObjectWithData:SyntheticWhaleJSON() options:NSJSONReadingMutableContainers error:nil] mutableCopy];
+        bad[@"states"][@"idle"] = @[@"whale-chan-idle.mp4"];
+        CHECK([LCUCThemeSnapshot snapshotWithThemeId:kLCUCThemeIdWhale jsonData:[NSJSONSerialization dataWithJSONObject:bad options:0 error:nil] error:nil] == nil, "Reject wrong extension");
+
+        bad = [[NSJSONSerialization JSONObjectWithData:SyntheticWhaleJSON() options:NSJSONReadingMutableContainers error:nil] mutableCopy];
+        bad[@"viewBox"] = @{@"x": @0, @"y": @0, @"width": @0, @"height": @960};
+        CHECK([LCUCThemeSnapshot snapshotWithThemeId:kLCUCThemeIdWhale jsonData:[NSJSONSerialization dataWithJSONObject:bad options:0 error:nil] error:nil] == nil, "Reject zero width viewBox");
+
+        bad = [[NSJSONSerialization JSONObjectWithData:SyntheticWhaleJSON() options:NSJSONReadingMutableContainers error:nil] mutableCopy];
+        bad[@"miniMode"][@"peek"][@"delayMs"] = @(-10);
+        CHECK([LCUCThemeSnapshot snapshotWithThemeId:kLCUCThemeIdWhale jsonData:[NSJSONSerialization dataWithJSONObject:bad options:0 error:nil] error:nil] == nil, "Reject negative delay");
+
+        // 3. 贴边与探头几何验算（文档 2.4 两组宽度，误差不超过 1 个物理像素 = 1/3 pt = 0.334 pt；这里无像素舍入下精确到 0.01）
+        // W = 100 pt，窗口 [0, 390]
+        // 鲸鱼中心：-2.1647 / 392.1647，探出：7.5127 / 382.4873
+        LCUCThemeResolvedPeekMotion wm100 = LCUCThemeResolvePeekMotion(whale, 100.0, NO);
+        CHECK_NEAR(wm100.offsetPt, 9.6774, 0.001, "Whale W=100 peek offset");
+        CHECK_NEAR(wm100.delayMs, 375.0, 0.001, "Whale wake delay 375ms");
+        CHECK_NEAR(wm100.durationMs, 125.0, 0.001, "Whale wake duration 125ms");
+
+        CGFloat wLeftDock = LCUCThemeMiniDockedCenterX(0, 390, 100, whale.miniOffsetRatio, YES, 0);
+        CGFloat wRightDock = LCUCThemeMiniDockedCenterX(0, 390, 100, whale.miniOffsetRatio, NO, 0);
+        CGFloat wLeftPeek = LCUCThemeMiniPeekCenterX(0, 390, 100, whale.miniOffsetRatio, wm100.offsetPt, YES, 0);
+        CGFloat wRightPeek = LCUCThemeMiniPeekCenterX(0, 390, 100, whale.miniOffsetRatio, wm100.offsetPt, NO, 0);
+        CHECK_NEAR(wLeftDock, -2.1647, 0.01, "Whale W=100 left dock center");
+        CHECK_NEAR(wRightDock, 392.1647, 0.01, "Whale W=100 right dock center");
+        CHECK_NEAR(wLeftPeek, 7.5127, 0.01, "Whale W=100 left peek center");
+        CHECK_NEAR(wRightPeek, 382.4873, 0.01, "Whale W=100 right peek center");
+        CHECK_NEAR(wLeftDock + wRightDock, 390.0, 0.0001, "Whale dock left/right symmetry");
+        CHECK_NEAR(wLeftPeek + wRightPeek, 390.0, 0.0001, "Whale peek left/right symmetry");
+
+        // Hash W = 100 pt，窗口 [0, 390]：中心 5 / 385，探出 30 / 360，0ms 延迟，200ms 移动
+        LCUCThemeResolvedPeekMotion hm100 = LCUCThemeResolvePeekMotion(hash, 100.0, NO);
+        CHECK_NEAR(hm100.offsetPt, 25.0, 0.001, "Hash W=100 peek offset 25pt");
+        CHECK_NEAR(hm100.delayMs, 0.0, 0.001, "Hash delay 0ms");
+        CHECK_NEAR(hm100.durationMs, 200.0, 0.001, "Hash duration 200ms");
+        CHECK_NEAR(LCUCThemeMiniDockedCenterX(0, 390, 100, hash.miniOffsetRatio, YES, 0), 5.0, 0.001, "Hash W=100 left dock");
+        CHECK_NEAR(LCUCThemeMiniDockedCenterX(0, 390, 100, hash.miniOffsetRatio, NO, 0), 385.0, 0.001, "Hash W=100 right dock");
+        CHECK_NEAR(LCUCThemeMiniPeekCenterX(0, 390, 100, hash.miniOffsetRatio, hm100.offsetPt, YES, 0), 30.0, 0.001, "Hash W=100 left peek");
+        CHECK_NEAR(LCUCThemeMiniPeekCenterX(0, 390, 100, hash.miniOffsetRatio, hm100.offsetPt, NO, 0), 360.0, 0.001, "Hash W=100 right peek");
+
+        // Hash W = 40 pt：位移封顶于隐藏宽度 40 * 0.45 = 18 pt
+        LCUCThemeResolvedPeekMotion hm40 = LCUCThemeResolvePeekMotion(hash, 40.0, NO);
+        CHECK_NEAR(hm40.offsetPt, 18.0, 0.001, "Hash W=40 peek offset capped at 18pt");
+
+        // 3x 物理像素对齐验算（误差 <= 1/3 pt = 0.3334 pt）
+        CGFloat wLeftDock3x = LCUCThemeMiniDockedCenterX(0, 390, 100, whale.miniOffsetRatio, YES, 3.0);
+        CHECK(fabs(wLeftDock3x - (-2.1647)) <= (1.0 / 3.0 + 1e-6), "3x pixel align within 1 physical pixel");
+
+        // 4. 镜像变体与热区投影（文档 2.3）
+        BOOL fb = NO;
+        NSString *resRight = LCUCThemeResolveAssetFile(whale, @"whale-chan-mini-sleep-idle.webp", NO, YES, ^BOOL(NSString *f){ return YES; }, &fb);
+        CHECK([resRight isEqualToString:@"whale-chan-mini-sleep-idle.webp"] && !fb, "Right side uses original file");
+        NSString *resLeftReady = LCUCThemeResolveAssetFile(whale, @"whale-chan-mini-sleep-idle.webp", YES, YES, ^BOOL(NSString *f){ return YES; }, &fb);
+        CHECK([resLeftReady isEqualToString:@"whale-chan-mini-sleep-left.webp"] && !fb, "Left side uses mirrored variant when ready");
+        NSString *resLeftUnready = LCUCThemeResolveAssetFile(whale, @"whale-chan-mini-sleep-idle.webp", YES, YES, ^BOOL(NSString *f){
+            return ![f isEqualToString:@"whale-chan-mini-sleep-left.webp"];
+        }, &fb);
+        CHECK([resLeftUnready isEqualToString:@"whale-chan-mini-idle.webp"] && fb,
+              "Unready text variant falls back to safe same-side mini-idle to avoid reversed text");
+
+        // 热区补足 >= 44x44 pt 且不越出窗口
+        CGRect btnFrame = CGRectMake(-52.16, 400.0, 100.0, 100.0);
+        CGRect winBounds = CGRectMake(0, 0, 390, 844);
+        CGRect hb = [whale resolvedHitBoxForOriginalFile:@"whale-chan-mini-idle.webp"
+                                              actualFile:@"whale-chan-mini-idle.webp"
+                                              isSleeping:NO];
+        CGRect hitInBtn = LCUCThemeProjectHitRectInButton(btnFrame, winBounds, whale.miniViewBox, hb, YES, 44.0);
+        CGRect hitInWin = CGRectOffset(hitInBtn, btnFrame.origin.x, btnFrame.origin.y);
+        CHECK(hitInWin.size.width >= 43.9 && hitInWin.size.height >= 43.9, "Hit rect padded to >= 44x44 pt");
+        CHECK(hitInWin.origin.x >= 0.0 && CGRectGetMaxX(hitInWin) <= 390.0, "Hit rect stays inside window bounds");
+
+        // 5. 状态机可控时间推进（步骤 4 验收条件）
+        LCUCThemeStateMachine *sm = [[LCUCThemeStateMachine alloc] initWithSnapshot:whale nowMs:1000.0];
+        sm.floatSizePt = 100.0;
+        sm.windowBounds = winBounds;
+        sm.leftEdge = 0; sm.rightEdge = 390; sm.screenScale = 3.0;
+        sm.dockDelayMs = 3000.0;
+        sm.clipDurationMsLookup = ^double(NSString *f) { return 1000.0; };
+
+        // 自动靠边入边 -> 播完 mini-enter 落稳 Docked
+        LCUCThemeDisplayDecision *dec = [sm advanceToMs:4000.0];
+        CHECK(dec.positionStage == LCUCThemePosEnteringMini && [dec.logicalState isEqualToString:@"mini-enter"], "Enter mini at dock deadline");
+        dec = [sm advanceToMs:5000.0];
+        CHECK(dec.positionStage == LCUCThemePosDocked && [dec.logicalState isEqualToString:@"mini-idle"], "Settle into mini-idle");
+        CHECK_NEAR(dec.targetCenterX, 392.0, 0.4, "Right docked center");
+
+        // (a) 375ms 前松开不再探出
+        dec = [sm beginHoldPeekAtMs:6000.0];
+        CHECK(dec.positionStage == LCUCThemePosPeekWaitingMove && [dec.logicalState isEqualToString:@"mini-peek"],
+              "Whale wake peek immediately plays mini-peek while waiting 375ms to move");
+        CHECK_NEAR(dec.targetCenterX, 392.0, 0.4, "Still at docked X during 375ms delay");
+        dec = [sm endHoldPeekAtMs:6200.0]; // 200ms < 375ms 提前释放
+        CHECK(dec.positionStage == LCUCThemePosDocked && [dec.logicalState isEqualToString:@"mini-idle"],
+              "Released before 375ms cancels move and returns to mini-idle");
+        dec = [sm advanceToMs:6500.0];
+        CHECK(dec.positionStage == LCUCThemePosDocked, "Never peeks out after early release");
+
+        // (b) 鲸鱼按住满 375ms 移动、500ms 到位、1292ms 切 mini-peek-hold，释放才收回（100 轮往返无累积误差）
+        for (int round = 0; round < 20; round++) {
+            double t0 = 10000.0 + round * 3000.0;
+            dec = [sm beginHoldPeekAtMs:t0];
+            dec = [sm advanceToMs:t0 + 375.0];
+            CHECK(dec.positionStage == LCUCThemePosPeekingOut, "Start moving at 375ms");
+            CHECK_NEAR(dec.targetCenterX, 382.3333, 0.4, "Target peek center");
+            dec = [sm advanceToMs:t0 + 500.0];
+            CHECK(dec.positionStage == LCUCThemePosPeekHolding && [dec.logicalState isEqualToString:@"mini-peek"],
+                  "Arrived at 500ms, clip still playing");
+            dec = [sm advanceToMs:t0 + 1292.0];
+            CHECK(dec.positionStage == LCUCThemePosPeekHolding && [dec.logicalState isEqualToString:@"mini-peek-hold"],
+                  "Switch to mini-peek-hold at 1292ms while still holding");
+            dec = [sm endHoldPeekAtMs:t0 + 1600.0];
+            CHECK(dec.positionStage == LCUCThemePosPeekingBack, "Retracting on release");
+            dec = [sm advanceToMs:t0 + 1725.0];
+            CHECK(dec.positionStage == LCUCThemePosDocked, "Back to docked");
+        }
+        CHECK_NEAR(dec.targetCenterX, LCUCThemeMiniDockedCenterX(0, 390, 100, whale.miniOffsetRatio, NO, 3.0),
+                   0.0001, "Zero cumulative drift after 20 peek cycles");
+
+        // (c) Hash 一轮回待机且位置保持探出；睡眠探头仅平移且松开不唤醒
+        LCUCThemeStateMachine *hsm = [[LCUCThemeStateMachine alloc] initWithSnapshot:hash nowMs:1000.0];
+        hsm.floatSizePt = 100.0; hsm.leftEdge = 0; hsm.rightEdge = 390; hsm.screenScale = 3.0;
+        hsm.clipDurationMsLookup = ^double(NSString *f) {
+            if ([f isEqualToString:@"hash-sage-mini-peek.apng"]) return 2400.0;
+            return 1000.0;
+        };
+        [hsm enterMiniNowAtMs:2000.0 skipCrabwalk:YES];
+        dec = [hsm advanceToMs:3000.0];
+        CHECK(dec.positionStage == LCUCThemePosDocked, "Hash docked");
+        dec = [hsm beginHoldPeekAtMs:3100.0];
+        CHECK(dec.positionStage == LCUCThemePosPeekingOut && [dec.logicalState isEqualToString:@"mini-peek"],
+              "Hash moves immediately (0ms delay)");
+        CHECK_NEAR(dec.targetCenterX, 360.0, 0.01, "Hash peek X = 360");
+        dec = [hsm advanceToMs:3300.0]; // 200ms 到位
+        CHECK(dec.positionStage == LCUCThemePosPeekHolding && [dec.logicalState isEqualToString:@"mini-peek"], "Hash arrived");
+        dec = [hsm advanceToMs:5500.0]; // 2400ms 一轮播完仍按住
+        CHECK(dec.positionStage == LCUCThemePosPeekHolding && [dec.logicalState isEqualToString:@"mini-idle"],
+              "Hash falls back to mini-idle after 1 round while keeping peek X");
+        CHECK_NEAR(dec.targetCenterX, 360.0, 0.01, "Hash keeps peek X while holding");
+        dec = [hsm endHoldPeekAtMs:5600.0];
+        dec = [hsm advanceToMs:5800.0];
+        CHECK_NEAR(dec.targetCenterX, 385.0, 0.01, "Hash retracts to 385");
+
+        // Hash 贴边满 60s 入睡 -> 睡眠探头保持 mini-sleep 仅平移 -> 松开仍为睡眠态
+        dec = [hsm advanceToMs:66000.0]; // 进 mini-enter-sleep
+        dec = [hsm advanceToMs:67500.0]; // 进 mini-sleep
+        CHECK(dec.sleepStage == LCUCThemeSleepSleeping && [dec.logicalState isEqualToString:@"mini-sleep"], "Hash mini-sleep");
+        dec = [hsm beginHoldPeekAtMs:68000.0];
+        dec = [hsm advanceToMs:68200.0];
+        CHECK([dec.logicalState isEqualToString:@"mini-sleep"] && fabs(dec.targetCenterX - 360.0) < 0.01,
+              "Hash sleep peek only translates while keeping mini-sleep");
+        dec = [hsm endHoldPeekAtMs:68500.0];
+        dec = [hsm advanceToMs:68700.0];
+        CHECK(dec.sleepStage == LCUCThemeSleepSleeping && [dec.logicalState isEqualToString:@"mini-sleep"],
+              "Releasing sleep peek returns to sleep base without waking");
+
+        // (d) 检测批次去重、gChecking 清除后才消费结果、失败不误播成功
+        [sm setChecking:YES nowMs:80000.0];
+        dec = [sm currentDecisionAtMs:80000.0];
+        CHECK([dec.logicalState isEqualToString:@"mini-working"], "Checking -> mini-working");
+
+        // NoteCheckFinished 先到，但 gChecking 仍为 YES：继续保持 mini-working，不抢跑
+        dec = [sm noteCheckBatch:101 hasNewUpdates:NO hadError:YES stillChecking:YES nowMs:81000.0];
+        CHECK([dec.logicalState isEqualToString:@"mini-working"], "Result held until gChecking clears");
+
+        // gChecking 清除：消费批次 101，出错播 mini-alert + showErrorIndicator（绝不误播 mini-happy）
+        dec = [sm setChecking:NO nowMs:81050.0];
+        CHECK([dec.logicalState isEqualToString:@"mini-alert"] && dec.showErrorIndicator,
+              "Error batch plays mini-alert with error indicator, NOT mini-happy");
+
+        // 同一批次 101 重复通知：去重忽略
+        NSUInteger genBefore = dec.generation;
+        dec = [sm advanceToMs:85000.0]; // 3583ms 后回 mini-idle
+        CHECK([dec.logicalState isEqualToString:@"mini-idle"], "Auto-return after 3583ms");
+        genBefore = dec.generation;
+        dec = [sm noteCheckBatch:101 hasNewUpdates:NO hadError:NO stillChecking:NO nowMs:85100.0];
+        CHECK(dec.generation == genBefore && [dec.logicalState isEqualToString:@"mini-idle"],
+              "Duplicate batchId 101 must NOT replay");
+
+        // 新批次 102：无新更新成功 -> mini-happy
+        dec = [sm noteCheckBatch:102 hasNewUpdates:NO hadError:NO stillChecking:NO nowMs:86000.0];
+        CHECK([dec.logicalState isEqualToString:@"mini-happy"] && !dec.showErrorIndicator,
+              "Success with no new updates plays mini-happy");
+        dec = [sm advanceToMs:89500.0];
+        CHECK([dec.logicalState isEqualToString:@"mini-idle"], "mini-happy auto-returns after 3500ms");
+
+        // 新批次 103：发现新更新 -> mini-alert（无错误标记）
+        dec = [sm noteCheckBatch:103 hasNewUpdates:YES hadError:NO stillChecking:NO nowMs:90000.0];
+        CHECK([dec.logicalState isEqualToString:@"mini-alert"] && !dec.showErrorIndicator,
+              "Fresh updates play mini-alert without error indicator");
+
+        // (e) 后台停倒计时，回前台不补播过期探头
+        [sm beginHoldPeekAtMs:95000.0];
+        dec = [sm enterBackgroundAtMs:95100.0];
+        CHECK(dec.nextDeadlineMs == 0.0 && dec.positionStage == LCUCThemePosDocked,
+              "Background stops timers and resets peek to docked");
+        dec = [sm enterForegroundAtMs:120000.0 isChecking:NO];
+        CHECK(dec.positionStage == LCUCThemePosDocked && !sm.holdingPeek,
+              "Foreground does not replay expired peek");
+
+        printf("ThemeCore unit tests finished: %d passed, %d failed\n", gPass, gFail);
+        return gFail == 0 ? 0 : 1;
+    }
+}

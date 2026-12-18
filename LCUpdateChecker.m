@@ -14,6 +14,7 @@
 #import <unistd.h>
 #import <errno.h>
 #import <string.h>
+#import "LCUCThemeUI.h"
 
 #define LCUC_VERSION @"0.6.9"
 static NSString *const kLCUCRepo=@"githubdulong/LCUpdateChecker";
@@ -84,7 +85,12 @@ static BOOL FloatDockOn(void){return BoolOr([UD() objectForKey:kFloatDockOn],YES
 static CGFloat FloatSize(void){id v=[UD() objectForKey:kFloatSize];return [v isKindOfClass:NSNumber.class]?MAX(24,MIN(120,[v doubleValue])):56;}
 static CGFloat FloatDockAlpha(void){id v=[UD() objectForKey:kFloatAlpha];return [v isKindOfClass:NSNumber.class]?MAX(0.1,MIN(0.9,[v doubleValue]/100.0)):0.35;}
 static NSTimeInterval FloatDockDelay(void){if(!FloatDockOn())return 0;id v=[UD() objectForKey:kFloatDockDelay];if(![v isKindOfClass:NSNumber.class])return 3;double d=[v doubleValue];return d<0.25?0:MIN(60,d);} // 滑杆最左=不隐藏；旧开关关=不隐藏，拖滑杆自动恢复
-static NSString *FloatStyleName(NSInteger st){return @[@"哆啦A梦",@"哆啦A梦",@"哆啦A梦",@"哆啦A梦",@"哆啦A梦",@"自定义图片",@"哆啦A梦",@"哆啦A梦",@"在线原生动画",@"哆啦A梦"][MAX(0,MIN(9,st))];}
+static NSString *FloatStyleName(NSInteger st){
+    if(st==8&&LCUCSelectedPermittedThemeId().length){
+        return [LCUCSelectedPermittedThemeId() isEqualToString:kLCUCThemeIdWhale]?@"鲸鱼娘主题":@"在线完整主题";
+    }
+    return @[@"哆啦A梦",@"哆啦A梦",@"哆啦A梦",@"哆啦A梦",@"哆啦A梦",@"自定义图片",@"哆啦A梦",@"哆啦A梦",@"在线原生动画",@"哆啦A梦"][MAX(0,MIN(9,st))];
+}
 static NSArray<UIImage*> *DoraemonFrames(void);
 static NSString *FloatCustomCachePath(void);
 static void RefreshAllBanners(void);
@@ -101,10 +107,18 @@ static UIImage *PredecodedFrame(CGImageRef cg);
 static NSArray<UIImage*> *WhaleClipFramesCached(NSInteger clip);
 static void WhaleClipFramesAsync(NSInteger clip,void(^done)(NSArray<UIImage*>*frames));
 static UIImage *WhaleClipFirstFrame(NSInteger clip);
-// 检测完成/失败的一次性动作（done 播一遍 / error 播一遍，到期自动回落）
+// 检测完成/失败的一次性动作（done 播一遍 / error 播一遍，到期自动回落；完整主题按批次 ID 去重）
 static NSInteger gWhaleTransientClip=-1;
 static NSTimeInterval gWhaleTransientUntil=0;
-static void NoteCheckFinished(BOOL hadError){
+static NSUInteger gCheckBatchCounter=0;
+static NSUInteger gActiveCheckBatchId=0;
+static NSUInteger gLastFinishedBatchId=0;
+static BOOL gLastBatchHasNewUpdates=NO;
+static BOOL gLastBatchHadError=NO;
+static void NoteCheckBatchFinished(NSUInteger batchId,BOOL hasNewUpdates,BOOL hadError){
+    gLastFinishedBatchId=batchId;
+    gLastBatchHasNewUpdates=hasNewUpdates;
+    gLastBatchHadError=hadError;
     gWhaleTransientClip=hadError?LCUCWhaleError:LCUCWhaleDone;
     NSTimeInterval dur=hadError?4.25:1.55; // error 101帧 / done 36帧，24fps 播一遍
     gWhaleTransientUntil=NSDate.date.timeIntervalSince1970+dur;
@@ -115,6 +129,10 @@ static void NoteCheckFinished(BOOL hadError){
             gWhaleTransientClip=-1; gWhaleTransientUntil=0;
             [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];
         }});
+}
+static void NoteCheckFinished(BOOL hadError){
+    NSUInteger bid=gActiveCheckBatchId?:(++gCheckBatchCounter);
+    NoteCheckBatchFinished(bid,NO,hadError);
 }
 @interface LCUCWhaleGalleryVC : UICollectionViewController @end
 @interface LCUCAnimGalleryVC : UICollectionViewController
@@ -1338,7 +1356,12 @@ static void CheckUpdatesImpl(BOOL force,NSString *source,void(^done)(void)){
         }
         for(LCUCUpdate *up in found.allValues)Diag(@"  🔴 %@ %@→%@",up.appName,up.localVersion,up.latestVersion);
         [UD() setObject:[gDiagLines componentsJoinedByString:@"\n"] forKey:kDiag];
-        NoteCheckFinished(errCount>0); // 鲸鱼娘 done/error 一次性动作（其它形象忽略）
+        BOOL hasFresh=NO;
+        for(NSString *bid3 in found){
+            LCUCUpdate *u3=found[bid3],*o3=prev[bid3];
+            if(!o3||![SafeString(o3.latestVersion) isEqualToString:SafeString(u3.latestVersion)]){hasFresh=YES;break;}
+        }
+        NoteCheckBatchFinished(gActiveCheckBatchId,hasFresh,errCount>0); // 鲸鱼娘 done/error 或完整主题批次反馈
         [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCUpdatesChanged" object:nil];
         [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];
         if(done)done();
@@ -1352,6 +1375,7 @@ static void CheckUpdates(BOOL force,NSString *source,void(^done)(void)){
     if(gChecking){ if(force)gPendingForce=YES; LCUC_LOG(@"check already running, queued force=%d",force);
         SetProgress(ProgressText()?:@"检测进行中…"); if(done)done(); return; }
     gChecking=YES;
+    gActiveCheckBatchId=++gCheckBatchCounter;
     dispatch_async(dispatch_get_main_queue(),^{
         [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];});
     // 检测全程后台队列：已安装扫描/本地 IPA 解析/源拉取都是同步重活，
@@ -2216,7 +2240,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     switch(TriggerType()){
         case 0: case 1: ui=@[@1,@2]; break;                 // 多指点按/长按：只有指数
         case 2: ui=@[@1]; break;                            // 摇一摇：无多余项
-        default: ui=@[@1,@16,@26,@27,@17,@18,@19,@20,@21]; break;   // 桌面宠物：形象/原生动画两项目/靠边参数
+        default: ui=@[@1,@16,@25,@26,@27,@17,@18,@19,@20,@21]; break; // 桌面宠物：形象/完整主题(miniMode)/原生单片两项目/靠边参数
     }
     NSArray *diag=gSafeMode?@[@14,@22,@24,@100,@101,@102,@103]:@[@14,@22,@100,@101,@102,@103];
     return @[@[@0,@15],@[],@[@3,@4,@5,@23,@8,@11,@10],@[@6,@7,@9],
@@ -2270,7 +2294,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     c.detailTextLabel.font=[UIFont systemFontOfSize:13]; c.detailTextLabel.textColor=UIColor.secondaryLabelColor;
     c.selectionStyle=UITableViewCellSelectionStyleDefault;
     if(item>=0&&item<100){
-        NSArray *titles=@[@"启用更新检测",@"触发方式",@"触发指数",@"检测间隔",@"检测范围",@"本地检测（IPA/本地源）",@"GitHub Token",@"验证 Token / 额度",@"源管理",@"GitHub 绑定",@"忽略列表",@"红点样式",@"更新通知",@"测试通知",@"诊断信息",@"立即检测",@"桌面宠物形象",@"自定义形象地址",@"桌面宠物大小",@"靠边透明度",@"靠边隐藏延迟",@"桌面宠物说明",@"检查本体更新",@"内置大源聚合",@"退出安全模式",@"",@"鲸鱼动画",@"哈希仙人动画",@"靠边隐藏"];
+        NSArray *titles=@[@"启用更新检测",@"触发方式",@"触发指数",@"检测间隔",@"检测范围",@"本地检测（IPA/本地源）",@"GitHub Token",@"验证 Token / 额度",@"源管理",@"GitHub 绑定",@"忽略列表",@"红点样式",@"更新通知",@"测试通知",@"诊断信息",@"立即检测",@"桌面宠物形象",@"自定义形象地址",@"桌面宠物大小",@"靠边透明度",@"靠边隐藏延迟",@"桌面宠物说明",@"检查本体更新",@"内置大源聚合",@"退出安全模式",@"完整贴边主题 (miniMode)",@"鲸鱼动画",@"哈希仙人动画",@"靠边隐藏"];
         c.textLabel.text=titles[item];
         if(item==0){UISwitch *sw=[UISwitch new];sw.on=Enabled();[sw addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
         if(item==1)c.detailTextLabel.text=@[@"多指点按",@"多指长按",@"摇一摇",@"桌面宠物"][MIN(TriggerType(),3)];
@@ -2296,9 +2320,14 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
         if(item==12){UISwitch *sw=[UISwitch new];sw.on=NotifyOn();[sw addTarget:self action:@selector(toggleNotify:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
         if(item==13)c.detailTextLabel.text=self.notifStatus?:@"查询中…";
         if(item==16)c.detailTextLabel.text=FloatStyleName(FloatStyle());
+        if(item==25){
+            NSString *tid=LCUCSelectedPermittedThemeId();
+            BOOL ready=(FloatStyle()==8&&tid.length&&[LCUCSharedThemeStore() loadInstalledSnapshotForThemeId:tid error:nil]!=nil);
+            c.detailTextLabel.text=ready?@"鲸鱼娘主题 · 已启用":@"贴边/长按探头状态机（可与单片切换）";
+        }
         if(item==26||item==27){NSString *at=AnimSelectedTitle();
             NSString *sel=SafeString([UD() objectForKey:kAnimSelected]);
-            BOOL mine=at.length&&[sel hasPrefix:(item==26?@"whale:":@"hash:")];
+            BOOL mine=at.length&&!LCUCSelectedPermittedThemeId().length&&[sel hasPrefix:(item==26?@"whale:":@"hash:")];
             c.detailTextLabel.text=mine?at:@"点开挑选，选哪个下哪个";}
         if(item==17){NSString *u=SafeString([UD() objectForKey:kFloatCustomURL]);
             c.detailTextLabel.text=u.length?([NSFileManager.defaultManager fileExistsAtPath:FloatCustomCachePath()?:@""]?@"已缓存":@"已填，未缓存"):@"未填写";} // 只查文件存在，不同步解码图片
@@ -2585,6 +2614,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"桌面宠物说明"
         message:@"先把「触发方式」选为「桌面宠物」，以下参数才生效，改完立即生效不用重启：\n\n"
         @"• 桌面宠物形象：哆啦A梦（默认，多动作动态），或选「自定义图片」\n"
+        @"• 完整贴边主题 (miniMode)：样式 8 下显式启用完整贴边主题（当前已获许可开放鲸鱼娘 1.0.2），贴边后长按探头、松开收回、短点展开，并随检测状态与结果反馈切换动作；关闭后无缝恢复原单片配置\n"
         @"• 鲸鱼动画 / 哈希仙人动画：点开列表选哪个下载哪个原生动画缓存（每项目最多3个，超了自动覆盖最旧），透明底丝滑循环，之后离线用缓存\n"
         @"• 自定义形象地址：填 https 图片直链（png/jpg，≤5MB），保存后自动下载缓存到本机；选自定义形象时显示它，下载失败回退哆啦A梦\n"
         @"• 桌面宠物大小：滑块 24–120 连续调节，默认 56\n"
@@ -2723,10 +2753,12 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
                 [UD() setInteger:st forKey:kFloatStyle];
                 [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
                 [self reload];}]]; }
-        [ac addAction:[UIAlertAction actionWithTitle:@"鲸鱼动画…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        [ac addAction:[UIAlertAction actionWithTitle:@"完整贴边主题 (miniMode)…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+            [self.navigationController pushViewController:[LCUCThemeSettingsVC new] animated:YES];}]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"鲸鱼动画（在线单片）…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
             LCUCAnimGalleryVC *g=[LCUCAnimGalleryVC new]; g.project=0;
             [self.navigationController pushViewController:g animated:YES];}]];
-        [ac addAction:[UIAlertAction actionWithTitle:@"哈希仙人动画…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        [ac addAction:[UIAlertAction actionWithTitle:@"哈希仙人动画（在线单片）…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
             LCUCAnimGalleryVC *g=[LCUCAnimGalleryVC new]; g.project=1;
             [self.navigationController pushViewController:g animated:YES];}]];
         [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -2734,6 +2766,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
         ac.popoverPresentationController.permittedArrowDirections=0;
         [self presentViewController:ac animated:YES completion:nil];
     }
+    if(item==25)[self.navigationController pushViewController:[LCUCThemeSettingsVC new] animated:YES];
     if(item==26||item==27){LCUCAnimGalleryVC *g=[LCUCAnimGalleryVC new]; g.project=(item==27);
         [self.navigationController pushViewController:g animated:YES];}
     if(item==17)[self editFloatCustomURL];
@@ -3811,7 +3844,10 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
             __strong typeof(weakSelf) self=weakSelf; if(!self)return;
             self.items=items; [self refreshStatus];});
     }
-    unsigned long long sz=WhaleDirSize(AnimCacheDir(self.project));
+    unsigned long long totalSz=WhaleDirSize(AnimCacheDir(self.project));
+    NSString *themesSubdir=[AnimCacheDir(self.project) stringByAppendingPathComponent:@"themes"];
+    unsigned long long themeSz=[NSFileManager.defaultManager fileExistsAtPath:themesSubdir]?WhaleDirSize(themesSubdir):0;
+    unsigned long long sz=(totalSz>themeSz)?(totalSz-themeSz):0;
     self.statusLabel.text=self.items.count
         ?[NSString stringWithFormat:@"共 %lu 个动画 · 已缓存 %lu/3 个 · %.1f MB（选哪个下哪个，超3个自动覆盖最旧）",
             (unsigned long)self.items.count,(unsigned long)AnimLRU(self.project).count,sz/1048576.0]
@@ -3917,6 +3953,7 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
         if(ok){
             [UD() setObject:[NSString stringWithFormat:@"%@:%@",AnimProjectKey(self.project),item[@"id"]] forKey:kAnimSelected];
             [UD() setObject:item[@"title"] forKey:kAnimSelectedTitle];
+            [UD() setObject:@"clip" forKey:kLCUCStyle8Mode]; // 显式切回在线单片模式
             [UD() setInteger:8 forKey:kFloatStyle];
             [UD() synchronize];
             gAnimFrames=nil; gAnimFramesKey=nil;
@@ -3938,18 +3975,26 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
     });
 }
 - (void)clearCache{
-    unsigned long long size=WhaleDirSize(AnimCacheDir(self.project));
-    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"清理本项目动画缓存"
-        message:[NSString stringWithFormat:@"当前缓存 %.1f MB，清理后需重新下载。",size/1048576.0]
+    unsigned long long totalSz=WhaleDirSize(AnimCacheDir(self.project));
+    NSString *themesSubdir=[AnimCacheDir(self.project) stringByAppendingPathComponent:@"themes"];
+    unsigned long long themeSz=[NSFileManager.defaultManager fileExistsAtPath:themesSubdir]?WhaleDirSize(themesSubdir):0;
+    unsigned long long size=(totalSz>themeSz)?(totalSz-themeSz):0;
+    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"清理本项目单片动画缓存"
+        message:[NSString stringWithFormat:@"当前单片缓存 %.1f MB，清理后需重新下载（不影响完整主题包）。",size/1048576.0]
         preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"清理" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
         NSString *dir=AnimCacheDir(self.project);
-        if(dir)[NSFileManager.defaultManager removeItemAtPath:dir error:nil];
+        if(dir){
+            for(NSString *entry in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil]?:@[]){
+                if([entry isEqualToString:@"themes"])continue; // 隔离保护完整主题目录
+                [NSFileManager.defaultManager removeItemAtPath:[dir stringByAppendingPathComponent:entry] error:nil];
+            }
+        }
         [UD() removeObjectForKey:[@"LCUC.animLRU." stringByAppendingString:AnimProjectKey(self.project)]];
         NSString *sel=SafeString([UD() objectForKey:kAnimSelected]);
         if([sel hasPrefix:[AnimProjectKey(self.project) stringByAppendingString:@":"]]){
             [UD() removeObjectForKey:kAnimSelected]; [UD() removeObjectForKey:kAnimSelectedTitle];
-            if(FloatStyle()==8)[UD() setInteger:9 forKey:kFloatStyle];
+            if(FloatStyle()==8&&!LCUCSelectedPermittedThemeId().length)[UD() setInteger:9 forKey:kFloatStyle];
             gAnimFrames=nil; gAnimFramesKey=nil;
         }
         [UD() synchronize];
@@ -12390,7 +12435,12 @@ static NSTimeInterval FloatAnimDuration(NSInteger style){
 @interface LCUCFloatButton : UIButton @end
 @implementation LCUCFloatButton
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent*)event{
-    // 靠边只留20%可见，扩大点按热区方便点出
+    // 完整贴边主题模式：热区严格跟随当前帧 hitBox 与窗口内 >=44x44pt 补足框，不沿整条屏边拦截宿主触摸
+    if([LCUCThemeRuntimeController shared].isControllingButton){
+        CGRect hr=[LCUCThemeRuntimeController shared].activeHitRectInButton;
+        if(!CGRectIsEmpty(hr))return CGRectContainsPoint(hr,point);
+    }
+    // 旧形象：靠边只留40%可见，扩大点按热区方便点出
     return CGRectContainsPoint(CGRectInset(self.bounds,-14,-10),point);
 }
 @end
@@ -12606,6 +12656,7 @@ static NSArray<UIImage*> *DoraemonFrames(void){ // 72 帧预绘制缓存复用�
 - (void)installGesture:(BOOL)force{
     NSInteger type=TriggerType();
     if(type!=3){ // 非桌面宠物触发绝不显示卡通：先移除再谈窗口，切换立即隐藏
+        [[LCUCThemeRuntimeController shared] detachFromButton];
         [self.floatDockTimer invalidate]; self.floatDockTimer=nil;
         [self.floatActivityTimer invalidate]; self.floatActivityTimer=nil;
         [self cancelFloatPeek];
@@ -12615,11 +12666,23 @@ static NSArray<UIImage*> *DoraemonFrames(void){ // 72 帧预绘制缓存复用�
     UIWindow *w=KeyWindow(); if(!w)return;
     // 回前台时按钮还在同一窗口就别重建（旧版每次回前台重建，靠边状态/位置被重置）
     if(!force&&type==3&&self.floatBtn&&self.floatBtn.superview==w){
+        [w bringSubviewToFront:self.floatBtn];
+        if([[LCUCThemeRuntimeController shared] shouldOwnFloatButtonForStyle:FloatStyle()]){
+            [self.floatDockTimer invalidate]; self.floatDockTimer=nil;
+            [self.floatActivityTimer invalidate]; self.floatActivityTimer=nil;
+            [self cancelFloatPeek];
+            [self.petTimer invalidate]; self.petTimer=nil;
+            if(![LCUCThemeRuntimeController shared].isControllingButton){
+                [self refreshFloatState];
+            }else{
+                [[LCUCThemeRuntimeController shared] handleDidBecomeActiveWithChecking:gChecking];
+            }
+            return;
+        }
         // 已装好只钳位置：DidBecomeActive 启动时就会触发一次，6 秒后又触发，
         // 旧版每次都重刷全部动画+重设定时器，纯浪费主线程
         self.floatBtn.center=CGPointMake(MIN(MAX(self.floatBtn.center.x,-FloatSize()*0.3),w.bounds.size.width+FloatSize()*0.3),
                                          [self floatClampY:self.floatBtn.center.y]);
-        [w bringSubviewToFront:self.floatBtn];
         // 回前台时动画已被 stopFloatAnimations 停掉，必须恢复，否则卡通静止/靠边定时器丢失
         [self refreshFloatState];
         if(self.floatDocked)[self scheduleFloatPeek]; else [self scheduleFloatDock];
@@ -12627,6 +12690,7 @@ static NSArray<UIImage*> *DoraemonFrames(void){ // 72 帧预绘制缓存复用�
     }
     for(UIGestureRecognizer *g in [w.gestureRecognizers copy])
         if([g.name isEqualToString:@"LCUCTrigger"])[w removeGestureRecognizer:g];
+    [[LCUCThemeRuntimeController shared] detachFromButton];
     [self.floatDockTimer invalidate]; self.floatDockTimer=nil;
     [self cancelFloatPeek];
     [self.petTimer invalidate]; self.petTimer=nil; self.petFrames=nil; self.petFront=nil;
@@ -12663,12 +12727,22 @@ static NSArray<UIImage*> *DoraemonFrames(void){ // 72 帧预绘制缓存复用�
         UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragFloat:)];
         pan.delegate=self;
         [btn addGestureRecognizer:pan];
+        UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(floatHoldPressed:)];
+        hold.minimumPressDuration=0.22;
+        hold.allowableMovement=12.0;
+        hold.cancelsTouchesInView=YES;
+        [btn addGestureRecognizer:hold];
         UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(floatTapped:)];
         [tap requireGestureRecognizerToFail:pan];
+        [tap requireGestureRecognizerToFail:hold]; // 长按探头成功自动吞掉本次短点，移动超阈值立即交给拖拽
         [btn addGestureRecognizer:tap];
+        if(@available(iOS 13.4,*)){
+            UIHoverGestureRecognizer *hov=[[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(floatHovered:)];
+            [btn addGestureRecognizer:hov];
+        }
         [w addSubview:btn]; [w bringSubviewToFront:btn]; self.floatBtn=btn;
         [self refreshFloatState];
-        [self scheduleFloatDock];
+        if(![LCUCThemeRuntimeController shared].isControllingButton)[self scheduleFloatDock];
     }
     LCUC_LOG(@"trigger installed type=%ld fingers=%ld",(long)type,(long)TriggerFingers());
 }
@@ -12765,6 +12839,7 @@ static NSArray<UIImage*> *DoraemonFrames(void){ // 72 帧预绘制缓存复用�
 }
 - (void)scheduleFloatPeek{
     [self.floatPeekTimer invalidate]; self.floatPeekTimer=nil;
+    if([LCUCThemeRuntimeController shared].isControllingButton)return; // 旧 5s 计时器绝不接管完整主题
     if(!self.floatDocked||!self.floatBtn)return;
     self.floatPeekTimer=[NSTimer timerWithTimeInterval:5.0 target:self
         selector:@selector(peekFloat) userInfo:nil repeats:NO];
@@ -12794,14 +12869,45 @@ static NSArray<UIImage*> *DoraemonFrames(void){ // 72 帧预绘制缓存复用�
 - (void)refreshFloatState{
     if(TriggerType()!=3){[self installGesture:NO];return;}
     UIButton *btn=self.floatBtn; if(!btn)return;
-    { CGFloat sz=FloatSize(); CGPoint c=btn.center; // 启动首帧直接按设置大小，不先小后大
-      if(fabs(btn.bounds.size.width-sz)>0.5){btn.bounds=CGRectMake(0,0,sz,sz); btn.center=c;}
-      if(self.petFront)self.petFront.frame=btn.bounds; }
     BOOL hasLocal=NO,hasRemote=NO;
     for(LCUCUpdate *u in gUpdates.allValues){ if(u.origin==1)hasLocal=YES; else hasRemote=YES; }
     BOOL hasSelf=SelfUpdateAvailable();
     BOOL hasUpdate=hasLocal||hasRemote||hasSelf;
     NSInteger fstyle=FloatStyle();
+
+    // 完整贴边主题分界：选中且可用的在线完整主题唯一拥有按钮位置、热区与逐帧动画，旧计时器全部让位
+    if([[LCUCThemeRuntimeController shared] shouldOwnFloatButtonForStyle:fstyle]){
+        [self.floatDockTimer invalidate]; self.floatDockTimer=nil;
+        [self.floatActivityTimer invalidate]; self.floatActivityTimer=nil;
+        [self cancelFloatPeek];
+        [self.petTimer invalidate]; self.petTimer=nil; self.petFrames=nil;
+        [self ensurePetViews];
+        LCUCThemeRuntimeController *tc=[LCUCThemeRuntimeController shared];
+        if(!tc.isControllingButton){
+            [tc attachToButton:btn imageView:self.petFront onLeft:self.floatOnLeft isChecking:gChecking];
+        }
+        [tc syncParametersWithFloatSize:FloatSize() dockAlpha:FloatDockAlpha() dockDelaySec:FloatDockDelay() redraw:NO];
+        [tc noteCheckingState:gChecking];
+        if(gLastFinishedBatchId>0&&gLastFinishedBatchId!=tc.stateMachine.lastConsumedBatchId){
+            [tc noteCheckBatchCompleted:gLastFinishedBatchId
+                          hasNewUpdates:gLastBatchHasNewUpdates
+                               hadError:gLastBatchHadError
+                          stillChecking:gChecking
+                        hasAnyUpdateDot:hasUpdate
+                       hasUrgentRedGlow:(hasLocal||hasSelf)];
+        }else{
+            [tc updatePersistentBadgeHasAnyUpdate:hasUpdate urgentRed:(hasLocal||hasSelf)];
+        }
+        btn.accessibilityLabel=hasUpdate?@"LCUpdateChecker 桌面宠物，有更新":@"LCUpdateChecker 桌面宠物";
+        return;
+    }else if([LCUCThemeRuntimeController shared].isControllingButton){
+        [[LCUCThemeRuntimeController shared] detachFromButton];
+        self.lastFloatState=nil;
+    }
+
+    { CGFloat sz=FloatSize(); CGPoint c=btn.center; // 启动首帧直接按设置大小，不先小后大
+      if(fabs(btn.bounds.size.width-sz)>0.5||fabs(btn.bounds.size.height-sz)>0.5){btn.bounds=CGRectMake(0,0,sz,sz); btn.center=c;}
+      if(self.petFront)self.petFront.frame=btn.bounds; }
     if(gChecking||hasUpdate)self.floatLastInteract=NSDate.date.timeIntervalSince1970;
     NSInteger transient=(gWhaleTransientClip>=0&&NSDate.date.timeIntervalSince1970<gWhaleTransientUntil)
         ?gWhaleTransientClip:-1;
@@ -12896,6 +13002,14 @@ static NSArray<UIImage*> *DoraemonFrames(void){ // 72 帧预绘制缓存复用�
 - (void)applyFloatParams:(BOOL)redraw{
     UIButton *btn=self.floatBtn; UIWindow *w=KeyWindow();
     if(!btn||!w||TriggerType()!=3)return;
+    if([[LCUCThemeRuntimeController shared] shouldOwnFloatButtonForStyle:FloatStyle()]){
+        if(![LCUCThemeRuntimeController shared].isControllingButton)[self refreshFloatState];
+        [[LCUCThemeRuntimeController shared] syncParametersWithFloatSize:FloatSize()
+                                                               dockAlpha:FloatDockAlpha()
+                                                            dockDelaySec:FloatDockDelay()
+                                                                  redraw:redraw];
+        return;
+    }
     CGFloat sz=FloatSize(); CGPoint c=btn.center;
     btn.bounds=CGRectMake(0,0,sz,sz);
     if(self.floatDocked){
@@ -12911,6 +13025,7 @@ static NSArray<UIImage*> *DoraemonFrames(void){ // 72 帧预绘制缓存复用�
     [self refreshFloatState];
 }
 - (void)stopFloatAnimations{ // 进后台停动画省电
+    [[LCUCThemeRuntimeController shared] handleDidEnterBackground];
     self.floatDragging=NO;
     self.lastFloatState=nil; // 回前台强制重建动画
     [self.petTimer invalidate]; self.petTimer=nil;
@@ -12927,6 +13042,7 @@ static NSArray<UIImage*> *DoraemonFrames(void){ // 72 帧预绘制缓存复用�
 }
 - (void)scheduleFloatDock{
     [self.floatDockTimer invalidate]; self.floatDockTimer=nil;
+    if([LCUCThemeRuntimeController shared].isControllingButton)return; // 旧靠边计时器不得接管完整主题
     NSTimeInterval delay=FloatDockDelay();
     if(!FloatDockOn()||delay<=0){ // 开关关/延迟0=永不隐藏
         [self cancelFloatPeek];
@@ -12966,7 +13082,30 @@ static NSArray<UIImage*> *DoraemonFrames(void){ // 72 帧预绘制缓存复用�
     } completion:^(BOOL fin){ [self refreshFloatState]; }];
     [self refreshFloatState];
 }
+- (void)floatHoldPressed:(UILongPressGestureRecognizer*)gr{
+    if(![LCUCThemeRuntimeController shared].isControllingButton)return;
+    if(gr.state==UIGestureRecognizerStateBegan){
+        [[LCUCThemeRuntimeController shared] handleHoldPressBegan];
+    }else if(gr.state==UIGestureRecognizerStateEnded||gr.state==UIGestureRecognizerStateCancelled||gr.state==UIGestureRecognizerStateFailed){
+        [[LCUCThemeRuntimeController shared] handleHoldPressEnded];
+    }
+}
+- (void)floatHovered:(UIHoverGestureRecognizer*)gr API_AVAILABLE(ios(13.4)){
+    if(![LCUCThemeRuntimeController shared].isControllingButton)return;
+    if(gr.state==UIGestureRecognizerStateBegan){
+        [[LCUCThemeRuntimeController shared] handleHoldPressBegan];
+    }else if(gr.state==UIGestureRecognizerStateEnded||gr.state==UIGestureRecognizerStateCancelled){
+        [[LCUCThemeRuntimeController shared] handleHoldPressEnded];
+    }
+}
 - (void)floatTapped:(UITapGestureRecognizer*)gr{
+    if([LCUCThemeRuntimeController shared].isControllingButton){
+        BOOL shouldOpen=NO;
+        if([[LCUCThemeRuntimeController shared] handleTapReturningShouldOpenSettings:&shouldOpen]){
+            if(shouldOpen)[self openSettings];
+            return;
+        }
+    }
     [self noteFloatInteract];
     if(self.floatDocked){ // 靠边状态点按先恢复，不直接开设置
         [self undockFloat]; [self scheduleFloatDock]; return;
@@ -12977,6 +13116,17 @@ static NSArray<UIImage*> *DoraemonFrames(void){ // 72 帧预绘制缓存复用�
 - (void)dragFloat:(UIPanGestureRecognizer*)gr{
     UIButton *v=self.floatBtn; UIWindow *w=KeyWindow();
     if(!v||!w)return;
+    if([LCUCThemeRuntimeController shared].isControllingButton){
+        [[LCUCThemeRuntimeController shared] handlePan:gr inWindow:w clampYBlock:^CGFloat(CGFloat y,CGFloat h){
+            CGFloat top=w.safeAreaInsets.top+h*0.5+4;
+            CGFloat bot=w.bounds.size.height-w.safeAreaInsets.bottom-h*0.5-4;
+            return MIN(MAX(y,top),MAX(top,bot));
+        }];
+        if(gr.state==UIGestureRecognizerStateEnded||gr.state==UIGestureRecognizerStateCancelled){
+            self.floatOnLeft=[LCUCThemeRuntimeController shared].stateMachine.onLeft;
+        }
+        return;
+    }
     if(gr.state==UIGestureRecognizerStateBegan){
         [self noteFloatInteract];
         [self.floatDockTimer invalidate]; self.floatDockTimer=nil;
@@ -13122,6 +13272,9 @@ __attribute__((constructor)) static void LCUCInit(void){
             @try{[LCUCManager.shared installGesture:NO];}@catch(NSException *e){LCUC_LOG(@"installGesture exception: %@",e);}
             // 回前台只过间隔门：未到只读缓存红点，不扫描不联网
             MaybeAutoCheck(@"回前台",nil);
+        }];
+        [NSNotificationCenter.defaultCenter addObserverForName:UIDeviceOrientationDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+            [[LCUCThemeRuntimeController shared] handleWindowGeometryChanged];
         }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(6*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
             @try{[LCUCManager.shared installGesture:NO];}@catch(NSException *e){LCUC_LOG(@"installGesture exception: %@",e);}

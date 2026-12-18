@@ -1,0 +1,426 @@
+#pragma once
+#import "LCUCThemeTypes.h"
+
+@implementation LCUCThemeSnapshot
+
++ (instancetype)snapshotWithThemeId:(NSString *)themeId
+                           jsonData:(NSData *)data
+                              error:(NSString **)outError {
+    if (!LCUCThemeIsWhitelisted(themeId)) {
+        if (outError) *outError = @"主题不在白名单中";
+        return nil;
+    }
+    if (!LCUCThemeIsPermitted(themeId)) {
+        if (outError) *outError = @"该主题未获跨项目使用许可，已门控拦截";
+        return nil;
+    }
+    if (!data.length) {
+        if (outError) *outError = @"主题清单为空";
+        return nil;
+    }
+    NSError *jsonErr = nil;
+    id rootObj = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonErr];
+    if (![rootObj isKindOfClass:NSDictionary.class]) {
+        if (outError) *outError = jsonErr.localizedDescription ?: @"主题清单 JSON 解析失败";
+        return nil;
+    }
+    NSDictionary *root = (NSDictionary *)rootObj;
+    double schemaVer = 0;
+    if (!LCUCThemeParseFiniteNumber(root[@"schemaVersion"], &schemaVer) || (NSInteger)schemaVer != 1 || schemaVer != 1.0) {
+        if (outError) *outError = @"未知 schemaVersion，仅支持 1";
+        return nil;
+    }
+    NSString *ver = [root[@"version"] isKindOfClass:NSString.class] ? root[@"version"] : nil;
+    NSString *author = [root[@"author"] isKindOfClass:NSString.class] ? root[@"author"] : nil;
+    NSString *license = [root[@"license"] isKindOfClass:NSString.class] ? root[@"license"] : nil;
+    if (!ver.length || !author.length || !license.length) {
+        if (outError) *outError = @"缺少 version / author / license";
+        return nil;
+    }
+    NSString *dispName = themeId;
+    if ([root[@"name"] isKindOfClass:NSString.class]) dispName = root[@"name"];
+    else if ([root[@"name"] isKindOfClass:NSDictionary.class]) {
+        NSDictionary *nd = root[@"name"];
+        dispName = [nd[@"zh"] isKindOfClass:NSString.class] ? nd[@"zh"] :
+                   ([nd[@"en"] isKindOfClass:NSString.class] ? nd[@"en"] : themeId);
+    }
+
+    CGRect rootVB = CGRectZero;
+    if (!LCUCThemeParseBox(root[@"viewBox"], &rootVB)) {
+        if (outError) *outError = @"根 viewBox 缺失或尺寸无效";
+        return nil;
+    }
+    NSDictionary *miniDict = [root[@"miniMode"] isKindOfClass:NSDictionary.class] ? root[@"miniMode"] : nil;
+    if (!miniDict || ![miniDict[@"supported"] isKindOfClass:NSNumber.class] || ![miniDict[@"supported"] boolValue]) {
+        if (outError) *outError = @"主题不支持 miniMode";
+        return nil;
+    }
+    double miniOff = 0;
+    if (!LCUCThemeParseFiniteNumber(miniDict[@"offsetRatio"], &miniOff) || miniOff < 0.0 || miniOff >= 0.95) {
+        if (outError) *outError = @"miniMode.offsetRatio 越界或无效";
+        return nil;
+    }
+    CGRect miniVB = CGRectMake(0, 0, 960, 960);
+    if (miniDict[@"viewBox"] && miniDict[@"viewBox"] != NSNull.null) {
+        if (!LCUCThemeParseBox(miniDict[@"viewBox"], &miniVB)) {
+            if (outError) *outError = @"miniMode.viewBox 尺寸无效";
+            return nil;
+        }
+    }
+
+    NSString *ext = LCUCThemeExpectedExtension(themeId);
+    NSDictionary *statesMap = nil, *miniStatesMap = nil;
+    if (!LCUCThemeParseStateFilesMap(root[@"states"], ext, &statesMap, outError)) return nil;
+    if (!LCUCThemeParseStateFilesMap(miniDict[@"states"], ext, &miniStatesMap, outError)) return nil;
+    if (![statesMap[@"idle"] count] || ![miniStatesMap[@"mini-idle"] count]) {
+        if (outError) *outError = @"缺少核心待机状态 idle / mini-idle";
+        return nil;
+    }
+
+    NSString *dragFile = nil;
+    if ([root[@"reactions"] isKindOfClass:NSDictionary.class]) {
+        id dragObj = root[@"reactions"][@"drag"];
+        if ([dragObj isKindOfClass:NSDictionary.class] && dragObj[@"file"] && dragObj[@"file"] != NSNull.null) {
+            if (!LCUCThemeIsSafeAssetFileName(dragObj[@"file"], ext)) {
+                if (outError) *outError = @"reactions.drag.file 文件名非法";
+                return nil;
+            }
+            dragFile = dragObj[@"file"];
+        }
+    }
+
+    NSString *sleepMode = @"full";
+    if ([root[@"sleepSequence"] isKindOfClass:NSDictionary.class]) {
+        id m = root[@"sleepSequence"][@"mode"];
+        if ([m isKindOfClass:NSString.class] && [(NSString *)m length]) sleepMode = m;
+    }
+
+    NSMutableArray *idleAnims = [NSMutableArray array];
+    if ([root[@"idleAnimations"] isKindOfClass:NSArray.class]) {
+        for (id e in (NSArray *)root[@"idleAnimations"]) {
+            if (![e isKindOfClass:NSDictionary.class]) continue;
+            NSString *f = e[@"file"];
+            double dur = 0;
+            if (!LCUCThemeIsSafeAssetFileName(f, ext)) {
+                if (outError) *outError = @"idleAnimations 含非法文件名";
+                return nil;
+            }
+            if (e[@"duration"] && (!LCUCThemeParseFiniteNumber(e[@"duration"], &dur) || dur < 0)) {
+                if (outError) *outError = @"idleAnimations.duration 非法";
+                return nil;
+            }
+            [idleAnims addObject:@{@"file": f, @"duration": @(dur)}];
+        }
+    }
+
+    // fileViewBoxes / hitBoxes / fileHitBoxes
+    NSMutableDictionary *fvb = [NSMutableDictionary dictionary];
+    if (root[@"fileViewBoxes"] && root[@"fileViewBoxes"] != NSNull.null) {
+        if (![root[@"fileViewBoxes"] isKindOfClass:NSDictionary.class]) {
+            if (outError) *outError = @"fileViewBoxes 结构无效";
+            return nil;
+        }
+        NSDictionary *rawFVB = root[@"fileViewBoxes"];
+        for (id k in rawFVB) {
+            if (![k isKindOfClass:NSString.class] || !LCUCThemeIsSafeAssetFileName(k, ext)) {
+                if (outError) *outError = @"fileViewBoxes 含非法文件名";
+                return nil;
+            }
+            CGRect r = CGRectZero;
+            if (!LCUCThemeParseBox(rawFVB[k], &r)) {
+                if (outError) *outError = [NSString stringWithFormat:@"fileViewBoxes[%@] 尺寸无效", k];
+                return nil;
+            }
+            fvb[k] = [NSValue valueWithBytes:&r objCType:@encode(CGRect)];
+        }
+    }
+
+    NSMutableDictionary *hb = [NSMutableDictionary dictionary];
+    if (root[@"hitBoxes"] && root[@"hitBoxes"] != NSNull.null) {
+        if (![root[@"hitBoxes"] isKindOfClass:NSDictionary.class]) {
+            if (outError) *outError = @"hitBoxes 结构无效";
+            return nil;
+        }
+        NSDictionary *rawHB = root[@"hitBoxes"];
+        for (id k in rawHB) {
+            if (![k isKindOfClass:NSString.class]) continue;
+            CGRect r = CGRectZero;
+            if (!LCUCThemeParseBox(rawHB[k], &r)) {
+                if (outError) *outError = [NSString stringWithFormat:@"hitBoxes[%@] 尺寸无效", k];
+                return nil;
+            }
+            hb[k] = [NSValue valueWithBytes:&r objCType:@encode(CGRect)];
+        }
+    }
+
+    NSMutableDictionary *fhb = [NSMutableDictionary dictionary];
+    if (root[@"fileHitBoxes"] && root[@"fileHitBoxes"] != NSNull.null) {
+        if (![root[@"fileHitBoxes"] isKindOfClass:NSDictionary.class]) {
+            if (outError) *outError = @"fileHitBoxes 结构无效";
+            return nil;
+        }
+        NSDictionary *rawFHB = root[@"fileHitBoxes"];
+        for (id k in rawFHB) {
+            if (![k isKindOfClass:NSString.class] || !LCUCThemeIsSafeAssetFileName(k, ext)) {
+                if (outError) *outError = @"fileHitBoxes 含非法文件名";
+                return nil;
+            }
+            CGRect r = CGRectZero;
+            if (!LCUCThemeParseBox(rawFHB[k], &r)) {
+                if (outError) *outError = [NSString stringWithFormat:@"fileHitBoxes[%@] 尺寸无效", k];
+                return nil;
+            }
+            fhb[k] = [NSValue valueWithBytes:&r objCType:@encode(CGRect)];
+        }
+    }
+
+    NSMutableSet *sleepHBSet = [NSMutableSet set];
+    if ([root[@"sleepingHitboxFiles"] isKindOfClass:NSArray.class]) {
+        for (id f in (NSArray *)root[@"sleepingHitboxFiles"])
+            if ([f isKindOfClass:NSString.class] && LCUCThemeIsSafeAssetFileName(f, ext)) [sleepHBSet addObject:f];
+    }
+    NSMutableSet *wideHBSet = [NSMutableSet set];
+    if ([root[@"wideHitboxFiles"] isKindOfClass:NSArray.class]) {
+        for (id f in (NSArray *)root[@"wideHitboxFiles"])
+            if ([f isKindOfClass:NSString.class] && LCUCThemeIsSafeAssetFileName(f, ext)) [wideHBSet addObject:f];
+    }
+
+    NSMutableDictionary *mirrors = [NSMutableDictionary dictionary];
+    if (root[@"mirroredFiles"] && root[@"mirroredFiles"] != NSNull.null) {
+        if (![root[@"mirroredFiles"] isKindOfClass:NSDictionary.class]) {
+            if (outError) *outError = @"mirroredFiles 结构无效";
+            return nil;
+        }
+        NSDictionary *rawM = root[@"mirroredFiles"];
+        for (id k in rawM) {
+            id v = rawM[k];
+            if (![k isKindOfClass:NSString.class] || ![v isKindOfClass:NSString.class] ||
+                !LCUCThemeIsSafeAssetFileName(k, ext) || !LCUCThemeIsSafeAssetFileName(v, ext)) {
+                if (outError) *outError = @"mirroredFiles 含非法文件名";
+                return nil;
+            }
+            mirrors[k] = v;
+        }
+    }
+
+    // layout
+    LCUCThemeLayoutSpec lay = {0};
+    if (root[@"layout"] && root[@"layout"] != NSNull.null) {
+        if (![root[@"layout"] isKindOfClass:NSDictionary.class]) {
+            if (outError) *outError = @"layout 结构无效";
+            return nil;
+        }
+        NSDictionary *ld = root[@"layout"];
+        if (ld[@"contentBox"] && ld[@"contentBox"] != NSNull.null) {
+            if (!LCUCThemeParseBox(ld[@"contentBox"], &lay.contentBox)) {
+                if (outError) *outError = @"layout.contentBox 尺寸无效";
+                return nil;
+            }
+            lay.hasContentBox = YES;
+        }
+        if (ld[@"centerX"] && ld[@"centerX"] != NSNull.null) {
+            if (!LCUCThemeParseFiniteNumber(ld[@"centerX"], &lay.centerX)) {
+                if (outError) *outError = @"layout.centerX 无效";
+                return nil;
+            }
+            lay.hasCenterX = YES;
+        }
+        if (ld[@"baselineY"] && ld[@"baselineY"] != NSNull.null) {
+            if (!LCUCThemeParseFiniteNumber(ld[@"baselineY"], &lay.baselineY)) {
+                if (outError) *outError = @"layout.baselineY 无效";
+                return nil;
+            }
+            lay.hasBaselineY = YES;
+        }
+        if (ld[@"visibleHeightRatio"] && ld[@"visibleHeightRatio"] != NSNull.null) {
+            if (!LCUCThemeParseFiniteNumber(ld[@"visibleHeightRatio"], &lay.visibleHeightRatio) ||
+                lay.visibleHeightRatio <= 0.0 || lay.visibleHeightRatio > 2.0) {
+                if (outError) *outError = @"layout.visibleHeightRatio 越界";
+                return nil;
+            }
+            lay.hasVisibleHeightRatio = YES;
+        }
+        if (ld[@"baselineBottomRatio"] && ld[@"baselineBottomRatio"] != NSNull.null) {
+            if (!LCUCThemeParseFiniteNumber(ld[@"baselineBottomRatio"], &lay.baselineBottomRatio) ||
+                lay.baselineBottomRatio < 0.0 || lay.baselineBottomRatio >= 1.0) {
+                if (outError) *outError = @"layout.baselineBottomRatio 越界";
+                return nil;
+            }
+            lay.hasBaselineBottomRatio = YES;
+        }
+    }
+
+    // timings
+    NSDictionary *timings = [root[@"timings"] isKindOfClass:NSDictionary.class] ? root[@"timings"] : @{};
+    NSDictionary *miniTimings = [miniDict[@"timings"] isKindOfClass:NSDictionary.class] ? miniDict[@"timings"] : @{};
+    NSDictionary *minDisp = nil, *autoRet = nil, *miniMinDisp = nil, *miniAutoRet = nil;
+    if (!LCUCThemeParseTimingMap(timings[@"minDisplay"], &minDisp, outError)) return nil;
+    if (!LCUCThemeParseTimingMap(timings[@"autoReturn"], &autoRet, outError)) return nil;
+    if (!LCUCThemeParseTimingMap(miniTimings[@"minDisplay"], &miniMinDisp, outError)) return nil;
+    if (!LCUCThemeParseTimingMap(miniTimings[@"autoReturn"], &miniAutoRet, outError)) return nil;
+
+    double yawnMs = 5000, collapseMs = 5000, wakeMs = 5000, dndMs = 5000;
+    double idleTimeoutMs = 20000, sleepTimeoutMs = 60000, deepTimeoutMs = 600000;
+    #define LCUC_READ_OPT_MS(dict, key, dst) do { \
+        if (dict[key] && dict[key] != NSNull.null) { \
+            if (!LCUCThemeParseFiniteNumber(dict[key], &(dst)) || (dst) < 0.0) { \
+                if (outError) *outError = @"timings." key @" 为负或无效"; \
+                return nil; \
+            } \
+        } \
+    } while(0)
+    LCUC_READ_OPT_MS(timings, @"yawnDuration", yawnMs);
+    LCUC_READ_OPT_MS(timings, @"collapseDuration", collapseMs);
+    LCUC_READ_OPT_MS(timings, @"wakeDuration", wakeMs);
+    LCUC_READ_OPT_MS(timings, @"dndSleepTransitionDuration", dndMs);
+    LCUC_READ_OPT_MS(timings, @"mouseIdleTimeout", idleTimeoutMs);
+    LCUC_READ_OPT_MS(timings, @"mouseSleepTimeout", sleepTimeoutMs);
+    LCUC_READ_OPT_MS(timings, @"deepSleepTimeout", deepTimeoutMs);
+    #undef LCUC_READ_OPT_MS
+
+    NSString *dndFile = nil;
+    if (timings[@"dndSleepTransitionSvg"] && timings[@"dndSleepTransitionSvg"] != NSNull.null) {
+        if (!LCUCThemeIsSafeAssetFileName(timings[@"dndSleepTransitionSvg"], ext)) {
+            if (outError) *outError = @"dndSleepTransitionSvg 文件名非法";
+            return nil;
+        }
+        dndFile = timings[@"dndSleepTransitionSvg"];
+    }
+
+    LCUCThemePeekSpec peek = {0}, sleepPeek = {0};
+    if (!LCUCThemeParsePeekSpec(miniDict[@"peek"], &peek, outError)) return nil;
+    if (!LCUCThemeParsePeekSpec(miniDict[@"sleepPeek"], &sleepPeek, outError)) return nil;
+
+    LCUCThemeSnapshot *snap = [LCUCThemeSnapshot new];
+    snap->_themeId = [themeId copy];
+    snap->_version = [ver copy];
+    snap->_displayName = [dispName copy];
+    snap->_author = [author copy];
+    snap->_license = [license copy];
+    snap->_expectedExtension = [ext copy];
+    snap->_viewBox = rootVB;
+    snap->_miniViewBox = miniVB;
+    snap->_miniOffsetRatio = miniOff;
+    snap->_layout = lay;
+    snap->_states = statesMap;
+    snap->_miniStates = miniStatesMap;
+    snap->_dragReactionFile = [dragFile copy];
+    snap->_dndSleepTransitionFile = [dndFile copy];
+    snap->_sleepSequenceMode = [sleepMode copy];
+    snap->_idleAnimations = [idleAnims copy];
+    snap->_fileViewBoxes = [fvb copy];
+    snap->_hitBoxes = [hb copy];
+    snap->_fileHitBoxes = [fhb copy];
+    snap->_sleepingHitboxFiles = [sleepHBSet copy];
+    snap->_wideHitboxFiles = [wideHBSet copy];
+    snap->_mirroredFiles = [mirrors copy];
+    snap->_minDisplayMs = minDisp;
+    snap->_autoReturnMs = autoRet;
+    snap->_miniMinDisplayMs = miniMinDisp;
+    snap->_miniAutoReturnMs = miniAutoRet;
+    snap->_yawnDurationMs = yawnMs;
+    snap->_collapseDurationMs = collapseMs;
+    snap->_wakeDurationMs = wakeMs;
+    snap->_dndSleepTransitionDurationMs = dndMs;
+    snap->_mouseIdleTimeoutMs = idleTimeoutMs;
+    snap->_mouseSleepTimeoutMs = sleepTimeoutMs;
+    snap->_deepSleepTimeoutMs = deepTimeoutMs;
+    snap->_peekSpec = peek;
+    snap->_sleepPeekSpec = sleepPeek;
+    return snap;
+}
+
+- (NSString *)primaryFileForState:(NSString *)state mini:(BOOL)mini {
+    if (!state.length) return nil;
+    NSArray<NSString *> *arr = mini ? self.miniStates[state] : self.states[state];
+    return arr.firstObject;
+}
+
+- (NSArray<NSString *> *)allReferencedFiles {
+    NSMutableOrderedSet<NSString *> *set = [NSMutableOrderedSet orderedSet];
+    for (NSArray<NSString *> *arr in self.states.allValues) [set addObjectsFromArray:arr];
+    for (NSArray<NSString *> *arr in self.miniStates.allValues) [set addObjectsFromArray:arr];
+    if (self.dragReactionFile.length) [set addObject:self.dragReactionFile];
+    if (self.dndSleepTransitionFile.length) [set addObject:self.dndSleepTransitionFile];
+    for (NSDictionary *ia in self.idleAnimations) if (ia[@"file"]) [set addObject:ia[@"file"]];
+    for (NSString *orig in [set.array copy]) {
+        NSString *m = self.mirroredFiles[orig];
+        if (m.length) [set addObject:m];
+    }
+    return set.array;
+}
+
+// 首批核心资源：idle、mini-enter、mini-idle、mini-peek（文档 2.5 第 4 条）
+- (NSArray<NSString *> *)coreBootstrapFiles {
+    NSMutableOrderedSet<NSString *> *set = [NSMutableOrderedSet orderedSet];
+    NSString *idle = [self primaryFileForState:@"idle" mini:NO];
+    NSString *mEnter = [self primaryFileForState:@"mini-enter" mini:YES];
+    NSString *mIdle = [self primaryFileForState:@"mini-idle" mini:YES];
+    NSString *mPeek = [self primaryFileForState:@"mini-peek" mini:YES];
+    if (idle) [set addObject:idle];
+    if (mEnter) [set addObject:mEnter];
+    if (mIdle) [set addObject:mIdle];
+    if (mPeek) [set addObject:mPeek];
+    return set.array;
+}
+
+// 按当前侧预取工作、反馈、睡眠及其变体
+- (NSArray<NSString *> *)prefetchFilesForLeftSide:(BOOL)onLeft {
+    NSMutableOrderedSet<NSString *> *set = [NSMutableOrderedSet orderedSetWithArray:[self coreBootstrapFiles]];
+    NSArray *miniKeys = @[@"mini-peek-hold", @"mini-working", @"mini-alert", @"mini-happy",
+                          @"mini-enter-sleep", @"mini-sleep", @"mini-sleep-peek", @"mini-crabwalk"];
+    for (NSString *k in miniKeys) {
+        NSString *f = [self primaryFileForState:k mini:YES];
+        if (!f) continue;
+        if (onLeft && self.mirroredFiles[f]) [set addObject:self.mirroredFiles[f]];
+        [set addObject:f];
+    }
+    NSArray *normKeys = @[@"working", @"notification", @"attention", @"error",
+                          @"yawning", @"dozing", @"collapsing", @"sleeping", @"waking"];
+    for (NSString *k in normKeys) {
+        NSString *f = [self primaryFileForState:k mini:NO];
+        if (!f) continue;
+        if (onLeft && self.mirroredFiles[f]) [set addObject:self.mirroredFiles[f]];
+        [set addObject:f];
+    }
+    if (self.dragReactionFile.length) [set addObject:self.dragReactionFile];
+    return set.array;
+}
+
+static inline BOOL LCUCUnboxRect(NSValue *val, CGRect *outR) {
+    if (!val) return NO;
+    CGRect r = CGRectZero;
+    [val getValue:&r];
+    if (r.size.width <= 0 || r.size.height <= 0) return NO;
+    if (outR) *outR = r;
+    return YES;
+}
+
+// 优先实际文件的 fileViewBoxes -> 原文件 fileViewBoxes -> 当前模式 viewBox
+- (CGRect)resolvedViewBoxForOriginalFile:(NSString *)origFile
+                              actualFile:(NSString *)actualFile
+                                    mini:(BOOL)mini {
+    CGRect r = CGRectZero;
+    if (actualFile.length && LCUCUnboxRect(self.fileViewBoxes[actualFile], &r)) return r;
+    if (origFile.length && LCUCUnboxRect(self.fileViewBoxes[origFile], &r)) return r;
+    return mini ? self.miniViewBox : self.viewBox;
+}
+
+// 热区优先 fileHitBoxes[actual] -> fileHitBoxes[orig] -> hitBoxes.sleeping / wide / default -> viewBox
+- (CGRect)resolvedHitBoxForOriginalFile:(NSString *)origFile
+                             actualFile:(NSString *)actualFile
+                             isSleeping:(BOOL)isSleeping {
+    CGRect r = CGRectZero;
+    if (actualFile.length && LCUCUnboxRect(self.fileHitBoxes[actualFile], &r)) return r;
+    if (origFile.length && LCUCUnboxRect(self.fileHitBoxes[origFile], &r)) return r;
+    if ((isSleeping || (actualFile && [self.sleepingHitboxFiles containsObject:actualFile]) ||
+         (origFile && [self.sleepingHitboxFiles containsObject:origFile])) &&
+        LCUCUnboxRect(self.hitBoxes[@"sleeping"], &r)) return r;
+    if (((actualFile && [self.wideHitboxFiles containsObject:actualFile]) ||
+         (origFile && [self.wideHitboxFiles containsObject:origFile])) &&
+        LCUCUnboxRect(self.hitBoxes[@"wide"], &r)) return r;
+    if (LCUCUnboxRect(self.hitBoxes[@"default"], &r)) return r;
+    return self.miniViewBox;
+}
+
+@end

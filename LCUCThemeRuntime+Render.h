@@ -1,0 +1,278 @@
+#pragma once
+#import "LCUCThemeRuntime.h"
+
+@implementation LCUCThemeRuntimeController (LCUCRenderAndGesture)
+
+// ---------- 渲染决策落地 ----------
+- (void)_applyDecision:(LCUCThemeDisplayDecision *)dec {
+    UIButton *btn = _button;
+    UIImageView *iv = _imageView;
+    UIWindow *w = [self _hostWindow];
+    if (!dec || !btn || !iv || !w) return;
+    _lastDecision = dec;
+
+    // 1. 仅对图像层水平翻转一次；按钮、角标、手势坐标系保持不变（文档 2.3）
+    CGAffineTransform imgTf = dec.imageMirrored ? CGAffineTransformMakeScale(-1.0, 1.0) : CGAffineTransformIdentity;
+    if (!CGAffineTransformEqualToTransform(iv.transform, imgTf)) {
+        iv.transform = imgTf;
+    }
+
+    // 2. 更新按钮画布尺寸与坐标（拖拽过程中位置由跟手 pan 直接控制）
+    if (dec.positionStage != LCUCThemePosDragging) {
+        btn.transform = CGAffineTransformIdentity;
+        CGSize targetSz = dec.canvasSizePt;
+        if (fabs(btn.bounds.size.width - targetSz.width) > 0.25 ||
+            fabs(btn.bounds.size.height - targetSz.height) > 0.25) {
+            CGPoint keepCenter = btn.center;
+            btn.bounds = CGRectMake(0, 0, targetSz.width, targetSz.height);
+            btn.center = keepCenter;
+            iv.bounds = btn.bounds;
+            iv.center = CGPointMake(targetSz.width * 0.5, targetSz.height * 0.5);
+        }
+        CGFloat clampedY = [self _clampCenterY:btn.center.y forCanvasHeight:targetSz.height];
+        CGPoint targetCenter = CGPointMake(dec.targetCenterX, clampedY);
+
+        BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+        if (dec.animatePosition && dec.positionAnimDurationSec > 0.01 && !reduceMotion) {
+            NSUInteger expectedGen = dec.generation;
+            [UIView animateWithDuration:dec.positionAnimDurationSec
+                                  delay:0
+                                options:UIViewAnimationOptionBeginFromCurrentState |
+                                        UIViewAnimationOptionAllowUserInteraction |
+                                        UIViewAnimationOptionCurveEaseInOut
+                             animations:^{
+                if (self->_lastDecision.generation == expectedGen) {
+                    btn.center = targetCenter;
+                    btn.alpha = dec.alpha;
+                }
+            } completion:nil];
+        } else {
+            [btn.layer removeAnimationForKey:@"position"];
+            [btn.layer removeAnimationForKey:@"opacity"];
+            btn.center = targetCenter;
+            btn.alpha = dec.alpha;
+        }
+    }
+
+    // 3. 计算贴边/展开精准热区（至少 44x44 pt，裁在窗口内，避免整条屏幕边吞宿主手势）
+    CGRect projectedFrame = CGRectMake(dec.targetCenterX - dec.canvasSizePt.width * 0.5,
+                                       btn.center.y - dec.canvasSizePt.height * 0.5,
+                                       dec.canvasSizePt.width,
+                                       dec.canvasSizePt.height);
+    _activeHitRectInButton = LCUCThemeProjectHitRectInButton(projectedFrame, w.bounds,
+                                                             dec.viewBox, dec.hitBox,
+                                                             dec.onLeft, 44.0);
+
+    // 4. 加载或按需下载目标动画片段（回调严格校验代次、主题版本、按钮实例）
+    [self _ensureAndPlayAssetForDecision:dec];
+    [self _refreshBadgesAndGlow];
+    [self _scheduleNextDeadlineForDecision:dec];
+}
+
+- (void)_ensureAndPlayAssetForDecision:(LCUCThemeDisplayDecision *)dec {
+    if (!dec.actualFile.length || !_activeSnapshot) return;
+    // 若原始文件（或左侧镜像变体）尚未下载，触发后台按需下载，就绪后核对代次刷新
+    if (dec.usedFallbackAsset && dec.originalFile.length) {
+        NSString *wantFile = (dec.onLeft && _activeSnapshot.mirroredFiles[dec.originalFile].length)
+                             ? _activeSnapshot.mirroredFiles[dec.originalFile] : dec.originalFile;
+        NSString *expectTid = [dec.themeId copy];
+        NSString *expectVer = [dec.themeVersion copy];
+        __weak UIButton *expectBtn = _button;
+        __weak typeof(self) weakSelf = self;
+        [LCUCSharedThemeStore() ensureAsset:wantFile snapshot:_activeSnapshot completion:^(BOOL ok, NSString *path) {
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!ok || !self || !self->_isControllingButton || self->_button != expectBtn) return;
+            if (![self->_activeSnapshot.themeId isEqualToString:expectTid] ||
+                ![self->_activeSnapshot.version isEqualToString:expectVer]) return;
+            [self _applyDecision:[self->_stateMachine currentDecisionAtMs:LCUCNowMs()]];
+        }];
+    }
+
+    if ([_currentClipFile isEqualToString:dec.actualFile] && _currentClip) {
+        [self _ensureDisplayLinkRunning];
+        return;
+    }
+
+    NSString *path = [LCUCSharedThemeStore() assetPathForFile:dec.actualFile
+                                                      themeId:_activeSnapshot.themeId
+                                                      version:_activeSnapshot.version];
+    if (!path || ![NSFileManager.defaultManager fileExistsAtPath:path]) {
+        NSString *expectTid = [dec.themeId copy];
+        NSString *expectVer = [dec.themeVersion copy];
+        NSUInteger expectGen = dec.generation;
+        __weak UIButton *expectBtn = _button;
+        __weak typeof(self) weakSelf = self;
+        [LCUCSharedThemeStore() ensureAsset:dec.actualFile snapshot:_activeSnapshot completion:^(BOOL ok, NSString *dlPath) {
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!ok || !self || !self->_isControllingButton || self->_button != expectBtn) return;
+            if (self->_stateMachine.generation != expectGen) return;
+            if (![self->_activeSnapshot.themeId isEqualToString:expectTid] ||
+                ![self->_activeSnapshot.version isEqualToString:expectVer]) return;
+            [self _applyDecision:[self->_stateMachine currentDecisionAtMs:LCUCNowMs()]];
+        }];
+        return;
+    }
+
+    CGFloat scale = [self _hostWindow].screen.scale ?: UIScreen.mainScreen.scale;
+    CGFloat maxPx = MAX(192.0, MIN(480.0, MAX(dec.canvasSizePt.width, dec.canvasSizePt.height) * scale));
+    LCUCThemeRollingClip *clip = [LCUCThemeRollingClip clipWithFilePath:path maxPixelSize:maxPx];
+    if (!clip) return;
+    if (clip.totalDurationMs > 0) {
+        _knownClipDurationsMs[dec.actualFile] = @(clip.totalDurationMs);
+        if (dec.originalFile.length) _knownClipDurationsMs[dec.originalFile] = @(clip.totalDurationMs);
+    }
+
+    _currentClip = clip;
+    _currentClipFile = [dec.actualFile copy];
+    _currentClipStartMs = LCUCNowMs();
+    _currentFrameIdx = 0;
+    _currentClipIsOneShot = ([dec.logicalState isEqualToString:@"mini-enter"] ||
+                             [dec.logicalState isEqualToString:@"mini-enter-sleep"] ||
+                             [dec.logicalState isEqualToString:@"mini-peek"] ||
+                             [dec.logicalState isEqualToString:@"yawning"] ||
+                             [dec.logicalState isEqualToString:@"collapsing"] ||
+                             [dec.logicalState isEqualToString:@"waking"]);
+
+    CGImageRef first = [clip copyFrameCGImageAtIndex:0];
+    if (first) {
+        _imageView.image = [UIImage imageWithCGImage:first];
+        CGImageRelease(first);
+    }
+    [clip prefetchWindowFromIndex:0 windowSize:4];
+    [self _ensureDisplayLinkRunning];
+}
+
+- (void)_ensureDisplayLinkRunning {
+    if (!_currentClip || _currentClip.frameCount <= 1) {
+        [_frameLink invalidate]; _frameLink = nil;
+        return;
+    }
+    if (_frameLink) return;
+    _frameLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(_onDisplayLink:)];
+    if (@available(iOS 15.0, *)) {
+        _frameLink.preferredFrameRateRange = CAFrameRateRangeMake(12, 30, 24);
+    } else {
+        _frameLink.preferredFramesPerSecond = 24;
+    }
+    [_frameLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+
+- (void)_onDisplayLink:(CADisplayLink *)link {
+    if (!_isControllingButton || !_currentClip || !_imageView) return;
+    double elapsed = LCUCNowMs() - _currentClipStartMs;
+    BOOL fin = NO;
+    NSUInteger idx = [_currentClip frameIndexForElapsedMs:elapsed loop:!_currentClipIsOneShot didFinishOneShot:&fin];
+    if (idx != _currentFrameIdx) {
+        _currentFrameIdx = idx;
+        CGImageRef cg = [_currentClip copyFrameCGImageAtIndex:idx];
+        if (cg) {
+            _imageView.image = [UIImage imageWithCGImage:cg];
+            CGImageRelease(cg);
+        }
+        [_currentClip prefetchWindowFromIndex:idx windowSize:4];
+    }
+}
+
+- (void)_scheduleNextDeadlineForDecision:(LCUCThemeDisplayDecision *)dec {
+    [_deadlineTimer invalidate]; _deadlineTimer = nil;
+    if (!dec || dec.nextDeadlineMs <= 0.0) return;
+    double waitSec = MAX(0.01, (dec.nextDeadlineMs - LCUCNowMs()) / 1000.0);
+    NSUInteger expectGen = dec.generation;
+    __weak typeof(self) weakSelf = self;
+    _deadlineTimer = [NSTimer timerWithTimeInterval:waitSec repeats:NO block:^(NSTimer *t) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || !self->_isControllingButton || !self->_stateMachine) return;
+        if (self->_stateMachine.generation != expectGen) return;
+        [self _applyDecision:[self->_stateMachine advanceToMs:LCUCNowMs()]];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:_deadlineTimer forMode:NSRunLoopCommonModes];
+}
+
+// ---------- 手势与交互实现（文档 2.2） ----------
+- (BOOL)handleTapReturningShouldOpenSettings:(BOOL *)outOpenSettings {
+    if (!_isControllingButton || !_stateMachine) return NO;
+    BOOL open = NO;
+    LCUCThemeDisplayDecision *dec = [_stateMachine tapAtMs:LCUCNowMs() didOpenSettings:&open];
+    [self _applyDecision:dec];
+    if (outOpenSettings) *outOpenSettings = open;
+    return YES;
+}
+
+- (void)handleHoldPressBegan {
+    if (!_isControllingButton || !_stateMachine) return;
+    [self _applyDecision:[_stateMachine beginHoldPeekAtMs:LCUCNowMs()]];
+}
+
+- (void)handleHoldPressEnded {
+    if (!_isControllingButton || !_stateMachine) return;
+    [self _applyDecision:[_stateMachine endHoldPeekAtMs:LCUCNowMs()]];
+}
+
+- (void)handlePan:(UIPanGestureRecognizer *)gr
+         inWindow:(UIWindow *)w
+      clampYBlock:(CGFloat (^)(CGFloat y, CGFloat h))clampY {
+    UIButton *v = _button;
+    if (!_isControllingButton || !_stateMachine || !v || !w) return;
+    double now = LCUCNowMs();
+    if (gr.state == UIGestureRecognizerStateBegan) {
+        // 中途拖动从屏幕当前 presentationLayer 呈现位置接手，防止跳到动画终点（文档 2.2）
+        CALayer *pres = v.layer.presentationLayer;
+        CGPoint curCenter = pres ? pres.position : v.center;
+        [v.layer removeAllAnimations];
+        v.center = curCenter;
+        v.alpha = 1.0;
+        _dragStartCenter = curCenter;
+        LCUCThemeDisplayDecision *dec = [_stateMachine beginDragOnLeft:(curCenter.x < w.bounds.size.width * 0.5) nowMs:now];
+        [self _applyDecision:dec];
+    } else if (gr.state == UIGestureRecognizerStateChanged) {
+        CGPoint t = [gr translationInView:w];
+        v.center = CGPointMake(MIN(MAX(_dragStartCenter.x + t.x, 10.0), w.bounds.size.width - 10.0),
+                               MIN(MAX(_dragStartCenter.y + t.y, 50.0), w.bounds.size.height - 50.0));
+        BOOL curLeft = (v.center.x < w.bounds.size.width * 0.5);
+        if (_imageView) {
+            CGAffineTransform tf = curLeft ? CGAffineTransformMakeScale(-1.0, 1.0) : CGAffineTransformIdentity;
+            if (!CGAffineTransformEqualToTransform(_imageView.transform, tf)) _imageView.transform = tf;
+        }
+    } else if (gr.state == UIGestureRecognizerStateEnded || gr.state == UIGestureRecognizerStateCancelled) {
+        CGPoint vel = [gr velocityInView:w];
+        CGFloat projected = v.center.x + vel.x * 0.18;
+        BOOL toLeft = (projected < w.bounds.size.width * 0.5);
+        LCUCThemeDisplayDecision *dec = [_stateMachine endDragToLeft:toLeft alreadyNearEdge:NO nowMs:now];
+        CGFloat targetY = clampY ? clampY(v.center.y, dec.canvasSizePt.height)
+                                 : [self _clampCenterY:v.center.y forCanvasHeight:dec.canvasSizePt.height];
+        CGPoint target = CGPointMake(dec.targetCenterX, targetY);
+        CGFloat dist = MAX(fabs(target.x - v.center.x), 1.0);
+        CGFloat springVel = MIN(MAX(fabs(vel.x) / dist, 0.0), 2.0);
+        [UIView animateWithDuration:0.42
+                              delay:0
+             usingSpringWithDamping:0.78
+              initialSpringVelocity:springVel
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut
+                         animations:^{
+            v.center = target;
+            v.transform = CGAffineTransformIdentity;
+            v.alpha = 1.0;
+        } completion:nil];
+        [NSUserDefaults.standardUserDefaults setObject:NSStringFromCGPoint(target) forKey:@"LCUC.floatPos"];
+        [LCUCSharedThemeStore() prefetchForSnapshot:_activeSnapshot onLeft:toLeft];
+        [self _applyDecision:dec];
+    }
+}
+
+- (void)handleDidEnterBackground {
+    [_deadlineTimer invalidate]; _deadlineTimer = nil;
+    [_frameLink invalidate]; _frameLink = nil;
+    if (_currentClip) [_currentClip purgeNonCurrentFramesExceptIndex:_currentFrameIdx];
+    if (_isControllingButton && _stateMachine) {
+        _lastDecision = [_stateMachine enterBackgroundAtMs:LCUCNowMs()];
+    }
+}
+
+- (void)handleDidBecomeActiveWithChecking:(BOOL)checking {
+    if (!_isControllingButton || !_stateMachine) return;
+    [self _syncMachineWindowMetrics];
+    LCUCThemeDisplayDecision *dec = [_stateMachine enterForegroundAtMs:LCUCNowMs() isChecking:checking];
+    [self _applyDecision:dec];
+}
+
+@end
