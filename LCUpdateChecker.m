@@ -1,4 +1,4 @@
-// LCUpdateChecker 0.4.5 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
+// LCUpdateChecker 0.4.6 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
 // 三指按压打开设置；读 LCAltStoreSourceURLs 源，bundleId 匹配版本；图标红点，按压弹菜单。
 #import <UIKit/UIKit.h>
 #import <Security/Security.h>
@@ -8,7 +8,7 @@
 #import <compression.h>
 #import <ImageIO/ImageIO.h>
 
-#define LCUC_VERSION @"0.4.5"
+#define LCUC_VERSION @"0.4.6"
 static NSString *const kLCUCRepo=@"githubdulong/LCUpdateChecker";
 
 static BOOL gSafeMode=NO;
@@ -1791,7 +1791,9 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
 - (void)viewDidLoad{
     [super viewDidLoad]; self.title=@"LCUpdateChecker";
     self.tableView.backgroundColor=UIColor.systemGroupedBackgroundColor;
-    self.tableView.rowHeight=48; // 紧凑行高，文字不再显得过大
+    self.tableView.rowHeight=54;
+    self.tableView.separatorInset=UIEdgeInsetsMake(0,16,0,16);
+    self.tableView.sectionHeaderTopPadding=18;
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:@"LCUCUpdatesChanged" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(progressChanged) name:@"LCUCProgressChanged" object:nil];
@@ -1872,9 +1874,30 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
 - (NSInteger)tableView:(UITableView*)t numberOfRowsInSection:(NSInteger)s{
     return s==1?MAX((NSInteger)gUpdates.count,1):(NSInteger)[self.sectionItems[s] count];
 }
-- (NSString*)tableView:(UITableView*)t titleForHeaderInSection:(NSInteger)s{
-    return s==0?nil:@[@"",@"可更新",@"检测",@"GitHub",@"悬浮卡通",@"通知",@"诊断与关于"][s];
+- (UIView*)tableView:(UITableView*)t viewForHeaderInSection:(NSInteger)s{
+    NSArray *titles=@[@"常用",@"可更新",@"检测",@"GitHub",@"悬浮卡通",@"通知",@"诊断与关于"];
+    NSArray *descs=@[@"启用检测与手动立即检测。",@"有新版的 App，点按查看与更新。",
+        @"检测频率、范围与来源，同类项都在这里。",@"Token 额度与仓库绑定。",
+        @"触发方式与卡通形象、靠边参数。",@"更新提醒与权限。",@"诊断日志、本体更新与状态。"];
+    UIView *v=[UIView new]; v.backgroundColor=UIColor.clearColor;
+    UILabel *ti=[UILabel new]; ti.translatesAutoresizingMaskIntoConstraints=NO;
+    ti.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    ti.textColor=UIColor.secondaryLabelColor; ti.text=titles[s];
+    UILabel *de=[UILabel new]; de.translatesAutoresizingMaskIntoConstraints=NO;
+    de.font=[UIFont systemFontOfSize:13]; de.textColor=UIColor.tertiaryLabelColor;
+    de.numberOfLines=0; de.text=descs[s];
+    [v addSubview:ti]; [v addSubview:de];
+    [NSLayoutConstraint activateConstraints:@[
+        [ti.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:20],
+        [ti.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-20],
+        [ti.topAnchor constraintEqualToAnchor:v.topAnchor constant:14],
+        [de.leadingAnchor constraintEqualToAnchor:ti.leadingAnchor],
+        [de.trailingAnchor constraintEqualToAnchor:ti.trailingAnchor],
+        [de.topAnchor constraintEqualToAnchor:ti.bottomAnchor constant:3],
+        [de.bottomAnchor constraintEqualToAnchor:v.bottomAnchor constant:-8]]];
+    return v;
 }
+- (CGFloat)tableView:(UITableView*)t heightForHeaderInSection:(NSInteger)s{ return 58; }
 - (UITableViewCell*)tableView:(UITableView*)t cellForRowAtIndexPath:(NSIndexPath*)ip{
     NSInteger item=[self itemForIndexPath:ip];
     if(item>=18&&item<=20)return [self sliderCellForRow:item table:t];
@@ -1882,8 +1905,8 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     c.accessoryView=nil; c.accessoryType=UITableViewCellAccessoryNone; c.detailTextLabel.text=nil;
     c.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
     c.textLabel.textAlignment=NSTextAlignmentLeft;
-    c.textLabel.textColor=UIColor.labelColor; c.textLabel.font=[UIFont systemFontOfSize:15];
-    c.detailTextLabel.font=[UIFont systemFontOfSize:13]; c.detailTextLabel.textColor=UIColor.secondaryLabelColor;
+    c.textLabel.textColor=UIColor.labelColor; c.textLabel.font=[UIFont systemFontOfSize:16];
+    c.detailTextLabel.font=[UIFont systemFontOfSize:14]; c.detailTextLabel.textColor=UIColor.secondaryLabelColor;
     c.selectionStyle=UITableViewCellSelectionStyleDefault;
     if(item>=0&&item<100){
         NSArray *titles=@[@"启用更新检测",@"触发方式",@"触发指数",@"检测间隔",@"检测范围",@"本地检测（IPA/本地源）",@"GitHub Token",@"验证 Token / 额度",@"源管理",@"GitHub 绑定",@"忽略列表",@"红点样式",@"更新通知",@"测试通知",@"诊断信息",@"立即检测",@"悬浮按钮形象",@"自定义形象地址",@"悬浮按钮大小",@"靠边透明度",@"靠边隐藏延迟",@"悬浮按钮说明",@"检查本体更新",@"内置大源聚合"];
@@ -1892,7 +1915,11 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
         if(item==1)c.detailTextLabel.text=@[@"多指点按",@"多指长按",@"摇一摇",@"悬浮按钮"][MIN(TriggerType(),3)];
         if(item==2)c.detailTextLabel.text=[NSString stringWithFormat:@"%ld 指",(long)TriggerFingers()];
         if(item==3)c.detailTextLabel.text=IntervalHours()==0?@"手动":[NSString stringWithFormat:@"%ld 小时",(long)IntervalHours()];
-        if(item==4)c.detailTextLabel.text=@[@"已安装的源地址",@"全网 GitHub",@"源+GitHub 双开"][MIN(Scope(),2)];
+        if(item==4){UISegmentedControl *sg=[[UISegmentedControl alloc] initWithItems:@[@"源",@"GitHub",@"双开"]];
+            sg.selectedSegmentIndex=MIN(Scope(),2); sg.tag=4;
+            [sg setTitleTextAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12]} forState:UIControlStateNormal];
+            [sg addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
+            c.accessoryView=sg; c.selectionStyle=UITableViewCellSelectionStyleNone;}
         if(item==5){UISwitch *sw=[UISwitch new];sw.on=LocalCheckOn();[sw addTarget:self action:@selector(toggleLocal:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
         if(item==6)c.detailTextLabel.text=KeychainGet(@"github-token").length?@"已填写":@"未填写";
         if(item==7)c.detailTextLabel.text=SafeString([UD() objectForKey:kTokenInfo])?:@"未验证";
@@ -1900,7 +1927,11 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
         if(item==9){NSDictionary *b=SafeDict([UD() objectForKey:kBindings]);NSDictionary *cd=SafeDict([UD() objectForKey:kCandidates]);
             c.detailTextLabel.text=[NSString stringWithFormat:@"已绑定%lu 待确认%lu",(unsigned long)b.count,(unsigned long)cd.count];}
         if(item==10)c.detailTextLabel.text=[NSString stringWithFormat:@"%lu 个",(unsigned long)[SafeDict([UD() objectForKey:kIgnored]) count]];
-        if(item==11)c.detailTextLabel.text=BadgeStyle()==1?@"新版本号":@"红点";
+        if(item==11){UISegmentedControl *sg=[[UISegmentedControl alloc] initWithItems:@[@"红点",@"版本号"]];
+            sg.selectedSegmentIndex=BadgeStyle()==1?1:0; sg.tag=11;
+            [sg setTitleTextAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12]} forState:UIControlStateNormal];
+            [sg addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
+            c.accessoryView=sg; c.selectionStyle=UITableViewCellSelectionStyleNone;}
         if(item==12){UISwitch *sw=[UISwitch new];sw.on=NotifyOn();[sw addTarget:self action:@selector(toggleNotify:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
         if(item==13)c.detailTextLabel.text=self.notifStatus?:@"查询中…";
         if(item==16)c.detailTextLabel.text=FloatStyleName(FloatStyle());
@@ -1919,7 +1950,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
             else if(gSelfChecked)c.detailTextLabel.text=@"已是最新";
             else c.detailTextLabel.text=LCUC_VERSION;
         }
-        if([@[@1,@2,@3,@4,@6,@7,@8,@9,@10,@11,@13,@14,@16,@17,@21,@22] containsObject:@(item)])
+        if([@[@1,@2,@3,@6,@7,@8,@9,@10,@13,@14,@16,@17,@21,@22] containsObject:@(item)])
             c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
         if(item==15)c.textLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     }else if(ip.section==1){
@@ -2051,6 +2082,11 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     ac.popoverPresentationController.sourceView=self.view; ac.popoverPresentationController.sourceRect=CGRectMake(CGRectGetMidX(self.view.bounds),CGRectGetMidY(self.view.bounds),1,1); ac.popoverPresentationController.permittedArrowDirections=0;
     [self presentViewController:ac animated:YES completion:nil];
+}
+- (void)segmentChanged:(UISegmentedControl*)sg{
+    if(sg.tag==4)[UD() setInteger:sg.selectedSegmentIndex forKey:kScope];
+    else if(sg.tag==11)[UD() setInteger:sg.selectedSegmentIndex forKey:kBadgeStyle];
+    [UD() synchronize];
 }
 - (void)toggle:(UISwitch*)sw{[UD() setBool:sw.on forKey:kEnabled];}
 - (void)toggleLocal:(UISwitch*)sw{[UD() setBool:sw.on forKey:kLocalCheck];}
@@ -2275,7 +2311,6 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     if(item==1)[self pick:@"触发方式" opts:@[@"多指点按",@"长按（指数见下一项）",@"摇一摇",@"悬浮按钮"] vals:@[@0,@1,@2,@3] key:kTriggerType cell:cell];
     if(item==2)[self pick:@"触发指数" opts:@[@"2 指",@"3 指（默认）",@"4 指",@"5 指"] vals:@[@2,@3,@4,@5] key:kTriggerFingers cell:cell];
     if(item==3)[self pick:@"检测间隔" opts:@[@"1 小时",@"3 小时",@"6 小时",@"12 小时",@"24 小时",@"手动"] vals:@[@1,@3,@6,@12,@24,@0] key:kInterval cell:cell];
-    if(item==4)[self pick:@"检测范围" opts:@[@"已安装的源地址",@"全网 GitHub",@"源+GitHub 双开"] vals:@[@0,@1,@2] key:kScope cell:cell];
     if(item==6){
         UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"GitHub Token"
             message:@"填你自己的 token 提高 API 额度（5000次/小时），只存本机钥匙串。获取：github.com/settings/tokens"
@@ -2295,7 +2330,6 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     if(item==8)[self showSources];
     if(item==9)[self showBindings];
     if(item==10)[self showIgnored];
-    if(item==11)[self pick:@"红点样式" opts:@[@"红点",@"新版本号"] vals:@[@0,@1] key:kBadgeStyle cell:cell];
     if(item==13)[self testNotification];
     if(item==14)[self showDiag];
     if(item==15)CheckUpdates(YES,@"手动",^{ [self reload]; });

@@ -45,6 +45,7 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 - **Result cache and invalidation**: detection results and candidates are cached locally; after overwriting an app with a newer version, the tweak validates the installed version, immediately clears stale update prompts and badges, and shows the live version in details.
 - **UI refinements (0.4.4)**: removed the floating-button parameter explanation row from Settings; switched Settings and GitHub Bindings to iOS inset grouped style; added a card-style version header to Update Details; centered the download page layout; added empty-state hints and disclosure indicators for tappable rows.
 - **Settings grouping (0.4.5)**: the Settings page is reordered into seven logical sections — Quick (Enable / Check Now), Updates, Detection, GitHub, Floating Cartoon, Notifications, and Diagnostics & About — with common actions placed at the top.
+- **Card-style Settings UI (0.4.6)**: Settings is redesigned after the reference: light gray background, white rounded group cards, a section title and short description above each card, related items grouped together; switches are right-aligned, detection scope and badge style use segmented controls, and decorative extras are removed.
 
 ### Cache Invalidation Fixes (0.4.3)
 
