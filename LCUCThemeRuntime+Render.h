@@ -12,7 +12,8 @@
     _lastDecision = dec;
 
     // 1. 仅对图像层水平翻转一次；按钮、角标、手势坐标系保持不变（文档 2.3）
-    CGAffineTransform imgTf = dec.imageMirrored ? CGAffineTransformMakeScale(-1.0, 1.0) : CGAffineTransformIdentity;
+    BOOL codex = [_activeStore.localEntry[@"codex"] boolValue];
+    CGAffineTransform imgTf = dec.imageMirrored && !codex ? CGAffineTransformMakeScale(-1.0, 1.0) : CGAffineTransformIdentity;
     if (!CGAffineTransformEqualToTransform(iv.transform, imgTf)) {
         iv.transform = imgTf;
     }
@@ -87,12 +88,15 @@
     }
 
     if (!dec.actualFile.length) return;
-    if ([_currentClipFile isEqualToString:dec.actualFile] && _currentClip) {
+    NSString *file = dec.actualFile;
+    if ([_activeStore.localEntry[@"codex"] boolValue] && [dec.logicalState isEqual:@"drag"])
+        file = LCUCCodexRowFile(dec.onLeft ? 2 : 1);
+    if ([_currentClipFile isEqualToString:file] && _currentClip) {
         [self _ensureDisplayLinkRunning];
         return;
     }
 
-    NSString *path = [LCUCSharedThemeStore() assetPathForFile:dec.actualFile
+    NSString *path = [LCUCSharedThemeStore() assetPathForFile:file
                                                       themeId:_activeSnapshot.themeId
                                                       version:_activeSnapshot.version];
     if (!path || ![NSFileManager.defaultManager fileExistsAtPath:path]) {
@@ -114,7 +118,7 @@
 
     CGFloat scale = [self _hostWindow].screen.scale ?: UIScreen.mainScreen.scale;
     CGFloat maxPx = MAX(192.0, MIN(480.0, MAX(dec.canvasSizePt.width, dec.canvasSizePt.height) * scale));
-    LCUCThemeRollingClip *clip = [LCUCThemeRollingClip clipWithFilePath:path maxPixelSize:maxPx];
+    LCUCThemeRollingClip *clip = LCUCOpenThemeClip(path, file, maxPx);
     if (!clip) return;
     if (clip.totalDurationMs > 0) {
         _knownClipDurationsMs[dec.actualFile] = @(clip.totalDurationMs);
@@ -122,7 +126,7 @@
     }
 
     _currentClip = clip;
-    _currentClipFile = [dec.actualFile copy];
+    _currentClipFile = [file copy];
     _currentClipStartMs = LCUCNowMs();
     _currentFrameIdx = 0;
     _currentClipIsOneShot = ([dec.logicalState isEqualToString:@"mini-enter"] ||

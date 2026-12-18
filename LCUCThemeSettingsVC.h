@@ -75,11 +75,12 @@
             if ([valid containsObject:folder] || !LCUCThemeIsPermitted(name)) continue;
             NSString *path = [[store directoryPath:folder] stringByAppendingPathComponent:@"theme.json"];
             NSData *data = LCUCReadThemeFile(path, 1024 * 1024);
+            if (!data) data = LCUCReadThemeFile([[store directoryPath:folder] stringByAppendingPathComponent:@"pet.json"], 65536);
             if (!data) continue;
             NSDictionary *manifest = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-            if (![manifest isKindOfClass:NSDictionary.class] || ![manifest[@"version"] isKindOfClass:NSString.class]) continue;
+            if (![manifest isKindOfClass:NSDictionary.class]) continue;
             NSDictionary *names = manifest[@"name"];
-            NSString *title = [names isKindOfClass:NSDictionary.class] ? names[@"zh"] ?: names[@"en"] : nil;
+            NSString *title = [names isKindOfClass:NSDictionary.class] ? names[@"zh"] ?: names[@"en"] : manifest[@"displayName"];
             [entries addObject:@{@"name":[title isKindOfClass:NSString.class] ? title : name, @"unsupported":@YES}];
         }
         BOOL hasWhale = NO;
@@ -214,7 +215,7 @@
     } else if (ip.section == 1) {
         if (ip.row == 0) {
             cell.textLabel.text = @"下载主题";
-            cell.detailTextLabel.text = _catalogStatus ?: @"Clawd 官方目录";
+            cell.detailTextLabel.text = _catalogStatus ?: @"Clawd / Codex Pets";
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else if (ip.row < 3) {
             BOOL custom = ip.row == 2;

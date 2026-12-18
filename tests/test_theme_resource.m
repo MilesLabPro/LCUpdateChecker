@@ -524,6 +524,119 @@ static void TestArchiveInstall(NSString *sandbox) {
           "Existing theme is never overwritten");
 }
 
+static NSData *MakeCodexZip(NSDictionary<NSString *, NSData *> *files, BOOL deflate, NSSet *links) {
+    NSMutableData *zip = [NSMutableData data], *central = [NSMutableData data];
+    for (NSString *filename in [files.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        NSData *name = [filename dataUsingEncoding:NSUTF8StringEncoding], *raw = files[filename];
+        uint32_t crc = UINT32_MAX;
+        for (NSUInteger index=0; index<raw.length; index++) {
+            crc ^= ((const uint8_t *)raw.bytes)[index];
+            for (NSUInteger bit=0; bit<8; bit++) crc = (crc>>1) ^ ((crc&1) ? 0xedb88320U : 0);
+        }
+        crc ^= UINT32_MAX;
+        NSData *payload = raw;
+        if (deflate) {
+            NSMutableData *buffer = [NSMutableData dataWithLength:raw.length * 2 + 1024];
+            size_t size = compression_encode_buffer(buffer.mutableBytes, buffer.length, raw.bytes, raw.length, NULL, COMPRESSION_ZLIB);
+            buffer.length = size;
+            payload = buffer;
+        }
+        uint32_t offset = (uint32_t)zip.length, size = (uint32_t)raw.length;
+        uint16_t header[15] = {0x4b50,0x0403,20,0,deflate?8:0,0,0,(uint16_t)crc,(uint16_t)(crc>>16),
+            (uint16_t)payload.length,(uint16_t)(payload.length>>16),(uint16_t)size,(uint16_t)(size>>16),(uint16_t)name.length,0};
+        [zip appendBytes:header length:sizeof(header)]; [zip appendData:name]; [zip appendData:payload];
+        uint16_t record[23] = {0x4b50,0x0201,0x314};
+        memcpy(record+3,header+2,26);
+        record[20] = [links containsObject:filename] ? S_IFLNK : S_IFREG;
+        record[21] = (uint16_t)offset; record[22] = (uint16_t)(offset>>16);
+        [central appendBytes:record length:sizeof(record)]; [central appendData:name];
+    }
+    uint16_t end[11] = {0x4b50,0x0605,0,0,(uint16_t)files.count,(uint16_t)files.count,
+        (uint16_t)central.length,(uint16_t)(central.length>>16),(uint16_t)zip.length,(uint16_t)(zip.length>>16),0};
+    [zip appendData:central]; [zip appendBytes:end length:sizeof(end)];
+    return zip;
+}
+
+static void TestCodexResources(NSString *sandbox) {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSString *root = [sandbox stringByAppendingPathComponent:@"codex-pets"];
+    CHECK([manager createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:NULL], "Create Codex fixture directory");
+    LCUCThemeCacheStore *store = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:[sandbox stringByAppendingPathComponent:@"codex-cache"]];
+    NSData *(^json)(id) = ^NSData *(id value) { return [NSJSONSerialization dataWithJSONObject:value options:0 error:NULL]; };
+    for (NSUInteger version=1; version<=2; version++) @autoreleasepool {
+        NSData *sheet = [NSData dataWithContentsOfFile:[NSString stringWithFormat:@"tests/fixtures/codex-pets/v%lu.webp",(unsigned long)version]];
+        CGImageRef atlas = LCUCCopyCodexSheet(sheet, version);
+        CHECK(atlas && CGImageGetWidth(atlas)==1536 && CGImageGetHeight(atlas)==208*(version==1?9:11), "Validate v%lu atlas",(unsigned long)version);
+        CHECK(!LCUCCopyCodexSheet(sheet, version==1?2:1), "Reject mismatched atlas dimensions");
+        NSString *themeId = [NSString stringWithFormat:@"codex-pet-%lu",(unsigned long)version];
+        NSDictionary *manifest = @{@"id":themeId,@"displayName":@"Synthetic Pet",@"spritesheetPath":@"spritesheet.webp",@"spriteVersionNumber":@(version)};
+        NSData *manifestData = json(manifest);
+        NSDictionary *files = @{@"pet.json":manifestData,@"spritesheet.webp":sheet};
+        NSURL *zip = [NSURL fileURLWithPath:[sandbox stringByAppendingPathComponent:@"codex.zip"]];
+        CHECK([MakeCodexZip(files,version==2,nil) writeToURL:zip atomically:YES], "Write Codex ZIP");
+        NSDictionary *download = @{@"id":themeId,@"codex":@YES};
+        NSError *error = nil;
+        CHECK(LCUCInstallThemeArchive(zip,root,download,nil,&error) && !error, "Install native Codex v%lu package",(unsigned long)version);
+        NSString *folder = [root stringByAppendingPathComponent:themeId];
+        NSDictionary *entry = [store entryForFolder:folder];
+        CHECK(entry && [entry[@"codex"] boolValue], "Scan native pet without generated theme.json");
+        CHECK([store selectLocalFolder:folder], "Select pet directory");
+        LCUCThemeSnapshot *snapshot = entry[@"snapshot"];
+        CHECK([[store loadInstalledSnapshotForThemeId:themeId error:NULL].displayName isEqual:@"Synthetic Pet"], "Selected pet snapshot loads");
+        CGImageRef preview = [store copyPreviewForSnapshot:snapshot folder:folder];
+        CHECK(preview && CGImageGetWidth(preview)==192 && CGImageGetHeight(preview)==208, "Preview contains one cell");
+        if (preview) CGImageRelease(preview);
+        for (NSUInteger row=0; row<9; row++) {
+            NSString *file = LCUCCodexRowFile(row);
+            NSString *path = [store assetPathForFile:file themeId:themeId version:snapshot.version];
+            CHECK([path.lastPathComponent isEqual:@"spritesheet.webp"] && [store isAssetReady:file themeId:themeId version:snapshot.version], "Virtual action resolves to local sprite sheet");
+            LCUCThemeRollingClip *clip = LCUCOpenThemeClip(path,file,192);
+            CHECK(clip && clip.frameCount==LCUCCodexDelays(row).count && clip.frameCount<=8, "Row uses adapter frame counts");
+            CGImageRef frame = [clip copyFrameCGImageAtIndex:clip.frameCount-1];
+            uint8_t pixel[4] = {0};
+            CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+            CGContextRef context = CGBitmapContextCreate(pixel,1,1,8,4,space,(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+            CGColorSpaceRelease(space);
+            if (frame) CGContextDrawImage(context,CGRectMake(0,0,1,1),frame);
+            CGContextRelease(context);
+            CHECK(frame && CGImageGetWidth(frame)==192 && abs((int)pixel[0]-(20+(int)row*20))<=1 &&
+                  abs((int)pixel[1]-(20+((int)clip.frameCount-1)*25))<=1, "Crop selects correct row and column without flipping");
+            if (frame) CGImageRelease(frame);
+            BOOL ended = NO;
+            CHECK([clip frameIndexForElapsedMs:clip.totalDurationMs loop:NO didFinishOneShot:&ended]==clip.frameCount-1 && ended, "One-shot holds last frame");
+            CHECK([clip frameIndexForElapsedMs:clip.totalDurationMs loop:YES didFinishOneShot:&ended]==0 && !ended, "Loop wraps to first frame");
+            [clip purgeNonCurrentFramesExceptIndex:0];
+            CHECK([clip residentFrameCount]<=1 && ![clip copyFrameCGImageAtIndex:99], "No full animation frame cache");
+        }
+        if (atlas) CGImageRelease(atlas);
+        CHECK(!LCUCInstallThemeArchive(zip,root,download,nil,&error), "Existing local pet folder is protected");
+        CHECK([manager fileExistsAtPath:[folder stringByAppendingPathComponent:@"pet.json"]], "Existing pet survives duplicate installation");
+        CHECK([store clearDownloadCacheProtectingDirectories:@[root] error:&error] &&
+              [manager fileExistsAtPath:[folder stringByAppendingPathComponent:@"spritesheet.webp"]], "Clearing downloads preserves local Codex pet");
+        CHECK([manager removeItemAtPath:folder error:NULL], "Remove synthetic pet after test");
+        NSMutableDictionary *unsafe = [files mutableCopy];
+        for (NSString *name in @[@"../escape",@"/escape",@"extra.txt",@"pet.json/evil",@"folder/spritesheet.webp"]) {
+            unsafe[name]=[@"invalid" dataUsingEncoding:NSUTF8StringEncoding];
+            [MakeCodexZip(unsafe,NO,nil) writeToURL:zip atomically:YES];
+            CHECK(!LCUCInstallThemeArchive(zip,root,download,nil,&error) && ![manager fileExistsAtPath:folder], "Reject extra or unsafe entry and clean staging");
+            [unsafe removeObjectForKey:name];
+        }
+        [MakeCodexZip(@{@"pet.json":manifestData},NO,nil) writeToURL:zip atomically:YES];
+        CHECK(!LCUCInstallThemeArchive(zip,root,download,nil,&error), "Reject missing sheet");
+        [MakeCodexZip(files,NO,nil) writeToURL:zip atomically:YES];
+        CHECK(!LCUCInstallThemeArchive(zip,root,download,^BOOL{return YES;},&error), "Cancel Codex install before writing");
+        __block NSUInteger ticks=0;
+        CHECK(!LCUCInstallThemeArchive(zip,root,download,^BOOL{return ++ticks>=3;},&error) && ![manager fileExistsAtPath:folder], "Cancel mid extraction cleans staged files");
+        NSMutableData *corrupt=[MakeCodexZip(files,NO,nil) mutableCopy];
+        ((uint8_t *)corrupt.mutableBytes)[30+8] ^= 1;
+        [corrupt writeToURL:zip atomically:YES];
+        CHECK(!LCUCInstallThemeArchive(zip,root,download,nil,&error), "CRC rejects corrupted payload without catalog SHA");
+        [MakeCodexZip(files,NO,[NSSet setWithObject:@"spritesheet.webp"]) writeToURL:zip atomically:YES];
+        CHECK(!LCUCInstallThemeArchive(zip,root,download,nil,&error), "Symlink sprite is never followed or installed");
+    }
+    CHECK([store scanThemeDirectory:root].count==0 && [manager contentsOfDirectoryAtPath:root error:NULL].count==0, "Failed installs leave no visible or staging directories");
+}
+
 int main(void) {
     @autoreleasepool {
         NSString *sandbox = [NSTemporaryDirectory() stringByAppendingPathComponent:
@@ -551,6 +664,7 @@ int main(void) {
         TestThemeDirectory([sandbox stringByAppendingPathComponent:@"Documents"], minWebP);
         TestDownloadCacheCleanup([sandbox stringByAppendingPathComponent:@"Cleanup"]);
         TestArchiveInstall(sandbox);
+        TestCodexResources(sandbox);
         CHECK(LCUCThemeValidateAssetData(minWebP, @"webp", NULL), "Minimal synthetic WebP decodes cleanly");
         CHECK(!LCUCThemeValidateAssetData([@"<html>404 SPA</html>" dataUsingEncoding:NSUTF8StringEncoding], @"webp", NULL),
               "Reject HTML fallback page disguised as webp");

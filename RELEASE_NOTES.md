@@ -12,6 +12,12 @@
 
 本版实测能识别鲸鱼娘（`whale-chan`）和哈希仙人（`hash-sage`）。目录中的 `doraemon`、`clawd-dev-life` 和 `clawd-alive` 当前版本使用 SVG，下载后会显示「暂不可用」。内置哆啦A梦仍可直接使用。各主题的使用范围见官方清单中的许可说明。
 
+### 内置 Codex Pets 下载源（codex-pets.net）
+
+「宠物形象」→「下载主题」里除了 Clawd 官方目录，还内置了 [codex-pets.net](https://codex-pets.net)：顶部切到「Codex Pets」即可按新上架浏览、搜索（输入关键词后点键盘「搜索」），列表显示预览图、作者和名称，点末行「加载更多」翻页。点选后下载 ZIP（仅 `pet.json` + `spritesheet.webp`），校验后解压到当前主题目录，返回「宠物形象」即可点选启用。
+
+这类宠物按 8 列 × 9/11 行、每格 192×208 的精灵图逐帧播放，动作映射 idle / running / jumping / failed / waiting / review 等状态，预览取首帧。作品条款请查看作者页面。
+
 ### 用自己的宠物主题
 
 **解压主题文件夹 → 拷进 LiveContainer 的 `Documents/pets` → 打开插件设置，点「宠物形象」选它。**

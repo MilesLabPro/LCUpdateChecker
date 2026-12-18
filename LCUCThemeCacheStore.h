@@ -1,5 +1,6 @@
 #pragma once
 #import "LCUCThemeRollingClip.h"
+#import "LCUCCodexPet.h"
 #import "LCUCSharedStorage.h"
 
 static NSString *LCUCThemeCachePath(NSString *documents, NSString *name, BOOL create) {
@@ -138,6 +139,18 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
     if (!name.length) return nil;
     NSString *path = [self directoryPath:folder];
     if (!path) return nil;
+    NSData *petData = LCUCReadThemeFile([path stringByAppendingPathComponent:@"pet.json"], 65536);
+    if (petData) {
+        NSDictionary *pet = LCUCParseCodexManifest(petData, name);
+        if (!pet) return nil;
+        NSData *data = LCUCReadThemeFile([path stringByAppendingPathComponent:@"spritesheet.webp"], 16 * 1024 * 1024);
+        CGImageRef sheet = LCUCCopyCodexSheet(data, [pet[@"spriteVersionNumber"] unsignedIntegerValue]);
+        if (!sheet) return nil;
+        CGImageRelease(sheet);
+        LCUCThemeSnapshot *snapshot = LCUCCodexSnapshot(pet);
+        if (!snapshot) return nil;
+        return @{@"folder":folder,@"snapshot":snapshot,@"manifest":petData,@"codex":@YES};
+    }
     NSData *manifest = LCUCReadThemeFile([path stringByAppendingPathComponent:@"theme.json"], 1024 * 1024);
     LCUCThemeSnapshot *snapshot = [LCUCThemeSnapshot localSnapshotWithData:manifest folderName:name];
     if (!snapshot || ![self versionDirForThemeId:snapshot.themeId version:snapshot.version]) return nil;
@@ -176,6 +189,10 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
     NSString *directory = folder ? [self directoryPath:folder] :
         [self _installedDirectory:snapshot.themeId version:snapshot.version];
     NSString *assets = [directory stringByAppendingPathComponent:@"assets"];
+    if ([NSFileManager.defaultManager fileExistsAtPath:[directory stringByAppendingPathComponent:@"pet.json"]]) {
+        LCUCThemeRollingClip *clip = LCUCOpenThemeClip([directory stringByAppendingPathComponent:@"spritesheet.webp"], LCUCCodexRowFile(0), 144);
+        return [clip copyFrameCGImageAtIndex:0];
+    }
     if (!LCUCThemeIsDirectory(assets)) return NULL;
     for (NSString *state in @[@"mini-idle", @"idle"]) {
         NSString *file = [snapshot primaryFileForState:state mini:[state isEqual:@"mini-idle"]];
@@ -309,6 +326,10 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
     if (!LCUCThemeIsPermitted(themeId)) return nil;
     if (!LCUCThemeIsSafeAssetFileName(fileName, nil)) return nil;
     NSString *vdir = [self _installedDirectory:themeId version:version];
+    if ([self.localEntry[@"codex"] boolValue] && LCUCCodexRow(fileName) >= 0) {
+        NSString *sheet = [vdir stringByAppendingPathComponent:@"spritesheet.webp"];
+        return [[NSFileManager.defaultManager attributesOfItemAtPath:sheet error:NULL].fileType isEqual:NSFileTypeRegular] ? sheet : nil;
+    }
     NSString *assets = [vdir stringByAppendingPathComponent:@"assets"];
     NSString *path = [assets stringByAppendingPathComponent:fileName];
     if (self.localEntry && (!LCUCThemeIsDirectory(assets) ||
@@ -377,6 +398,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
     BOOL (^hasLocalThemeMarkers)(NSString *) = ^BOOL(NSString *path) {
         // A broken or incomplete local theme is still user data, never disposable cache.
         return [manager attributesOfItemAtPath:[path stringByAppendingPathComponent:@"theme.json"] error:NULL] != nil ||
+            [manager attributesOfItemAtPath:[path stringByAppendingPathComponent:@"pet.json"] error:NULL] != nil ||
             [manager attributesOfItemAtPath:[path stringByAppendingPathComponent:@"assets"] error:NULL] != nil;
     };
     if (hasLocalThemeMarkers(root)) return @[];

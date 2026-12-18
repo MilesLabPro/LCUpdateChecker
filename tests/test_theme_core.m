@@ -1,3 +1,4 @@
+#import "LCUCCodexPet.h"
 // test_theme_core.m — 离线合成数据单元测试（覆盖文档 2.1–2.5 & 3.1 步骤 2/4/5 全部验收条件）
 #import "LCUCThemeCore.h"
 #include <stdio.h>
@@ -489,9 +490,51 @@ static void TestThemeCatalog(void) {
     }
 }
 
+static void TestCodexMetadata(void) {
+    NSData *(^encode)(id) = ^NSData *(id value) { return [NSJSONSerialization dataWithJSONObject:value options:0 error:NULL]; };
+    NSMutableDictionary *pet = [@{@"id":@"test-pet",@"displayName":@"Test Pet",@"spritesheetPath":@"spritesheet.webp"} mutableCopy];
+    CHECK([LCUCParseCodexManifest(encode(pet), @"test-pet")[@"spriteVersionNumber"] isEqual:@1], "Missing sprite version defaults to v1");
+    pet[@"spriteVersionNumber"] = @2;
+    CHECK(LCUCParseCodexManifest(encode(pet), @"test-pet") != nil, "Accept v2 manifest");
+    CHECK(!LCUCParseCodexManifest(encode(pet), @"other-pet"), "Manifest ID must equal folder ID");
+    for (id value in @[@0,@3,@YES,@"2",NSNull.null]) {
+        pet[@"spriteVersionNumber"] = value;
+        CHECK(!LCUCParseCodexManifest(encode(pet), @"test-pet"), "Reject invalid sprite version");
+    }
+    pet[@"spriteVersionNumber"] = @1;
+    pet[@"spritesheetPath"] = @"../outside.webp";
+    CHECK(!LCUCParseCodexManifest(encode(pet), @"test-pet"), "Reject arbitrary sprite path");
+    pet[@"spritesheetPath"] = @"spritesheet.webp";
+    NSMutableDictionary *listed = [@{@"id":@"test-pet", @"displayName":@"Test Pet", @"ownerHandle":@"artist",
+        @"downloadUrl":@"/api/pets/test-pet/download?v=1234", @"previewUrl":@"https://codex-pets.net/assets/preview.webp"} mutableCopy];
+    NSDictionary *(^parse)(NSArray *) = ^NSDictionary *(NSArray *pets) { return LCUCParseCodexPage(encode(@{@"page":@1,@"totalPages":@3,@"pets":pets})); };
+    NSDictionary *page = parse(@[listed]);
+    CHECK([page[@"entries"] count] == 1 && [page[@"totalPages"] isEqual:@3], "Codex page includes pagination");
+    NSDictionary *entry = [page[@"entries"] firstObject];
+    CHECK([entry[@"url"] isEqual:@"https://codex-pets.net/api/pets/test-pet/download?v=1234"] &&
+          [entry[@"license"] isEqual:@"@artist"] && [entry[@"codex"] boolValue], "Normalize owner and download origin");
+    CHECK([parse(@[])[@"entries"] count] == 0, "Empty search is a valid result");
+    CHECK(!parse(@[listed, listed]) && !LCUCParseCodexPage(encode(@[])), "Reject duplicate IDs and invalid root");
+    for (NSString *url in @[@"https://evil.test/a.zip",@"//evil.test/a.zip",@"/api/pets/other/download?v=1",
+         @"/api/pets/test-pet/download?v=1&redirect=bad",@"/api/pets/test-pet/download?v=1#fragment"]) {
+        listed[@"downloadUrl"] = url;
+        CHECK(!parse(@[listed]), "Reject untrusted or mismatched Codex download URL");
+    }
+    LCUCThemeSnapshot *snapshot = LCUCCodexSnapshot(LCUCParseCodexManifest(encode(pet), @"test-pet"));
+    CHECK(snapshot && [snapshot primaryFileForState:@"working" mini:NO] && [snapshot primaryFileForState:@"mini-idle" mini:YES], "Codex snapshot supports expanded and docked states");
+    LCUCThemeStateMachine *machine = [[LCUCThemeStateMachine alloc] initWithSnapshot:snapshot nowMs:0];
+    CHECK([[machine currentDecisionAtMs:0].actualFile isEqual:LCUCCodexRowFile(0)], "Idle uses row zero");
+    [machine setChecking:YES nowMs:10];
+    CHECK([[machine currentDecisionAtMs:10].actualFile isEqual:LCUCCodexRowFile(7)], "Checking uses running row");
+    CHECK([[snapshot primaryFileForState:@"error" mini:NO] isEqual:LCUCCodexRowFile(5)] &&
+          [[snapshot primaryFileForState:@"attention" mini:NO] isEqual:LCUCCodexRowFile(4)], "Result and error rows mapped");
+    CHECK(LCUCCodexRow(@"codex-row-99.webp") == -1 && LCUCThemeIsSafeAssetFileName(LCUCCodexRowFile(8),nil), "Virtual row files stay within safe asset boundary");
+}
+
 int main(void) {
     @autoreleasepool {
         TestThemeCatalog();
+        TestCodexMetadata();
         // 1. 两套本地主题均可用；Hash 在线源尚未配置
         CHECK(LCUCThemeIsPermitted(kLCUCThemeIdWhale), "Whale must be supported");
         CHECK(LCUCThemeIsPermitted(kLCUCThemeIdHash), "Hash must be supported");

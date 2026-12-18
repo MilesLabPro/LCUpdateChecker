@@ -188,9 +188,11 @@ LCUpdateChecker checks the latest GitHub Release of `githubdulong/LCUpdateChecke
 
 ### 8. Desktop Pet Parameters
 
-In Settings → Pet Appearance → Download Themes, select a theme to download it. You can cancel while it downloads. The plugin verifies the ZIP and extracts it into your chosen theme directory. Return to Pet Appearance to activate a compatible theme. Existing folders are preserved.
+In Settings → Pet Appearance → Download Themes, switch between two sources at the top: **Clawd Official** (the official catalog with previews, versions, sizes and licenses) and **Codex Pets** ([codex-pets.net](https://codex-pets.net), browsable by newest with paging and search). Select an entry to download it; you can cancel while it downloads. The plugin verifies the ZIP and extracts it into your chosen theme directory. Return to Pet Appearance to activate a compatible theme. Existing folders are preserved.
 
 For manual installation, put each theme folder in LiveContainer’s `Documents/pets` with `theme.json` and `assets/` directly inside it. Reopen Pet Appearance to scan the directory. The player supports PNG, APNG and WebP themes with mini mode. SVG themes appear as unavailable. Check the license for each theme before use.
+
+Codex Pets packages contain `pet.json` and a `spritesheet.webp` grid (8 columns × 9 or 11 rows, 192×208 per cell). The plugin slices frames directly and maps rows to idle, running, alert, error and other states; downloaded pets land in the theme directory and can be selected like any theme.
 
 - **Desktop pet size**: 24–120 slider (default 56)
 - **Dockside opacity**: 10%–90% slider for opacity after docking (default 35%)
@@ -225,7 +227,7 @@ For manual installation, put each theme folder in LiveContainer’s `Documents/p
 | Diagnostics | Shows the latest check log |
 | Check Now | Runs a full check immediately |
 | Pet Appearance | Built-in pet, custom image or theme |
-| Download Themes | Browse the official catalog and install a ZIP |
+| Download Themes | Browse the Clawd official catalog and Codex Pets (codex-pets.net) and install a ZIP |
 | Storage | Choose theme and cache directories or clear downloaded cache files |
 | Desktop Pet Size | 24–120 slider |
 | Dockside Opacity | 10%–90% slider |

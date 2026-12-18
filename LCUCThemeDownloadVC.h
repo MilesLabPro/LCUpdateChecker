@@ -1,7 +1,7 @@
 #pragma once
 #import "LCUCThemeRuntime.h"
 
-@interface LCUCThemeDownloadVC : UITableViewController <NSURLSessionDownloadDelegate>
+@interface LCUCThemeDownloadVC : UITableViewController <NSURLSessionDownloadDelegate, UISearchBarDelegate>
 @property (nonatomic, copy) void (^statusChanged)(NSString *, BOOL);
 @property (atomic) BOOL cancelled;
 @end
@@ -17,6 +17,11 @@
     NSInteger _percent;
     BOOL _installing;
     NSMutableDictionary<NSString *, UIImage *> *_previews;
+    UISegmentedControl *_sources;
+    UISearchBar *_search;
+    NSUInteger _catalogGeneration;
+    NSInteger _page;
+    NSInteger _totalPages;
 }
 
 - (void)viewDidLoad {
@@ -25,6 +30,20 @@
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh
         target:self action:@selector(_refreshCatalog)];
     _previews = [NSMutableDictionary dictionary];
+    _sources = [[UISegmentedControl alloc] initWithItems:@[@"Clawd 官方", @"Codex Pets"]];
+    _sources.selectedSegmentIndex = 0;
+    [_sources addTarget:self action:@selector(_sourceChanged) forControlEvents:UIControlEventValueChanged];
+    _search = [UISearchBar new];
+    _search.placeholder = @"搜索 Codex Pets";
+    _search.delegate = self;
+    UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[_sources, _search]];
+    header.axis = UILayoutConstraintAxisVertical;
+    header.spacing = 8;
+    header.layoutMarginsRelativeArrangement = YES;
+    header.layoutMargins = UIEdgeInsetsMake(8, 16, 8, 16);
+    header.frame = CGRectMake(0, 0, self.tableView.bounds.size.width, 105);
+    self.tableView.tableHeaderView = header;
+    _search.hidden = YES;
     [self _loadCatalog];
 }
 
@@ -37,32 +56,71 @@
 - (void)_loadCatalog {
     if (_catalog || _task) return;
     _failure = nil;
+    BOOL codex = _sources.selectedSegmentIndex == 1;
+    NSInteger page = _page + 1;
+    NSUInteger generation = ++_catalogGeneration;
+    NSURL *url = [NSURL URLWithString:kLCUCThemeCatalogURL];
+    if (codex) {
+        NSURLComponents *parts = [NSURLComponents componentsWithString:[kLCUCCodexPetsURL stringByAppendingString:@"/api/pets"]];
+        parts.queryItems = @[[NSURLQueryItem queryItemWithName:@"page" value:[@(page) stringValue]],
+            [NSURLQueryItem queryItemWithName:@"pageSize" value:@"20"], [NSURLQueryItem queryItemWithName:@"sort" value:@"new"],
+            [NSURLQueryItem queryItemWithName:@"q" value:_search.text ?: @""]];
+        url = parts.URL;
+    }
     __weak typeof(self) weakSelf = self;
-    _catalog = [NSURLSession.sharedSession dataTaskWithURL:[NSURL URLWithString:kLCUCThemeCatalogURL]
+    _catalog = [NSURLSession.sharedSession dataTaskWithURL:url
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-        NSArray *themes = [(NSHTTPURLResponse *)response statusCode] == 200 ? LCUCParseThemeCatalog(data) : nil;
+        BOOL ok = [(NSHTTPURLResponse *)response statusCode] == 200;
+        NSDictionary *parsed = ok && codex ? LCUCParseCodexPage(data) : nil;
+        NSArray *themes = codex ? parsed[@"entries"] : (ok ? LCUCParseThemeCatalog(data) : nil);
+        if (codex && [parsed[@"page"] integerValue] != page) themes = nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
-            if (!self) return;
+            if (!self || generation != self->_catalogGeneration) return;
             self->_catalog = nil;
-            self->_themes = themes;
-            if (!themes.count) self->_failure = error.localizedDescription ?: @"无法读取官方主题目录，请稍后重试。";
-            [self _updateStatus:themes.count ? [NSString stringWithFormat:@"官方目录 · %lu 个主题", (unsigned long)themes.count] : @"目录不可用" installed:NO];
+            if (themes) {
+                NSMutableArray *merged = [self->_themes mutableCopy] ?: [NSMutableArray array];
+                for (NSDictionary *entry in themes) if (![[merged valueForKey:@"id"] containsObject:entry[@"id"]]) [merged addObject:entry];
+                self->_themes = merged;
+                self->_page = page;
+                self->_totalPages = codex ? [parsed[@"totalPages"] integerValue] : 1;
+            } else self->_failure = error.localizedDescription ?: @"无法读取目录，请稍后重试。";
+            [self _updateStatus:themes ? [NSString stringWithFormat:@"%@ · %lu 个", codex ? @"Codex Pets" : @"Clawd 官方", (unsigned long)self->_themes.count] : @"目录不可用" installed:NO];
         });
     }];
     [self _updateStatus:@"正在获取目录…" installed:NO];
     [_catalog resume];
 }
 
+- (void)_sourceChanged {
+    if (_task) return;
+    [_catalog cancel];
+    _catalog = nil;
+    _catalogGeneration++;
+    _search.hidden = _sources.selectedSegmentIndex != 1;
+    [_search resignFirstResponder];
+    [self _refreshCatalog];
+}
+
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
+    [searchBar resignFirstResponder];
+    if (_task) return;
+    [_catalog cancel];
+    _catalog = nil;
+    _catalogGeneration++;
+    [self _refreshCatalog];
+}
+
 - (void)_refreshCatalog {
     if (_task || _catalog) return;
     [_previews removeAllObjects];
     _themes = nil;
+    _page = _totalPages = 0;
     [self _loadCatalog];
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return MAX(1, _themes.count);
+    return MAX(1, _themes.count) + (_page < _totalPages ? 1 : 0);
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
@@ -70,20 +128,21 @@
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    return _failure ?: @"点选主题下载到当前主题目录。下载后返回「宠物形象」启用。仅支持带贴边模式的 PNG、APNG 或 WebP 主题。";
+    return _failure ?: (_sources.selectedSegmentIndex == 1 ? @"codex-pets.net · 默认新上架。搜索后按键盘「搜索」，点末行加载更多。作品条款请查看作者页面。" : @"Clawd 官方目录 · 下载后返回「宠物形象」启用。SVG 暂不支持。");
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)index {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     if (!_themes.count) {
-        cell.textLabel.text = _catalog ? @"正在连接…" : @"重试";
+        cell.textLabel.text = _catalog ? @"正在连接…" : (_failure ? @"重试" : @"未找到宠物，点此刷新");
         return cell;
     }
+    if (index.row == _themes.count) { cell.textLabel.text = _catalog ? @"加载中…" : @"加载更多"; return cell; }
     NSDictionary *entry = _themes[index.row];
     NSString *size = [NSByteCountFormatter stringFromByteCount:[entry[@"bytes"] longLongValue] countStyle:NSByteCountFormatterCountStyleFile];
     UIListContentConfiguration *content = UIListContentConfiguration.subtitleCellConfiguration;
-    content.text = [NSString stringWithFormat:@"%@  v%@", entry[@"name"], entry[@"version"]];
-    content.secondaryText = [NSString stringWithFormat:@"%@ · %@", size, entry[@"license"]];
+    content.text = [entry[@"codex"] boolValue] ? entry[@"name"] : [NSString stringWithFormat:@"%@  v%@", entry[@"name"], entry[@"version"]];
+    content.secondaryText = [entry[@"codex"] boolValue] ? entry[@"license"] : [NSString stringWithFormat:@"%@ · %@", size, entry[@"license"]];
     content.secondaryTextProperties.numberOfLines = 0;
     content.imageProperties.reservedLayoutSize = CGSizeMake(48, 48);
     content.imageProperties.maximumSize = CGSizeMake(48, 48);
@@ -122,6 +181,8 @@
     [tableView deselectRowAtIndexPath:index animated:YES];
     if (!_themes.count) { [self _loadCatalog]; return; }
     if (_task) return;
+    if (index.row == _themes.count) { [self _loadCatalog]; return; }
+    [_search resignFirstResponder];
     NSDictionary *entry = _themes[index.row];
     LCUCThemeCacheStore *store = LCUCSharedThemeStore();
     NSString *folder = LCUCThemeDirectory();
@@ -140,6 +201,8 @@
         return;
     }
     self.cancelled = NO;
+    _sources.enabled = NO;
+    _search.userInteractionEnabled = NO;
     _selected = entry;
     _percent = 0;
     _failure = nil;
@@ -168,6 +231,8 @@
     _task = nil;
     _selected = nil;
     _installing = NO;
+    _sources.enabled = YES;
+    _search.userInteractionEnabled = YES;
     [self _updateStatus:installed ? @"下载完成" : (failure ? @"下载失败" : @"已取消") installed:installed];
     if (failure && self.viewIfLoaded.window && !self.presentedViewController) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"下载失败" message:failure preferredStyle:UIAlertControllerStyleAlert];
@@ -179,16 +244,19 @@
 - (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task
     didWriteData:(int64_t)delta totalBytesWritten:(int64_t)total totalBytesExpectedToWrite:(int64_t)expected {
     if (task != _task || self.cancelled) return;
-    int64_t bytes = [_selected[@"bytes"] longLongValue];
-    if (total > bytes || expected > bytes) {
+    BOOL codex = [_selected[@"codex"] boolValue];
+    int64_t limit = codex ? 20 * 1024 * 1024 : [_selected[@"bytes"] longLongValue];
+    int64_t bytes = codex ? expected : limit;
+    if (total > limit || expected > limit) {
         [task cancel];
         [self _finish:@"文件大小与目录不符，请刷新目录后重试。" installed:NO];
         return;
     }
-    NSInteger percent = total * 100 / bytes;
-    if (percent == _percent) return;
+    NSInteger percent = bytes > 0 ? total * 100 / bytes : 0;
+    if (bytes > 0 && percent == _percent) return;
     _percent = percent;
-    _status = [NSString stringWithFormat:@"%@ · %ld%%", _selected[@"name"], (long)percent];
+    _status = bytes > 0 ? [NSString stringWithFormat:@"%@ · %ld%%", _selected[@"name"], (long)percent] :
+        [NSString stringWithFormat:@"已下载 %.1f MB", total / 1048576.0];
     if (self.statusChanged) self.statusChanged(_status, NO);
     [self.tableView headerViewForSection:0].textLabel.text = _status;
     NSIndexPath *index = [NSIndexPath indexPathForRow:[_themes indexOfObjectIdenticalTo:_selected] inSection:0];

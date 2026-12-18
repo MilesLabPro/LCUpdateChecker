@@ -1,5 +1,6 @@
 #pragma once
 #import "LCUCThemeTypes.h"
+#import "LCUCCodexPet.h"
 #import <compression.h>
 #include <sys/stat.h>
 
@@ -33,7 +34,7 @@ static BOOL LCUCArchiveFailure(NSError **error, NSString *message) {
 }
 
 static BOOL LCUCExtractArchive(NSData *data, NSString *stage, NSString *themeId,
-                               BOOL (^cancelled)(void), NSError **error) {
+                               BOOL codex, BOOL (^cancelled)(void), NSError **error) {
     const uint8_t *bytes = data.bytes;
     NSString *invalid = @"主题压缩包格式错误或不受支持。";
     NSInteger end = (NSInteger)data.length - 22;
@@ -66,7 +67,7 @@ static BOOL LCUCExtractArchive(NSData *data, NSString *stage, NSString *themeId,
         if ((kind && kind != S_IFDIR && kind != S_IFREG) || (method != 0 && method != 8) ||
             (LCUCZip16(record + 8) & 1) || offset + 30 > central)
             return LCUCArchiveFailure(error, invalid);
-        if (size > 48 * 1024 * 1024 || (total += size) > 512 * 1024 * 1024)
+        if (size > (codex ? 16 : 48) * 1024 * 1024 || (total += size) > (codex ? 17 : 512) * 1024 * 1024)
             return LCUCArchiveFailure(error, @"主题解压后超过大小限制。");
 
         const uint8_t *local = bytes + offset;
@@ -76,6 +77,12 @@ static BOOL LCUCExtractArchive(NSData *data, NSString *stage, NSString *themeId,
             start + compressed > central || memcmp(local + 30, record + 46, nameLength))
             return LCUCArchiveFailure(error, invalid);
         NSString *name = [[NSString alloc] initWithBytes:record + 46 length:nameLength encoding:NSUTF8StringEncoding];
+        if (codex) {
+            if (![@[@"pet.json", @"spritesheet.webp"] containsObject:name])
+                return LCUCArchiveFailure(error, @"Codex Pet 压缩包只能包含 pet.json 和 spritesheet.webp。");
+            if ([name isEqual:@"pet.json"] && size > 65536) return LCUCArchiveFailure(error, invalid);
+            name = [themeId stringByAppendingPathComponent:name];
+        }
         BOOL folder = [name hasSuffix:@"/"];
         if (folder) name = [name substringToIndex:name.length - 1];
         NSArray *parts = [name componentsSeparatedByString:@"/"];
@@ -96,6 +103,21 @@ static BOOL LCUCExtractArchive(NSData *data, NSString *stage, NSString *themeId,
                 if (!size && compressed == 2 && bytes[start] == 3 && bytes[start + 1] == 0) payload = NSData.data;
                 else payload = LCUCInflateRawBuffer(payload, size + 1);
             }
+            if (payload && payload.length == size && codex) {
+                uint32_t crc = UINT32_MAX;
+                static uint32_t table[256];
+                static dispatch_once_t once;
+                dispatch_once(&once, ^{
+                    for (uint32_t value = 0; value < 256; value++) {
+                        uint32_t next = value;
+                        for (NSUInteger bit = 0; bit < 8; bit++) next = (next >> 1) ^ ((next & 1) ? 0xedb88320U : 0);
+                        table[value] = next;
+                    }
+                });
+                const uint8_t *content = payload.bytes;
+                for (NSUInteger position = 0; position < payload.length; position++) crc = table[(crc ^ content[position]) & 255] ^ (crc >> 8);
+                if ((crc ^ UINT32_MAX) != LCUCZip32(record + 16)) payload = nil;
+            }
             if (payload && payload.length == size)
                 written = [payload writeToFile:path options:NSDataWritingWithoutOverwriting error:&writeError];
         }
@@ -112,6 +134,7 @@ static BOOL LCUCInstallThemeArchive(NSURL *zip, NSString *directory, NSDictionar
                                    BOOL (^cancelled)(void), NSError **error) {
     NSFileManager *manager = NSFileManager.defaultManager;
     NSString *themeId = entry[@"id"];
+    BOOL codex = [entry[@"codex"] boolValue];
     if (!LCUCThemeIsPermitted(themeId) || !directory.isAbsolutePath || !zip.isFileURL ||
         ![[manager attributesOfItemAtPath:directory error:NULL].fileType isEqual:NSFileTypeDirectory])
         return LCUCArchiveFailure(error, @"主题目录不可用。");
@@ -121,18 +144,28 @@ static BOOL LCUCInstallThemeArchive(NSURL *zip, NSString *directory, NSDictionar
     if (cancelled && cancelled()) return LCUCArchiveFailure(error, @"已取消下载。");
     NSDictionary *info = [manager attributesOfItemAtPath:zip.path error:error];
     if (!info) return NO;
-    if (![info.fileType isEqual:NSFileTypeRegular] || info.fileSize > 256 * 1024 * 1024 ||
-        info.fileSize != [entry[@"bytes"] unsignedLongLongValue])
+    if (![info.fileType isEqual:NSFileTypeRegular] || info.fileSize > (codex ? 20 : 256) * 1024 * 1024 ||
+        (!codex && info.fileSize != [entry[@"bytes"] unsignedLongLongValue]))
         return LCUCArchiveFailure(error, @"主题压缩包大小异常。");
     NSData *data = [NSData dataWithContentsOfURL:zip options:NSDataReadingMappedAlways error:error];
     if (!data) return NO;
-    if (data.length != info.fileSize || ![LCUCSHA256Hex(data) isEqual:entry[@"sha256"]])
+    if (data.length != info.fileSize || (!codex && ![LCUCSHA256Hex(data) isEqual:entry[@"sha256"]]))
         return LCUCArchiveFailure(error, @"主题压缩包校验失败，请重新下载。");
     NSString *stage = [directory stringByAppendingPathComponent:[@".lcuc-" stringByAppendingString:NSUUID.UUID.UUIDString]];
     if (![manager createDirectoryAtPath:stage withIntermediateDirectories:NO attributes:nil error:error]) return NO;
     @try {
-        if (!LCUCExtractArchive(data, stage, themeId, cancelled, error)) return NO;
+        if (!LCUCExtractArchive(data, stage, themeId, codex, cancelled, error)) return NO;
         NSString *folder = [stage stringByAppendingPathComponent:themeId];
+        if (codex) {
+            NSData *json = [NSData dataWithContentsOfFile:[folder stringByAppendingPathComponent:@"pet.json"]];
+            NSDictionary *pet = LCUCParseCodexManifest(json, themeId);
+            NSData *sheetData = [NSData dataWithContentsOfFile:[folder stringByAppendingPathComponent:@"spritesheet.webp"]];
+            CGImageRef sheet = pet ? LCUCCopyCodexSheet(sheetData, [pet[@"spriteVersionNumber"] unsignedIntegerValue]) : NULL;
+            if (!sheet) return LCUCArchiveFailure(error, @"Codex Pet 清单或精灵图尺寸无效。");
+            CGImageRelease(sheet);
+            if (cancelled && cancelled()) return LCUCArchiveFailure(error, @"已取消下载。");
+            return [manager moveItemAtPath:folder toPath:target error:error];
+        }
         NSString *assets = [folder stringByAppendingPathComponent:@"assets"];
         NSString *path = [folder stringByAppendingPathComponent:@"theme.json"];
         NSDictionary *attrs = [manager attributesOfItemAtPath:path error:NULL];

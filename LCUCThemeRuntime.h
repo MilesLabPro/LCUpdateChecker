@@ -300,7 +300,7 @@ static inline BOOL LCUCThemePeriodicPeekOn(void) {
                                                        themeId:self->_activeSnapshot.themeId
                                                        version:self->_activeSnapshot.version];
         if (!p || ![NSFileManager.defaultManager fileExistsAtPath:p]) return 0.0;
-        LCUCThemeRollingClip *probe = [LCUCThemeRollingClip clipWithFilePath:p maxPixelSize:128];
+        LCUCThemeRollingClip *probe = LCUCOpenThemeClip(p, fn, 128);
         if (probe && probe.totalDurationMs > 0) {
             self->_knownClipDurationsMs[fn] = @(probe.totalDurationMs);
             return probe.totalDurationMs;
