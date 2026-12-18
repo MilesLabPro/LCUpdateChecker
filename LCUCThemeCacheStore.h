@@ -105,7 +105,10 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
 }
 
 - (NSString *)directoryPath:(NSString *)relative {
-    if (!relative || relative.isAbsolutePath || [relative containsString:@"\\"]) return nil;
+    if (!relative || [relative containsString:@"\\"]) return nil;
+    if (relative.isAbsolutePath) {
+        return LCUCThemeIsDirectory(relative) && [NSFileManager.defaultManager isReadableFileAtPath:relative] ? relative : nil;
+    }
     NSString *path = _animCacheRootDir.stringByDeletingLastPathComponent;
     for (NSString *component in relative.pathComponents) {
         if ([component hasPrefix:@"."] || [component isEqual:@"/"]) return nil;

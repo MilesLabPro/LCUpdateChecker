@@ -218,11 +218,13 @@ static void TestThemeDirectory(NSString *sandbox, NSData *webp) {
                         withDestinationPath:first error:NULL], "Create linked theme folder");
     CHECK([manager createSymbolicLinkAtPath:[sandbox stringByAppendingPathComponent:@"Shortcut"]
                         withDestinationPath:first.stringByDeletingLastPathComponent error:NULL], "Create linked root");
-    for (NSString *root in @[@"Shortcut", @"pets/../pets", first.stringByDeletingLastPathComponent])
+    for (NSString *root in @[@"Shortcut", @"pets/../pets"])
         CHECK(![store scanThemeDirectory:root].count, "Reject unsafe root %s", root.UTF8String);
+    CHECK([store scanThemeDirectory:first.stringByDeletingLastPathComponent].count > 0,
+          "Allow an absolute readable theme root selected by the system picker");
     for (NSString *relative in @[@"pets/Disguised", @"pets/Restricted", @"pets/Invalid",
                                  @"pets/Broken", @"pets/Corrupt", @"pets/Linked", @"pets/Shortcut",
-                                 @"Shortcut/A", @"pets/../pets/A", first])
+                                 @"Shortcut/A", @"pets/../pets/A"])
         CHECK(![store selectLocalFolder:relative], "Reject direct selection of %s", relative.UTF8String);
 
     NSArray<NSDictionary *> *entries = [store scanThemeDirectory:@"pets"];

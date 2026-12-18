@@ -2,6 +2,7 @@
 // LCUCThemeUI.h — iOS 悬浮按钮主题控制器（唯一拥有位置与动画）+ 样式 8 完整主题设置页与署名页
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "LCUCThemeResource.h"
 
 static NSString *const kLCUCStyle8Mode      = @"LCUC.style8Mode";      // @"clip" (默认，兼容既有在线单片) | @"theme" (完整 miniMode 主题)
@@ -15,12 +16,53 @@ static inline double LCUCNowMs(void) {
 static NSString *const kLCUCThemeCacheFolder = @"LCUC.theme.cacheFolder";
 static NSString *const kLCUCThemeDirectory = @"LCUC.theme.directory";
 static NSString *const kLCUCThemeFolder = @"LCUC.theme.manualFolder";
+static NSString *const kLCUCThemeDirectoryBookmark = @"LCUC.theme.directory.bookmark";
+static NSString *const kLCUCThemeCacheBookmark = @"LCUC.theme.cacheFolder.bookmark";
 static NSString *const kLCUCActivityFrequencyKey = @"LCUC.theme.activityFrequency";
 static LCUCThemeCacheStore *LCUCThemeStore;
 static void LCUCNotifyThemeCacheFallback(void);
 
+static BOOL LCUCPathIsDirectoryAndUsable(NSString *path, BOOL writable) {
+    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL];
+    if (![attrs.fileType isEqual:NSFileTypeDirectory] || ![NSFileManager.defaultManager isReadableFileAtPath:path]) return NO;
+    return !writable || [NSFileManager.defaultManager isWritableFileAtPath:path];
+}
+
+static BOOL LCUCPathIsInsideDocuments(NSString *path) {
+    NSString *docs = LCUCDocuments().stringByStandardizingPath;
+    NSString *candidate = path.stringByStandardizingPath;
+    return [candidate isEqual:docs] || [candidate hasPrefix:[docs stringByAppendingString:@"/"]];
+}
+
+static NSString *LCUCResolveScopedPath(NSString *path, NSString *bookmarkKey, BOOL writable) {
+    if (!path.length) return nil;
+    if (!path.isAbsolutePath) return path;
+    NSData *bookmark = [UD() dataForKey:bookmarkKey];
+    if (bookmark.length) {
+        BOOL stale = NO;
+        NSURL *url = [NSURL URLByResolvingBookmarkData:bookmark options:0
+                                          relativeToURL:nil bookmarkDataIsStale:&stale error:NULL];
+        if (url && [url startAccessingSecurityScopedResource] &&
+            LCUCPathIsDirectoryAndUsable(url.path, writable)) {
+            if (stale) {
+                NSData *fresh = [url bookmarkDataWithOptions:0
+                              includingResourceValuesForKeys:nil relativeToURL:nil error:NULL];
+                if (fresh) [UD() setObject:fresh forKey:bookmarkKey];
+            }
+            return url.path;
+        }
+    }
+    return LCUCPathIsDirectoryAndUsable(path, writable) ? path : nil;
+}
+
 static NSString *LCUCThemeDirectory(void) {
-    return [UD() stringForKey:kLCUCThemeDirectory] ?: @"pets";
+    NSString *saved = [UD() stringForKey:kLCUCThemeDirectory];
+    if (!saved.length) return @"pets";
+    NSString *resolved = LCUCResolveScopedPath(saved, kLCUCThemeDirectoryBookmark, NO);
+    if (resolved.length) return resolved;
+    [UD() removeObjectForKey:kLCUCThemeDirectory];
+    [UD() removeObjectForKey:kLCUCThemeDirectoryBookmark];
+    return @"pets";
 }
 
 static LCUCThemeCacheStore *LCUCOpenThemeStore(NSString *path) {
@@ -45,13 +87,58 @@ static BOOL LCUCSetThemeCacheFolder(NSString *name) {
     return YES;
 }
 
+static BOOL LCUCSetThemeCacheURL(NSURL *url) {
+    if (![url isFileURL] || !url.path.length || !LCUCPathIsDirectoryAndUsable(url.path, YES)) return NO;
+    [url startAccessingSecurityScopedResource];
+    NSString *docs = LCUCDocuments().stringByStandardizingPath;
+    NSString *path = url.path.stringByStandardizingPath;
+    if (LCUCPathIsInsideDocuments(path)) {
+        NSString *relative = [path substringFromIndex:docs.length];
+        while ([relative hasPrefix:@"/"]) relative = [relative substringFromIndex:1];
+        if (!relative.length || [relative containsString:@"/"]) return NO;
+        [UD() setObject:relative forKey:kLCUCThemeCacheFolder];
+        [UD() removeObjectForKey:kLCUCThemeCacheBookmark];
+    } else {
+        NSData *bookmark = [url bookmarkDataWithOptions:0
+                         includingResourceValuesForKeys:nil relativeToURL:nil error:NULL];
+        if (!bookmark.length) return NO;
+        [UD() setObject:path forKey:kLCUCThemeCacheFolder];
+        [UD() setObject:bookmark forKey:kLCUCThemeCacheBookmark];
+    }
+    @synchronized (LCUCThemeCacheStore.class) {
+        LCUCThemeStore = LCUCOpenThemeStore(path);
+    }
+    return YES;
+}
+
+static BOOL LCUCSetThemeDirectoryURL(NSURL *url) {
+    if (![url isFileURL] || !url.path.length || !LCUCPathIsDirectoryAndUsable(url.path, NO)) return NO;
+    [url startAccessingSecurityScopedResource];
+    NSString *docs = LCUCDocuments().stringByStandardizingPath;
+    NSString *path = url.path.stringByStandardizingPath;
+    if (LCUCPathIsInsideDocuments(path)) {
+        NSString *relative = [path substringFromIndex:docs.length];
+        while ([relative hasPrefix:@"/"]) relative = [relative substringFromIndex:1];
+        [UD() setObject:(relative.length ? relative : docs) forKey:kLCUCThemeDirectory];
+        [UD() removeObjectForKey:kLCUCThemeDirectoryBookmark];
+    } else {
+        NSData *bookmark = [url bookmarkDataWithOptions:0
+                         includingResourceValuesForKeys:nil relativeToURL:nil error:NULL];
+        if (!bookmark.length) return NO;
+        [UD() setObject:path forKey:kLCUCThemeDirectory];
+        [UD() setObject:bookmark forKey:kLCUCThemeDirectoryBookmark];
+    }
+    return YES;
+}
+
 static LCUCThemeCacheStore *LCUCSharedThemeStore(void) {
     @synchronized (LCUCThemeCacheStore.class) {
         NSUserDefaults *defaults = UD();
         NSString *name = [defaults stringForKey:kLCUCThemeCacheFolder];
         if (name.length) {
             NSString *docs = LCUCDocuments();
-            NSString *path = LCUCThemeCachePath(docs, name, NO);
+            NSString *path = name.isAbsolutePath ? LCUCResolveScopedPath(name, kLCUCThemeCacheBookmark, YES) :
+                             LCUCThemeCachePath(docs, name, NO);
             if (path) {
                 if (![LCUCThemeStore.animCacheRootDir isEqualToString:path])
                     LCUCThemeStore = LCUCOpenThemeStore(path);

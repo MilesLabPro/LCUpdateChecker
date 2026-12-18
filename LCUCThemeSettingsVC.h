@@ -5,7 +5,7 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
     return @[@"low", @"medium", @"high"];
 }
 
-@interface LCUCThemeDirectoryVC : UITableViewController
+@interface LCUCThemeDirectoryVC : UITableViewController <UIDocumentPickerDelegate>
 @property (copy) NSString *relative;
 @property (copy) NSArray<NSString *> *children;
 @end
@@ -13,8 +13,8 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
 @implementation LCUCThemeDirectoryVC
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"手动输入"
-        style:UIBarButtonItemStylePlain target:self action:@selector(_typePath)];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"选择文件夹"
+        style:UIBarButtonItemStylePlain target:self action:@selector(_pickFolder)];
     [self _browse:self.relative];
 }
 
@@ -29,32 +29,48 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
 - (void)_choose:(NSString *)path {
     if (![LCUCSharedThemeStore() directoryPath:path]) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"目录不可用"
-            message:@"请输入 Documents 下已有的目录。" preferredStyle:UIAlertControllerStyleAlert];
+            message:@"请选择可读的文件夹。" preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
         return;
     }
-    [UD() setObject:path forKey:kLCUCThemeDirectory];
+    if (path.isAbsolutePath) {
+        if (!LCUCSetThemeDirectoryURL([NSURL fileURLWithPath:path])) {
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"目录不可用"
+                message:@"无法保存所选文件夹。" preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+            return;
+        }
+    } else {
+        [UD() setObject:path forKey:kLCUCThemeDirectory];
+        [UD() removeObjectForKey:kLCUCThemeDirectoryBookmark];
+    }
     [self.navigationController popViewControllerAnimated:YES];
 }
 
-- (void)_typePath {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"主题目录"
-        message:@"相对 Documents 的路径，留空恢复 pets。" preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.text = self.relative;
-        field.clearButtonMode = UITextFieldViewModeAlways;
-        field.autocorrectionType = UITextAutocorrectionTypeNo;
-        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    }];
-    __weak UIAlertController *prompt = alert;
-    [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        NSString *path = [prompt.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if ([path hasPrefix:@"Documents/"]) path = [path substringFromIndex:@"Documents/".length];
-        [self _choose:path.length ? [NSString pathWithComponents:path.pathComponents] : @"pets"];
-    }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+- (void)_pickFolder {
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    if (!urls.firstObject || !LCUCSetThemeDirectoryURL(urls.firstObject)) {
+        [UD() removeObjectForKey:kLCUCThemeDirectory];
+        [UD() removeObjectForKey:kLCUCThemeDirectoryBookmark];
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"目录不可用"
+            message:@"无法读取所选文件夹，已恢复默认目录。" preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    [self _browse:LCUCThemeDirectory()];
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
@@ -62,7 +78,7 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
     return section ? self.children.count : (self.relative.length ? 2 : 1);
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return section ? @"子目录" : [@"Documents" stringByAppendingPathComponent:self.relative];
+    return section ? @"子目录" : (self.relative.isAbsolutePath ? self.relative : [@"Documents" stringByAppendingPathComponent:self.relative]);
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
@@ -78,12 +94,13 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
 }
 @end
 
-@interface LCUCThemeSettingsVC : UITableViewController
+@interface LCUCThemeSettingsVC : UITableViewController <UIDocumentPickerDelegate>
 @end
 
 @implementation LCUCThemeSettingsVC {
     NSString *_progressStage;
     NSArray<NSDictionary *> *_entries;
+    BOOL _pickingCacheFolder;
 }
 
 - (instancetype)init {
@@ -292,7 +309,7 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
             browser.relative = LCUCThemeDirectory();
             [self.navigationController pushViewController:browser animated:YES];
         } else {
-            [self _chooseCacheFolder];
+            [self _pickCacheFolder];
         }
     }
 }
@@ -341,24 +358,29 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
     }];
 }
 
-- (void)_chooseCacheFolder {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"缓存目录"
-        message:@"输入 Documents 下的文件夹名，留空恢复默认。" preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.text = LCUCSharedThemeStore().animCacheRootDir.lastPathComponent;
-        field.clearButtonMode = UITextFieldViewModeAlways;
-        field.autocorrectionType = UITextAutocorrectionTypeNo;
-        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    }];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    __weak UIAlertController *prompt = alert;
-    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        NSString *name = [prompt.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
-        BOOL saved = LCUCSetThemeCacheFolder(name);
-        [self _refreshTheme];
-        if (!saved) [self _showError:@"缓存目录不可用" message:@"请使用有效的文件夹名"];
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
+- (void)_pickCacheFolder {
+    _pickingCacheFolder = YES;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    BOOL ok = _pickingCacheFolder ? LCUCSetThemeCacheURL(url) : LCUCSetThemeDirectoryURL(url);
+    _pickingCacheFolder = NO;
+    if (!ok) {
+        [self _showError:@"目录不可用" message:@"无法读取所选文件夹，已恢复默认目录。"];
+        LCUCSetThemeCacheFolder(@"");
+        return;
+    }
+    [self _refreshTheme];
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    _pickingCacheFolder = NO;
 }
 
 - (void)_showAttributionAlert {
