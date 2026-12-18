@@ -62,7 +62,7 @@
     });
     NSString *existing = [self assetPathForFile:fn themeId:snap.themeId version:snap.version];
     NSData *existData = existing ? [NSData dataWithContentsOfFile:existing] : nil;
-    if (existData && LCUCThemeValidateAssetData(existData, snap.expectedExtension, NULL)) {
+    if (existData && LCUCThemeValidateAssetData(existData, LCUCThemeExpectedExtension(fn), NULL)) {
         [existData writeToFile:[stageAssets stringByAppendingPathComponent:fn] atomically:YES];
         [self _downloadCoreFiles:coreFiles index:idx + 1 totalSteps:totalSteps source:src snapshot:snap
                        installed:installed stageDir:stageDir stageAssets:stageAssets
@@ -71,7 +71,7 @@
     }
     NSString *assetURL = [src.assetsBaseURL stringByAppendingString:fn];
     [self _fetchURLString:assetURL completion:^(NSData *aData, NSInteger aCode, NSError *aErr) {
-        if (aErr || aCode >= 400 || !LCUCThemeValidateAssetData(aData, snap.expectedExtension, NULL)) {
+        if (aErr || aCode >= 400 || !LCUCThemeValidateAssetData(aData, LCUCThemeExpectedExtension(fn), NULL)) {
             [NSFileManager.defaultManager removeItemAtPath:stageDir error:nil];
             if (completion) dispatch_async(dispatch_get_main_queue(), ^{
                 completion(installed, [NSString stringWithFormat:@"核心素材 %@ 下载或解码校验失败", fn]);
@@ -195,7 +195,7 @@
            snapshot:(LCUCThemeSnapshot *)snapshot
          completion:(void (^)(BOOL ok, NSString *path))completion {
     if (!snapshot || !LCUCThemeIsPermitted(snapshot.themeId) ||
-        !LCUCThemeIsSafeAssetFileName(fileName, snapshot.expectedExtension)) {
+        !LCUCThemeIsSafeAssetFileName(fileName, nil)) {
         if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(NO, nil); });
         return;
     }
@@ -226,7 +226,7 @@
     NSString *urlStr = [src.assetsBaseURL stringByAppendingString:fileName];
     [self _fetchURLString:urlStr completion:^(NSData *data, NSInteger code, NSError *err) {
         BOOL ok = NO;
-        if (!err && code >= 200 && code < 300 && LCUCThemeValidateAssetData(data, snapshot.expectedExtension, NULL)) {
+        if (!err && code >= 200 && code < 300 && LCUCThemeValidateAssetData(data, LCUCThemeExpectedExtension(fileName), NULL)) {
             NSString *dir = dst.stringByDeletingLastPathComponent;
             [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
             NSString *tmp = [dst stringByAppendingFormat:@".tmp.%@", NSUUID.UUID.UUIDString];

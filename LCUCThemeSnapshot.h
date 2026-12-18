@@ -1,25 +1,13 @@
 #pragma once
 #import "LCUCThemeTypes.h"
 
-static inline NSString *LCUCThemeIdForLocalAlias(id rawValue) {
-    if (![rawValue isKindOfClass:NSString.class]) return nil;
-    NSString *value = [[rawValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
-    if ([value isEqualToString:kLCUCThemeIdWhale] ||
-        [value caseInsensitiveCompare:@"Whale-chan"] == NSOrderedSame ||
-        [value isEqualToString:@"鲸鱼娘"] || [value isEqualToString:@"鯨魚娘"]) return kLCUCThemeIdWhale;
-    if ([value isEqualToString:kLCUCThemeIdHash] || [value isEqualToString:@"哈希仙人"] ||
-        [[value stringByReplacingOccurrencesOfString:@" " withString:@"-"] isEqualToString:kLCUCThemeIdHash])
-        return kLCUCThemeIdHash;
-    return nil;
-}
-
 @implementation LCUCThemeSnapshot
 
 + (instancetype)snapshotWithThemeId:(NSString *)themeId
                            jsonData:(NSData *)data
                               error:(NSString **)outError {
-    if (!LCUCThemeIsWhitelisted(themeId)) {
-        if (outError) *outError = @"主题不在白名单中";
+    if (!LCUCThemeIsPermitted(themeId)) {
+        if (outError) *outError = @"主题 ID 不安全";
         return nil;
     }
     if (!data.length) {
@@ -39,30 +27,19 @@ static inline NSString *LCUCThemeIdForLocalAlias(id rawValue) {
     if (!data.length) return nil;
     NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
     if (![root isKindOfClass:NSDictionary.class]) return nil;
+    NSString *folderId = [folderName isKindOfClass:NSString.class] ? folderName.lowercaseString : nil;
+    if (!LCUCThemeIsPermitted(folderId)) return nil;
     BOOL hasId = [root.allKeys containsObject:@"id"];
     BOOL hasThemeId = [root.allKeys containsObject:@"themeId"];
-    NSString *themeId = nil;
+    NSString *themeId = folderId;
     if (hasId || hasThemeId) {
         id rawId = hasId ? root[@"id"] : root[@"themeId"];
         id rawThemeId = root[@"themeId"];
         if (![rawId isKindOfClass:NSString.class] || (hasThemeId && ![rawThemeId isKindOfClass:NSString.class])) return nil;
         themeId = [rawId lowercaseString];
-        if (!LCUCThemeIsWhitelisted(themeId) || (hasId && hasThemeId &&
-            ![themeId isEqualToString:[rawThemeId lowercaseString]]) ||
-            ![themeId isEqualToString:LCUCThemeIdForLocalAlias(folderName)]) return nil;
-    } else {
-        themeId = LCUCThemeIdForLocalAlias(folderName);
-        if (!themeId) {
-            id name = root[@"name"];
-            NSArray *names = [name isKindOfClass:NSDictionary.class] ? @[name[@"en"] ?: NSNull.null,
-                                                                          name[@"zh"] ?: NSNull.null] : @[name ?: NSNull.null];
-            for (id candidate in names) {
-                themeId = LCUCThemeIdForLocalAlias(candidate);
-                if (themeId) break;
-            }
-        }
+        if (!LCUCThemeIsPermitted(themeId) || ![themeId isEqualToString:folderId] ||
+            (hasId && hasThemeId && ![themeId isEqualToString:[rawThemeId lowercaseString]])) return nil;
     }
-    if (!LCUCThemeIsWhitelisted(themeId)) return nil;
     return [self _snapshotWithThemeId:themeId manifest:root error:NULL];
 }
 
@@ -110,7 +87,7 @@ static inline NSString *LCUCThemeIdForLocalAlias(id rawValue) {
         }
     }
 
-    NSString *ext = LCUCThemeExpectedExtension(themeId);
+    NSString *ext = nil;
     NSDictionary *statesMap = nil, *miniStatesMap = nil;
     if (!LCUCThemeParseStateFilesMap(root[@"states"], ext, &statesMap, outError)) return nil;
     if (!LCUCThemeParseStateFilesMap(miniDict[@"states"], ext, &miniStatesMap, outError)) return nil;
@@ -366,7 +343,8 @@ static inline NSString *LCUCThemeIdForLocalAlias(id rawValue) {
     snap->_displayName = [dispName copy];
     snap->_author = [author copy];
     snap->_license = [license copy] ?: @"";
-    snap->_expectedExtension = [ext copy];
+    NSString *defaultFile = [statesMap[@"idle"] firstObject] ?: [miniStatesMap[@"mini-idle"] firstObject];
+    snap->_expectedExtension = [LCUCThemeExpectedExtension(defaultFile) copy];
     snap->_viewBox = rootVB;
     snap->_miniViewBox = miniVB;
     snap->_miniOffsetRatio = miniOff;

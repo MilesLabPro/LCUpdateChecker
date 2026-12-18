@@ -10,16 +10,21 @@ static NSString *const kLCUCThemeIdWhale = @"whale-chan";
 static NSString *const kLCUCThemeIdHash  = @"hash-sage";
 
 static inline BOOL LCUCThemeIsWhitelisted(NSString *themeId) {
-    return [themeId isEqualToString:kLCUCThemeIdWhale] || [themeId isEqualToString:kLCUCThemeIdHash];
+    if (![themeId isKindOfClass:NSString.class] || themeId.length < 1 || themeId.length > 64) return NO;
+    for (NSUInteger i = 0; i < themeId.length; i++) {
+        unichar c = [themeId characterAtIndex:i];
+        BOOL ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+        if (!ok) return NO;
+    }
+    return YES;
 }
 static inline BOOL LCUCThemeIsPermitted(NSString *themeId) {
     return LCUCThemeIsWhitelisted(themeId);
 }
-static inline NSInteger LCUCThemeProjectIndex(NSString *themeId) {
-    return [themeId isEqualToString:kLCUCThemeIdHash] ? 1 : 0;
-}
-static inline NSString *LCUCThemeExpectedExtension(NSString *themeId) {
-    return [themeId isEqualToString:kLCUCThemeIdHash] ? @"apng" : @"webp";
+static inline NSString *LCUCThemeExpectedExtension(NSString *fileName) {
+    if (![fileName isKindOfClass:NSString.class]) return nil;
+    NSString *ext = fileName.pathExtension.lowercaseString;
+    return [@[@"webp", @"apng", @"png"] containsObject:ext] ? ext : nil;
 }
 
 // 批准的下载源与可信摘要（仅 HTTPS，锁定版本与 theme.json SHA-256）
@@ -70,7 +75,9 @@ static inline BOOL LCUCThemeIsSafeAssetFileName(NSString *name, NSString *expect
                   c == '-' || c == '_' || c == '.';
         if (!ok) return NO;
     }
-    if (expectedExt.length && ![name.pathExtension.lowercaseString isEqualToString:expectedExt.lowercaseString]) return NO;
+    NSString *ext = LCUCThemeExpectedExtension(name);
+    if (!ext) return NO;
+    if (expectedExt.length && ![ext isEqualToString:expectedExt.lowercaseString]) return NO;
     return YES;
 }
 

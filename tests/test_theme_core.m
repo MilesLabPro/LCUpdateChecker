@@ -307,6 +307,14 @@ int main(void) {
         // 1. 两套本地主题均可用；Hash 在线源尚未配置
         CHECK(LCUCThemeIsPermitted(kLCUCThemeIdWhale), "Whale must be supported");
         CHECK(LCUCThemeIsPermitted(kLCUCThemeIdHash), "Hash must be supported");
+        CHECK(LCUCThemeIsPermitted(@"new-local-theme_2") &&
+              !LCUCThemeIsPermitted(@"../unsafe") && !LCUCThemeIsPermitted(@"name.with.dot") &&
+              !LCUCThemeIsPermitted(@"bad\\name") && !LCUCThemeIsPermitted(@"name:colon"),
+              "Theme IDs use generic safe-character validation");
+        CHECK([LCUCThemeExpectedExtension(@"sprite.png") isEqual:@"png"] &&
+              [LCUCThemeExpectedExtension(@"sprite.apng") isEqual:@"apng"] &&
+              [LCUCThemeExpectedExtension(@"sprite.webp") isEqual:@"webp"],
+              "Asset extensions are inferred from the referenced filename");
         LCUCThemeApprovedSource src = {0};
         CHECK(LCUCThemeGetApprovedSource(kLCUCThemeIdWhale, &src), "Whale download source exists");
         CHECK(!LCUCThemeGetApprovedSource(kLCUCThemeIdHash, &src), "Hash online source is not configured yet");
