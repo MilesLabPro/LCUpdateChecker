@@ -43,9 +43,14 @@ static NSDictionary *LCUCParseCodexPage(NSData *data) {
             query.count != 1 || ![[query[0] name] isEqual:@"v"] || ![[query[0] value] length] || url.fragment) return nil;
         NSString *owner = pet[@"ownerHandle"];
         if (![owner isKindOfClass:NSString.class]) owner = @"";
-        NSString *preview = pet[@"previewUrl"];
-        NSURL *previewURL = [preview isKindOfClass:NSString.class] ? [NSURL URLWithString:preview] : nil;
-        if (![previewURL.scheme isEqual:@"https"] || ![previewURL.host isEqual:@"codex-pets.net"]) preview = @"";
+        // 列表缩略图用 poster（单帧 192×208）；previewUrl 是 8 列整条精灵带（7008×104），只作回退
+        NSString *preview = nil;
+        for (NSString *candidate in @[pet[@"posterUrl"] ?: @"", pet[@"previewUrl"] ?: @""]) {
+            if (![candidate isKindOfClass:NSString.class] || !candidate.length) continue;
+            NSURL *u = [NSURL URLWithString:candidate];
+            if ([u.scheme isEqual:@"https"] && [u.host isEqual:@"codex-pets.net"]) { preview = candidate; break; }
+        }
+        if (!preview.length) preview = @"";
         [entries addObject:@{@"id":themeId, @"name":name, @"url":url.URL.absoluteString,
             @"preview":preview, @"license":owner.length ? [@"@" stringByAppendingString:owner] : @"Codex Pets",
             @"version":@"", @"codex":@YES}];

@@ -506,11 +506,14 @@ static void TestCodexMetadata(void) {
     CHECK(!LCUCParseCodexManifest(encode(pet), @"test-pet"), "Reject arbitrary sprite path");
     pet[@"spritesheetPath"] = @"spritesheet.webp";
     NSMutableDictionary *listed = [@{@"id":@"test-pet", @"displayName":@"Test Pet", @"ownerHandle":@"artist",
-        @"downloadUrl":@"/api/pets/test-pet/download?v=1234", @"previewUrl":@"https://codex-pets.net/assets/preview.webp"} mutableCopy];
+        @"downloadUrl":@"/api/pets/test-pet/download?v=1234", @"previewUrl":@"https://codex-pets.net/assets/preview.webp",
+        @"posterUrl":@"https://codex-pets.net/assets/poster.webp"} mutableCopy];
     NSDictionary *(^parse)(NSArray *) = ^NSDictionary *(NSArray *pets) { return LCUCParseCodexPage(encode(@{@"page":@1,@"totalPages":@3,@"pets":pets})); };
     NSDictionary *page = parse(@[listed]);
     CHECK([page[@"entries"] count] == 1 && [page[@"totalPages"] isEqual:@3], "Codex page includes pagination");
     NSDictionary *entry = [page[@"entries"] firstObject];
+    CHECK([entry[@"preview"] isEqual:@"https://codex-pets.net/assets/poster.webp"],
+          "Codex list preview prefers the single-frame poster over the sprite strip");
     CHECK([entry[@"url"] isEqual:@"https://codex-pets.net/api/pets/test-pet/download?v=1234"] &&
           [entry[@"license"] isEqual:@"@artist"] && [entry[@"codex"] boolValue], "Normalize owner and download origin");
     CHECK([parse(@[])[@"entries"] count] == 0, "Empty search is a valid result");

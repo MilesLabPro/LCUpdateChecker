@@ -17,6 +17,7 @@
     NSInteger _percent;
     BOOL _installing;
     NSMutableDictionary<NSString *, UIImage *> *_previews;
+    NSMutableSet<NSString *> *_previewFetches; // 已发起的预览下载（只存成功图，避免占位符当缓存卡死）
     UISegmentedControl *_sources;
     UISearchBar *_search;
     NSUInteger _catalogGeneration;
@@ -30,21 +31,40 @@
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh
         target:self action:@selector(_refreshCatalog)];
     _previews = [NSMutableDictionary dictionary];
+    _previewFetches = [NSMutableSet set];
     _sources = [[UISegmentedControl alloc] initWithItems:@[@"Clawd 官方", @"Codex Pets"]];
     _sources.selectedSegmentIndex = 0;
     [_sources addTarget:self action:@selector(_sourceChanged) forControlEvents:UIControlEventValueChanged];
     _search = [UISearchBar new];
     _search.placeholder = @"搜索 Codex Pets";
     _search.delegate = self;
-    UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[_sources, _search]];
-    header.axis = UILayoutConstraintAxisVertical;
-    header.spacing = 8;
-    header.layoutMarginsRelativeArrangement = YES;
-    header.layoutMargins = UIEdgeInsetsMake(8, 16, 8, 16);
-    header.frame = CGRectMake(0, 0, self.tableView.bounds.size.width, 105);
+    // 不用 UIStackView：搜索框隐藏时它会把唯一子视图拉满 header，分段控件被撑得巨大
+    UIView *header = [UIView new];
+    header.frame = CGRectMake(0, 0, self.tableView.bounds.size.width, 48);
+    _sources.frame = CGRectMake(16, 8, header.bounds.size.width - 32, 32);
+    _sources.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    _search.frame = CGRectMake(0, 44, header.bounds.size.width, 56);
+    _search.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [header addSubview:_sources];
+    [header addSubview:_search];
     self.tableView.tableHeaderView = header;
     _search.hidden = YES;
     [self _loadCatalog];
+}
+
+// 切换来源：搜索框只在 Codex Pets 下拉时出现，header 高度跟着变
+- (void)_layoutHeaderForSource {
+    UIView *header = self.tableView.tableHeaderView;
+    if (!header) return;
+    BOOL codex = _sources.selectedSegmentIndex == 1;
+    _search.hidden = !codex;
+    CGFloat h = codex ? 100 : 48;
+    if (fabs(header.bounds.size.height - h) > 0.5) {
+        CGRect f = header.frame;
+        f.size.height = h;
+        header.frame = f;
+        self.tableView.tableHeaderView = header; // 重新赋值以刷新 header 高度
+    }
 }
 
 - (void)_updateStatus:(NSString *)status installed:(BOOL)installed {
@@ -97,7 +117,7 @@
     [_catalog cancel];
     _catalog = nil;
     _catalogGeneration++;
-    _search.hidden = _sources.selectedSegmentIndex != 1;
+    [self _layoutHeaderForSource];
     [_search resignFirstResponder];
     [self _refreshCatalog];
 }
@@ -114,6 +134,7 @@
 - (void)_refreshCatalog {
     if (_task || _catalog) return;
     [_previews removeAllObjects];
+    [_previewFetches removeAllObjects];
     _themes = nil;
     _page = _totalPages = 0;
     [self _loadCatalog];
@@ -154,23 +175,31 @@
         progress.progress = _percent / 100.0;
         cell.accessoryView = progress;
     }
-    if (!_previews[entry[@"id"]] && [entry[@"preview"] length]) {
-        __weak UITableViewCell *target = cell;
+    NSString *pid = entry[@"id"];
+    if (!_previews[pid] && [entry[@"preview"] length] && ![_previewFetches containsObject:pid]) {
+        [_previewFetches addObject:pid];
         __weak typeof(self) weakSelf = self;
-        _previews[entry[@"id"]] = content.image;
-        [[NSURLSession.sharedSession dataTaskWithURL:[NSURL URLWithString:entry[@"preview"]]
+        NSString *previewURLString = entry[@"preview"];
+        [[NSURLSession.sharedSession dataTaskWithURL:[NSURL URLWithString:previewURLString]
             completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-            if (!data.length || data.length > 2 * 1024 * 1024) return;
-            CGImageRef frame = LCUCThemeCopyFirstFrame(data, @"webp", 144, NULL);
-            if (!frame) return;
-            UIImage *preview = [UIImage imageWithCGImage:frame];
-            CGImageRelease(frame);
+            UIImage *preview = nil;
+            if (data.length && data.length <= 2 * 1024 * 1024) {
+                CGImageRef frame = LCUCThemeCopyFirstFrame(data, @"webp", 144, NULL);
+                if (frame) { preview = [UIImage imageWithCGImage:frame]; CGImageRelease(frame); }
+            }
             dispatch_async(dispatch_get_main_queue(), ^{
                 __strong typeof(weakSelf) self = weakSelf;
                 if (!self) return;
-                self->_previews[entry[@"id"]] = preview;
-                content.image = preview;
-                target.contentConfiguration = content;
+                [self->_previewFetches removeObject:pid];
+                if (!preview) return;
+                self->_previews[pid] = preview;
+                // 只刷新还显示这行的 cell（同一条目可能出现在多处/已滚出屏）
+                for (NSIndexPath *ip in [self.tableView indexPathsForVisibleRows]) {
+                    if (ip.row < (NSInteger)self->_themes.count) {
+                        NSDictionary *visible = self->_themes[ip.row];
+                        if ([visible[@"id"] isEqual:pid]) [self.tableView reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+                    }
+                }
             });
         }] resume];
     }
