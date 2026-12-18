@@ -62,10 +62,8 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 
 ### Triggers and Desktop Pet
 
-- **Desktop pet by default**: out of the box, tap the desktop pet to open Settings.
-- **Characters**: Doraemon (default, program-drawn multi-action animation), Whale animations, Hash Sage animations, or a custom image.
-- **Online animations**: Whale animations and Hash Sage animations open a gallery where you choose what to download; native animations are cached per project (up to 3, oldest auto-replaced) and loop transparently offline after downloading.
-- **Desktop pet interaction**: drag follows the finger with tilt feedback, snaps to the screen edge on release; when docked, about 40% remains visible and it peeks out every ~5 seconds. Sliders adjust size, dockside opacity, and hide delay, taking effect immediately.
+- **Pet appearance** lets you choose the built-in pet, a custom image or a theme. Select **Download Themes** to browse the official Clawd catalog.
+- **Dragging and docking** lets you leave the pet anywhere on screen. Near a side edge, it retracts after the configured delay. Tap to expand it, then tap again to open Settings.
 - **State flashes**: app updates make the pet flash yellow; local IPA / local source updates or self-updates make it flash red.
 - **Other triggers**: multi-finger tap (2 / 3 / 4 / 5 fingers), multi-finger long press, or shake, selectable in Settings.
 
@@ -190,12 +188,14 @@ LCUpdateChecker checks the latest GitHub Release of `githubdulong/LCUpdateChecke
 
 ### 8. Desktop Pet Parameters
 
-In Settings → “Desktop Pet Style”, choose Doraemon (default) or a custom image. “Custom Image URL” accepts a transparent PNG / JPG direct link (≤5 MB), which is downloaded and cached after saving. “Whale Animations” and “Hash Sage Animations” are separate entries that open their galleries for selecting and caching native animations.
+In Settings → Pet Appearance → Download Themes, select a theme to download it. You can cancel while it downloads. The plugin verifies the ZIP and extracts it into your chosen theme directory. Return to Pet Appearance to activate a compatible theme. Existing folders are preserved.
+
+For manual installation, put each theme folder in LiveContainer’s `Documents/pets` with `theme.json` and `assets/` directly inside it. Reopen Pet Appearance to scan the directory. The player supports PNG, APNG and WebP themes with mini mode. SVG themes appear as unavailable. Check the license for each theme before use.
 
 - **Desktop pet size**: 24–120 slider (default 56)
 - **Dockside opacity**: 10%–90% slider for opacity after docking (default 35%)
 - **Dockside hide delay**: 0–60 seconds slider; 0 means never hide (default 3 s)
-- While dragging, the pet enlarges and tilts with speed; on release it snaps to an edge, leaving about 40% visible width while docked and peeking out every ~5 seconds. Tap or drag it out to restore full size.
+- Enable automatic peeking or adjust idle activity for themes that support docking.
 - Flashes yellow for app updates, red for local updates or self-updates.
 
 ### 9. Notifications and Diagnostics
@@ -224,10 +224,9 @@ In Settings → “Desktop Pet Style”, choose Doraemon (default) or a custom i
 | Test Notification | Schedules a test notification |
 | Diagnostics | Shows the latest check log |
 | Check Now | Runs a full check immediately |
-| Desktop Pet Style | Doraemon (default) / custom image |
-| Whale Animations | Opens the gallery to download and cache native animations (up to 3 cached; oldest auto-replaced) |
-| Hash Sage Animations | Opens the gallery to download and cache native animations (up to 3 cached; oldest auto-replaced) |
-| Custom Image URL | Transparent PNG / JPG direct link, downloaded and cached after saving |
+| Pet Appearance | Built-in pet, custom image or theme |
+| Download Themes | Browse the official catalog and install a ZIP |
+| Storage | Choose theme and cache directories or clear downloaded cache files |
 | Desktop Pet Size | 24–120 slider |
 | Dockside Opacity | 10%–90% slider |
 | Dockside Hide Delay | 0–60 second slider (0 = never hide) |
@@ -310,7 +309,7 @@ Frameworks: `UIKit`, `Foundation`, `Security`, `QuartzCore`, `CoreGraphics`, `Us
 
 - [LiveContainer](https://github.com/LiveContainer/LiveContainer): provides Tweak loading and app installation.
 - [Getipa](https://github.com/sngxpro3/Getipa): reference project.
-- Whale animations come from [whale.clawdondesk.com](https://whale.clawdondesk.com/), by ZipZipPipe, 上善无形 and 鹿鹿, licensed CC BY-NC-SA 4.0; downloaded and cached on demand.
+- Whale-chan animations come from [whale.clawdondesk.com](https://whale.clawdondesk.com/), by ZipZipPipe, 上善无形 and 鹿鹿, licensed CC BY-NC-SA 4.0; downloaded and cached on demand.
 - Hash Sage animations come from [hash-sage-art.pages.dev/progress](https://hash-sage-art.pages.dev/progress/), by 鹿鹿; downloaded and cached on demand.
 - Doraemon is a program-drawn non-commercial fan tribute; character © Fujiko F. Fujio / Fujiko Pro / Shogakukan; no official assets are bundled.
 - All developers contributing to the LiveContainer ecosystem.
