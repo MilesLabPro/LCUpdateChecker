@@ -41,6 +41,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
 }
 @property (readonly, copy) NSString *animCacheRootDir; // 默认 Documents/LCUCAnimCache，单测可注入临时沙盒
 @property (atomic, copy) NSDictionary *localEntry;
+@property (nonatomic, copy) NSString *documentsDirectory;
 @property (copy) void (^customFetcher)(NSURL *url, void (^completion)(NSData *data, NSInteger httpCode, NSError *err));
 @property unsigned long long simulatedFreeDiskBytes; // 0 表示读取真实文件系统剩余空间
 
@@ -64,6 +65,8 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
 - (NSString *)assetPathForFile:(NSString *)fileName themeId:(NSString *)themeId version:(NSString *)version;
 - (NSString *)licenseTextForThemeId:(NSString *)themeId version:(NSString *)version;
 - (unsigned long long)cachedBytesForThemeId:(NSString *)themeId;
+- (unsigned long long)downloadCacheBytesProtectingDirectories:(NSArray<NSString *> *)protectedDirectories;
+- (BOOL)clearDownloadCacheProtectingDirectories:(NSArray<NSString *> *)protectedDirectories error:(NSError **)error;
 
 - (NSDictionary *)_readVersionIndexForThemeId:(NSString *)themeId;
 - (void)_writeVersionIndex:(NSDictionary *)idx forThemeId:(NSString *)themeId;
@@ -94,6 +97,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
             rootDir = [docs stringByAppendingPathComponent:@"LCUCAnimCache"];
         }
         _animCacheRootDir = [rootDir copy];
+        _documentsDirectory = rootDir.stringByDeletingLastPathComponent;
         _inflightCallbacks = [NSMutableDictionary dictionary];
         _ioQueue = dispatch_queue_create("LCUC.theme.io", DISPATCH_QUEUE_SERIAL);
         NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
@@ -109,7 +113,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
     if (relative.isAbsolutePath) {
         return LCUCThemeIsDirectory(relative) && [NSFileManager.defaultManager isReadableFileAtPath:relative] ? relative : nil;
     }
-    NSString *path = _animCacheRootDir.stringByDeletingLastPathComponent;
+    NSString *path = self.documentsDirectory;
     for (NSString *component in relative.pathComponents) {
         if ([component hasPrefix:@"."] || [component isEqual:@"/"]) return nil;
         path = [path stringByAppendingPathComponent:component];
@@ -198,7 +202,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
         NSString *folder = self.localEntry[@"folder"];
         return folder ? [self directoryPath:folder] : nil;
     }
-    NSString *root = [_animCacheRootDir.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"LCUCThemesLocal"];
+    NSString *root = [self.documentsDirectory stringByAppendingPathComponent:@"LCUCThemesLocal"];
     return [root stringByAppendingPathComponent:themeId];
 }
 
@@ -349,6 +353,125 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
     NSDictionary *fs = [NSFileManager.defaultManager attributesOfFileSystemForPath:probe error:nil];
     NSNumber *freeN = fs[NSFileSystemFreeSize];
     return freeN ? freeN.unsignedLongLongValue : (512ULL * 1024 * 1024);
+}
+
+// A user-selected cache folder may also contain their own files or local themes.
+// Inventory only our managed layout, and use the identical inventory for size and removal.
+- (NSArray<NSString *> *)_downloadCacheFilesProtectingDirectories:(NSArray<NSString *> *)directories error:(NSError **)outError {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSString *root = _animCacheRootDir.stringByStandardizingPath;
+    NSError *rootError = nil;
+    NSDictionary *rootAttributes = [manager attributesOfItemAtPath:root error:&rootError];
+    if (!rootAttributes) {
+        if ([rootError.domain isEqual:NSCocoaErrorDomain] &&
+            (rootError.code == NSFileNoSuchFileError || rootError.code == NSFileReadNoSuchFileError)) return @[];
+        if (outError) *outError = rootError;
+        return nil;
+    }
+    if (![rootAttributes.fileType isEqual:NSFileTypeDirectory]) {
+        if (outError) *outError = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnknownError
+            userInfo:@{NSFilePathErrorKey: root}];
+        return nil;
+    }
+    root = root.stringByResolvingSymlinksInPath;
+    BOOL (^hasLocalThemeMarkers)(NSString *) = ^BOOL(NSString *path) {
+        // A broken or incomplete local theme is still user data, never disposable cache.
+        return [manager attributesOfItemAtPath:[path stringByAppendingPathComponent:@"theme.json"] error:NULL] != nil ||
+            [manager attributesOfItemAtPath:[path stringByAppendingPathComponent:@"assets"] error:NULL] != nil;
+    };
+    if (hasLocalThemeMarkers(root)) return @[];
+    NSMutableArray<NSString *> *protected = [NSMutableArray array];
+    NSMutableArray<NSString *> *sources = [directories mutableCopy] ?: [NSMutableArray array];
+    NSString *local = [self directoryPath:self.localEntry[@"folder"]];
+    if (local) [protected addObject:local.stringByResolvingSymlinksInPath];
+    [sources addObject:[self.documentsDirectory stringByAppendingPathComponent:@"LCUCThemesLocal"]];
+    for (NSString *source in sources) {
+        NSString *path = source.stringByResolvingSymlinksInPath;
+        if (!path.length) continue;
+        if (![path isEqual:root] && ![root hasPrefix:[path stringByAppendingString:@"/"]]) {
+            [protected addObject:path];
+            continue;
+        }
+        // Source and cache roots overlap: preserve source themes, not the whole cache.
+        NSMutableArray *candidates = [NSMutableArray arrayWithObject:path];
+        for (NSString *child in [manager contentsOfDirectoryAtPath:path error:NULL])
+            [candidates addObject:[path stringByAppendingPathComponent:child]];
+        for (NSString *candidate in candidates) {
+            if (hasLocalThemeMarkers(candidate)) [protected addObject:candidate];
+        }
+    }
+    BOOL (^isProtected)(NSString *) = ^BOOL(NSString *path) {
+        path = path.stringByResolvingSymlinksInPath;
+        for (NSString *source in protected)
+            if ([path isEqual:source] || [path hasPrefix:[source stringByAppendingString:@"/"]]) return YES;
+        return NO;
+    };
+    NSMutableArray<NSString *> *files = [NSMutableArray array];
+    NSArray *projects = [manager contentsOfDirectoryAtPath:root error:outError];
+    if (!projects) return nil;
+    for (NSString *project in projects) {
+        NSString *directory = [root stringByAppendingPathComponent:project];
+        if (!LCUCThemeIsPermitted(project) || !LCUCThemeIsDirectory(directory) ||
+            hasLocalThemeMarkers(directory) || isProtected(directory)) continue;
+        NSString *themes = [directory stringByAppendingPathComponent:@"themes"];
+        if (LCUCThemeIsDirectory(themes) && !isProtected(themes)) {
+            __block NSError *enumerationError = nil;
+            NSDirectoryEnumerator *enumerator = [manager enumeratorAtURL:[NSURL fileURLWithPath:themes]
+                includingPropertiesForKeys:nil options:0 errorHandler:^BOOL(NSURL *url, NSError *error) {
+                    enumerationError = error;
+                    return NO;
+                }];
+            for (NSURL *url in enumerator) {
+                NSString *path = url.path;
+                NSDictionary *attributes = [manager attributesOfItemAtPath:path error:&enumerationError];
+                if (!attributes) break;
+                if (isProtected(path)) { [enumerator skipDescendants]; continue; }
+                if ([attributes.fileType isEqual:NSFileTypeRegular]) {
+                    NSArray<NSString *> *parts = [[path.stringByResolvingSymlinksInPath
+                        substringFromIndex:themes.length + 1] pathComponents];
+                    if (!LCUCThemeIsPermitted(parts.firstObject)) continue;
+                    BOOL metadata = (parts.count == 2 && [parts.lastObject isEqual:@"versions.json"]) ||
+                        (parts.count == 3 && [@[@"theme.json", @"LICENSE"] containsObject:parts.lastObject]);
+                    BOOL asset = parts.count == 4 && [parts[2] isEqual:@"assets"] &&
+                        LCUCThemeIsSafeAssetFileName(parts.lastObject, nil);
+                    if (metadata || asset) [files addObject:path];
+                }
+                else if (![attributes.fileType isEqual:NSFileTypeDirectory]) [enumerator skipDescendants];
+            }
+            if (enumerationError) { if (outError) *outError = enumerationError; return nil; }
+        }
+        if (![@[@"whale", @"hash"] containsObject:project]) continue;
+        NSArray *clips = [manager contentsOfDirectoryAtPath:directory error:outError];
+        if (!clips) return nil;
+        for (NSString *name in clips) {
+            if (![@[@"mp4", @"apng", @"webp"] containsObject:name.pathExtension.lowercaseString]) continue;
+            NSString *path = [directory stringByAppendingPathComponent:name];
+            if (!isProtected(path) && [[manager attributesOfItemAtPath:path error:NULL].fileType isEqual:NSFileTypeRegular])
+                [files addObject:path];
+        }
+    }
+    return files;
+}
+
+- (unsigned long long)downloadCacheBytesProtectingDirectories:(NSArray<NSString *> *)protectedDirectories {
+    unsigned long long total = 0;
+    for (NSString *path in [self _downloadCacheFilesProtectingDirectories:protectedDirectories error:NULL])
+        total += [NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL].fileSize;
+    return total;
+}
+
+- (BOOL)clearDownloadCacheProtectingDirectories:(NSArray<NSString *> *)protectedDirectories error:(NSError **)error {
+    if (error) *error = nil;
+    NSArray<NSString *> *files = [self _downloadCacheFilesProtectingDirectories:protectedDirectories error:error];
+    if (!files) return NO;
+    for (NSString *path in files) {
+        // Never recurse here: replacing a file with a directory must not broaden deletion.
+        NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:path error:error];
+        if (!attributes) return NO;
+        if (![attributes.fileType isEqual:NSFileTypeRegular]) continue;
+        if (![NSFileManager.defaultManager removeItemAtPath:path error:error]) return NO;
+    }
+    return YES;
 }
 
 - (BOOL)_isDiskTight {

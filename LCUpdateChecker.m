@@ -7,8 +7,6 @@
 #import <UserNotifications/UserNotifications.h>
 #import <compression.h>
 #import <ImageIO/ImageIO.h>
-#import <AVFoundation/AVFoundation.h>
-#import <CoreMedia/CoreMedia.h>
 #import <dlfcn.h>
 #import <sys/stat.h>
 #import <unistd.h>
@@ -54,10 +52,9 @@ static NSString *const kEnabled=@"LCUC.enabled", *const kInterval=@"LCUC.interva
  *const kCachedUpdates=@"LCUC.cachedUpdates", *const kTokenInfo=@"LCUC.tokenInfo", *const kFloatPos=@"LCUC.floatPos",
  *const kLastAutoCheck=@"LCUC.lastAutoCheck", *const kLastAttempt=@"LCUC.lastAttempt", *const kLastSummary=@"LCUC.lastSummary", *const kLastTrigger=@"LCUC.lastTrigger",
  *const kFloatStyle=@"LCUC.floatStyle", *const kFloatCustomURL=@"LCUC.floatCustomURL", *const kFloatSize=@"LCUC.floatSize",
- *const kFloatAlpha=@"LCUC.floatAlpha", *const kFloatDockDelay=@"LCUC.floatDockDelay", *const kFloatDockOn=@"LCUC.floatDockOn",
+ *const kFloatAlpha=@"LCUC.floatAlpha", *const kFloatDockDelay=@"LCUC.floatDockDelay",
  *const kSelfLatest=@"LCUC.selfLatestVersion", *const kSelfDL=@"LCUC.selfDownloadURL", *const kSelfRelease=@"LCUC.selfReleaseURL",
- *const kSelfNotes=@"LCUC.selfNotes", *const kSelfChecked=@"LCUC.selfChecked", *const kBuiltinSources=@"LCUC.builtinSources",
- *const kWhaleSelected=@"LCUC.whaleSelected", *const kAnimSelected=@"LCUC.animSelected", *const kAnimSelectedTitle=@"LCUC.animSelectedTitle";
+ *const kSelfNotes=@"LCUC.selfNotes", *const kSelfChecked=@"LCUC.selfChecked", *const kBuiltinSources=@"LCUC.builtinSources";
 static NSString *const kKeychainService=@"com.mutu.lcupdatechecker";
 
 // ---------- 工具 ----------
@@ -78,29 +75,31 @@ static NSInteger BadgeStyle(void){return MAX(0,MIN(1,IntOr([UD() objectForKey:kB
 static BOOL NotifyOn(void){return BoolOr([UD() objectForKey:kNotify],YES);}
 static BOOL LocalCheckOn(void){return BoolOr([UD() objectForKey:kLocalCheck],YES);}
 static BOOL BuiltinSourcesOn(void){return BoolOr([UD() objectForKey:kBuiltinSources],YES);} // 内置大源聚合，默认开可关
-// 桌面宠物参数：形象 5自定义图片 6鲸鱼娘图库 7鲸鱼娘动态 8在线原生动画 9哆啦A梦（程序绘制精细动态，默认）
-static NSInteger FloatStyle(void){NSInteger st=MAX(0,MIN(9,IntOr([UD() objectForKey:kFloatStyle],9)));return (st<5||st==6||st==7)?9:st;} // 旧内置丑宠物/已删鲸鱼娘图库/鲸鱼娘动态选择自动切哆啦A梦（与鲸鱼动画下载功能重复）
-static BOOL FloatDockOn(void){return BoolOr([UD() objectForKey:kFloatDockOn],YES);} // 靠边隐藏开关，关=永不隐藏
+static NSInteger FloatStyle(void){NSInteger st=MAX(0,MIN(9,IntOr([UD() objectForKey:kFloatStyle],9)));return (st<5||st==6||st==7)?9:st;} // 历史已移除形象回退内置默认。
 static CGFloat FloatSize(void){id v=[UD() objectForKey:kFloatSize];return [v isKindOfClass:NSNumber.class]?MAX(24,MIN(120,[v doubleValue])):56;}
 static CGFloat FloatDockAlpha(void){id v=[UD() objectForKey:kFloatAlpha];return [v isKindOfClass:NSNumber.class]?MAX(0.1,MIN(0.9,[v doubleValue]/100.0)):0.35;}
-static NSTimeInterval FloatDockDelay(void){if(!FloatDockOn())return 0;id v=[UD() objectForKey:kFloatDockDelay];if(![v isKindOfClass:NSNumber.class])return 3;double d=[v doubleValue];return d<0.25?0:MIN(60,d);} // 滑杆最左=不隐藏；旧开关关=不隐藏，拖滑杆自动恢复
-static NSString *FloatStyleName(NSInteger st){
-    if(st==8&&LCUCSelectedPermittedThemeId().length){
-        return [LCUCSelectedPermittedThemeId() isEqualToString:kLCUCThemeIdWhale]?@"鲸鱼娘主题":@"在线完整主题";
-    }
-    return @[@"哆啦A梦",@"哆啦A梦",@"哆啦A梦",@"哆啦A梦",@"哆啦A梦",@"自定义图片",@"哆啦A梦",@"哆啦A梦",@"在线原生动画",@"哆啦A梦"][MAX(0,MIN(9,st))];
+static NSTimeInterval FloatDockDelay(void){id v=[UD() objectForKey:kFloatDockDelay];if(![v isKindOfClass:NSNumber.class])return 3;double d=[v doubleValue];return d<0.25?0:MIN(60,d);} // 最左=不隐藏，唯一的隐藏开关。
+static void MigrateFloatDockPreference(void){
+    NSString *legacyKey=@"LCUC.floatDockOn";
+    id legacy=[UD() objectForKey:legacyKey];
+    if(!legacy)return;
+    if(!BoolOr(legacy,YES))[UD() setDouble:0 forKey:kFloatDockDelay];
+    [UD() removeObjectForKey:legacyKey];
+}
+static NSString *FloatStyleName(NSInteger style){
+    return style==5?@"自定义图片":@"哆啦A梦";
+}
+static NSString *FloatAppearanceSummary(void){
+    NSString *themeId=LCUCSelectedPermittedThemeId();
+    LCUCThemeSnapshot *snapshot=(FloatStyle()==8&&themeId.length)?[LCUCSharedThemeStore() loadInstalledSnapshotForThemeId:themeId error:nil]:nil;
+    return snapshot?[NSString stringWithFormat:@"%@ · 贴边主题",snapshot.displayName.length?snapshot.displayName:themeId]
+        :[NSString stringWithFormat:@"未启用（当前：%@）",FloatStyleName(FloatStyle())];
 }
 static NSArray<UIImage*> *DoraemonFrames(void);
 static NSString *FloatCustomCachePath(void);
 static void RefreshAllBanners(void);
 static UIImage *FloatCustomImage(void);
 static void DownloadFloatCustomImage(NSString *urlStr,void(^done)(BOOL ok,NSString *msg));
-static NSString *WhaleSelectedName(void);
-static NSString *WhaleCacheDir(void);
-static UIImage *WhaleImage(void);
-static UIImage *RemoveSolidBackground(UIImage *src);
-static NSArray<UIImage*> *WhaleFrames(void);
-static UIImage *PredecodedFrame(CGImageRef cg);
 // 检测完成/失败批次标记（完整主题按批次 ID 去重）
 static NSUInteger gCheckBatchCounter=0;
 static NSUInteger gActiveCheckBatchId=0;
@@ -118,13 +117,6 @@ static void NoteCheckFinished(BOOL hadError){
     NSUInteger bid=gActiveCheckBatchId?:(++gCheckBatchCounter);
     NoteCheckBatchFinished(bid,NO,hadError);
 }
-@interface LCUCWhaleGalleryVC : UICollectionViewController @end
-@interface LCUCAnimGalleryVC : UICollectionViewController
-@property NSInteger project; //0鲸鱼动画 1哈希仙人
-@end
-static NSString *AnimSelectedTitle(void);
-static void AnimFramesAsync(void(^done)(NSArray<UIImage*>*frames,NSTimeInterval interval));
-static NSArray<UIImage*> *AnimFramesCached(NSTimeInterval *intervalOut);
 static NSArray<NSNumber*> *VersionParts(NSString *s){
     s=SafeString(s); if(!s)return @[]; s=[s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     if([s hasPrefix:@"v"]||[s hasPrefix:@"V"])s=[s substringFromIndex:1];
@@ -2247,7 +2239,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     switch(TriggerType()){
         case 0: case 1: ui=@[@1,@2]; break;                 // 多指点按/长按：只有指数
         case 2: ui=@[@1]; break;                            // 摇一摇：无多余项
-        default: ui=@[@1,@16,@25,@26,@27,@17,@18,@19,@20,@21]; break; // 桌面宠物：形象/完整主题(miniMode)/原生单片两项目/靠边参数
+        default: ui=@[@1,@16,@18,@19,@20,@25,@26,@21]; break; // 一个形象入口，参数与主题交互集中设置。
     }
     NSArray *diag=gSafeMode?@[@14,@22,@24,@100,@101,@102,@103]:@[@14,@22,@100,@101,@102,@103];
     return @[@[@0,@15],@[],@[@3,@4,@5,@23,@8,@11,@10],@[@6,@7,@9],
@@ -2288,8 +2280,24 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
 }
 // 分组间距实测：footer 2 + 标题上方 15 = 卡片到下一标题空白 17pt，标题区 52pt 紧凑贴卡
 - (CGFloat)tableView:(UITableView*)t heightForHeaderInSection:(NSInteger)s{ return s==0?43:52; }
-- (CGFloat)tableView:(UITableView*)t heightForFooterInSection:(NSInteger)s{ return 2; }
-- (UIView*)tableView:(UITableView*)t viewForFooterInSection:(NSInteger)s{ return [UIView new]; }
+- (CGFloat)tableView:(UITableView*)t heightForFooterInSection:(NSInteger)s{
+    return s==4&&TriggerType()==3?40:2;
+}
+- (UIView*)tableView:(UITableView*)t viewForFooterInSection:(NSInteger)s{
+    UIView *view=[UIView new];
+    if(s==4&&TriggerType()==3){
+        UILabel *label=[UILabel new]; label.translatesAutoresizingMaskIntoConstraints=NO;
+        label.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        label.textColor=UIColor.secondaryLabelColor; label.numberOfLines=0;
+        label.text=@"自动探头和空闲动作仅在贴边主题生效；频率默认「高」。";
+        [view addSubview:label];
+        [NSLayoutConstraint activateConstraints:@[
+            [label.leadingAnchor constraintEqualToAnchor:view.leadingAnchor constant:20],
+            [label.trailingAnchor constraintEqualToAnchor:view.trailingAnchor constant:-20],
+            [label.topAnchor constraintEqualToAnchor:view.topAnchor constant:5]]];
+    }
+    return view;
+}
 - (UITableViewCell*)tableView:(UITableView*)t cellForRowAtIndexPath:(NSIndexPath*)ip{
     NSInteger item=[self itemForIndexPath:ip];
     if(item>=18&&item<=20)return [self sliderCellForRow:item table:t];
@@ -2301,7 +2309,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     c.detailTextLabel.font=[UIFont systemFontOfSize:13]; c.detailTextLabel.textColor=UIColor.secondaryLabelColor;
     c.selectionStyle=UITableViewCellSelectionStyleDefault;
     if(item>=0&&item<100){
-        NSArray *titles=@[@"启用更新检测",@"触发方式",@"触发指数",@"检测间隔",@"检测范围",@"本地检测（IPA/本地源）",@"GitHub Token",@"验证 Token / 额度",@"源管理",@"GitHub 绑定",@"忽略列表",@"红点样式",@"更新通知",@"测试通知",@"诊断信息",@"立即检测",@"桌面宠物形象",@"自定义形象地址",@"桌面宠物大小",@"靠边透明度",@"靠边隐藏延迟",@"桌面宠物说明",@"检查本体更新",@"内置大源聚合",@"退出安全模式",@"贴边主题",@"鲸鱼动画",@"哈希仙人动画",@"靠边隐藏"];
+        NSArray *titles=@[@"启用更新检测",@"触发方式",@"触发指数",@"检测间隔",@"检测范围",@"本地检测（IPA/本地源）",@"GitHub Token",@"验证 Token / 额度",@"源管理",@"GitHub 绑定",@"忽略列表",@"红点样式",@"更新通知",@"测试通知",@"诊断信息",@"立即检测",@"宠物形象",@"自定义形象地址",@"桌面宠物大小",@"靠边后透明度",@"靠边隐藏延迟",@"怎么用",@"检查本体更新",@"内置大源聚合",@"退出安全模式",@"自动探头",@"空闲动作频率"];
         c.textLabel.text=titles[item];
         if(item==0){UISwitch *sw=[UISwitch new];sw.on=Enabled();[sw addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
         if(item==1)c.detailTextLabel.text=@[@"多指点按",@"多指长按",@"摇一摇",@"桌面宠物"][MIN(TriggerType(),3)];
@@ -2326,18 +2334,19 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
             c.accessoryView=sg; c.selectionStyle=UITableViewCellSelectionStyleNone;}
         if(item==12){UISwitch *sw=[UISwitch new];sw.on=NotifyOn();[sw addTarget:self action:@selector(toggleNotify:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
         if(item==13)c.detailTextLabel.text=self.notifStatus?:@"查询中…";
-        if(item==16)c.detailTextLabel.text=FloatStyleName(FloatStyle());
+        if(item==16)c.detailTextLabel.text=FloatAppearanceSummary();
         if(item==25){
-            NSString *tid=LCUCSelectedPermittedThemeId();
-            BOOL ready=(FloatStyle()==8&&tid.length&&[LCUCSharedThemeStore() loadInstalledSnapshotForThemeId:tid error:nil]!=nil);
-            c.detailTextLabel.text=ready?@"鲸鱼娘 · 已启用":@"未启用";
+            UISwitch *sw=[UISwitch new]; sw.on=LCUCThemePeriodicPeekOn();
+            [sw addTarget:self action:@selector(toggleThemeAutoPeek:) forControlEvents:UIControlEventValueChanged];
+            c.accessoryView=sw; c.selectionStyle=UITableViewCellSelectionStyleNone;
         }
-        if(item==26||item==27){NSString *at=AnimSelectedTitle();
-            NSString *sel=SafeString([UD() objectForKey:kAnimSelected]);
-            BOOL mine=at.length&&!LCUCSelectedPermittedThemeId().length&&[sel hasPrefix:(item==26?@"whale:":@"hash:")];
-            c.detailTextLabel.text=mine?at:@"点开挑选，选哪个下哪个";}
-        if(item==17){NSString *u=SafeString([UD() objectForKey:kFloatCustomURL]);
-            c.detailTextLabel.text=u.length?([NSFileManager.defaultManager fileExistsAtPath:FloatCustomCachePath()?:@""]?@"已缓存":@"已填，未缓存"):@"未填写";} // 只查文件存在，不同步解码图片
+        if(item==26){
+            UISegmentedControl *sg=[[UISegmentedControl alloc] initWithItems:@[@"低",@"中",@"高"]];
+            NSUInteger index=[@[@"low",@"medium",@"high"] indexOfObject:[UD() stringForKey:kLCUCActivityFrequencyKey]?:@"high"];
+            sg.selectedSegmentIndex=index==NSNotFound?2:index;
+            [sg addTarget:self action:@selector(themeFrequencyChanged:) forControlEvents:UIControlEventValueChanged];
+            c.accessoryView=sg; c.selectionStyle=UITableViewCellSelectionStyleNone;
+        }
         if(item==18)c.detailTextLabel.text=[NSString stringWithFormat:@"%ld",(long)FloatSize()];
         if(item==19)c.detailTextLabel.text=[NSString stringWithFormat:@"%ld%%",(long)lround(FloatDockAlpha()*100)];
         if(item==20)c.detailTextLabel.text=FloatDockDelay()<=0?@"不隐藏":[NSString stringWithFormat:@"%ld 秒",(long)FloatDockDelay()];
@@ -2353,7 +2362,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
             else if(gSelfChecked)c.detailTextLabel.text=@"已是最新";
             else c.detailTextLabel.text=LCUC_VERSION;
         }
-        if([@[@1,@2,@3,@6,@7,@8,@9,@10,@13,@14,@16,@17,@21,@22,@25,@26,@27] containsObject:@(item)])
+        if([@[@1,@2,@3,@6,@7,@8,@9,@10,@13,@14,@16,@21,@22] containsObject:@(item)])
             c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
         if(item==15)c.textLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
     }else if(ip.section==1){
@@ -2419,7 +2428,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
             [val.centerYAnchor constraintEqualToAnchor:c.contentView.centerYAnchor],
             [val.widthAnchor constraintEqualToConstant:62]]];
     }else{ sl=[c.contentView viewWithTag:78]; val=[c.contentView viewWithTag:77]; }
-    c.textLabel.text=@[@"桌面宠物大小",@"靠边透明度",@"靠边隐藏延迟"][row-18];
+    c.textLabel.text=@[@"桌面宠物大小",@"靠边后透明度",@"靠边隐藏延迟"][row-18];
     sl.accessibilityLabel=c.textLabel.text;
     if(row==18){sl.minimumValue=24;sl.maximumValue=120;sl.value=FloatSize();}
     if(row==19){sl.minimumValue=10;sl.maximumValue=90;sl.value=FloatDockAlpha()*100;}
@@ -2427,15 +2436,17 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     // 记住行号：用 associated object，避免 tag 与子视图 tag 冲突
     objc_setAssociatedObject(sl,kSliderRowKey,@(row),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     val.text=[self floatParamText:row];
+    sl.accessibilityValue=val.text;
     return c;
 }
 - (void)floatSliderChanged:(UISlider*)sl{
     NSInteger row=[objc_getAssociatedObject(sl,kSliderRowKey) integerValue];
     if(row==18)[UD() setDouble:lround(sl.value) forKey:kFloatSize];
     else if(row==19)[UD() setDouble:lround(sl.value) forKey:kFloatAlpha];
-    else if(row==20){double d=lround(sl.value); [UD() setBool:YES forKey:kFloatDockOn]; [UD() setDouble:d<1?0:d forKey:kFloatDockDelay];} // 滑到最左=不隐藏，秒数加大到60
+    else if(row==20){double d=lround(sl.value); [UD() setDouble:d<1?0:d forKey:kFloatDockDelay];}
     UIView *v=sl.superview; UILabel *val=[v viewWithTag:77];
     val.text=[self floatParamText:row]; // 实时显示数值
+    sl.accessibilityValue=val.text;
     [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatParamsChanged" object:nil
         userInfo:@{@"redraw":@NO}]; // 立即生效（尺寸/透明度/延迟），拖动中不重绘形象
 }
@@ -2443,6 +2454,17 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     [UD() synchronize];
     [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatParamsChanged" object:nil
         userInfo:@{@"redraw":@YES}];
+}
+- (void)toggleThemeAutoPeek:(UISwitch*)sw{
+    [UD() setBool:sw.on forKey:kLCUCThemeAutoPeek];
+    [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatParamsChanged" object:nil];
+}
+- (void)themeFrequencyChanged:(UISegmentedControl*)control{
+    NSArray *choices=@[@"low",@"medium",@"high"];
+    NSInteger index=control.selectedSegmentIndex;
+    if(index<0||index>=(NSInteger)choices.count)return;
+    [UD() setObject:choices[index] forKey:kLCUCActivityFrequencyKey];
+    [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatParamsChanged" object:nil];
 }
 - (void)showDiag{
     UIViewController *vc=[UIViewController new]; vc.title=@"诊断信息"; vc.view.backgroundColor=UIColor.systemBackgroundColor;
@@ -2618,17 +2640,12 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     [self presentViewController:ac animated:YES completion:nil];
 }
 - (void)showFloatHelp{
-    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"桌面宠物说明"
-        message:@"先把「触发方式」选为「桌面宠物」，以下参数才生效，改完立即生效不用重启：\n\n"
-        @"• 桌面宠物形象：哆啦A梦（默认，多动作动态），或选「自定义图片」\n"
-        @"• 贴边主题：将主题文件夹放进 Documents/pets，长按探头，轻点展开\n"
-        @"• 鲸鱼动画 / 哈希仙人动画：点开列表选哪个下载哪个原生动画缓存（每项目最多3个，超了自动覆盖最旧），透明底丝滑循环，之后离线用缓存\n"
-        @"• 自定义形象地址：填 https 图片直链（png/jpg，≤5MB），保存后自动下载缓存到本机；选自定义形象时显示它，下载失败回退哆啦A梦\n"
-        @"• 桌面宠物大小：滑块 24–120 连续调节，默认 56\n"
-        @"• 靠边透明度：滑块 10%–90%，靠边虚化后的不透明度，默认 35%\n"
-        @"• 靠边隐藏延迟：滑块 0–60 秒（最左=不隐藏），默认 3 秒\n\n"
-        @"松手吸边，轻点展开，再点打开设置。贴边主题可单独设置自动探头和空闲动作频率。"
-        @"有更新黄色闪烁，本地 IPA/本地源更新与本体更新红色闪烁（无数字角标）。"
+    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"怎么用"
+        message:@"先把「触发方式」选为「桌面宠物」，修改后立即生效。\n"
+        @"点「宠物形象」选择内置形象、自定义图片或主题。\n"
+        @"松手吸边，轻点展开，再点打开设置。\n"
+        @"延迟拉到最左为不隐藏；自动探头和空闲动作仅对贴边主题生效。\n"
+        @"有更新黄色闪烁，本地更新与本体更新红色闪烁。"
         preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:ac animated:YES completion:nil];
@@ -2675,7 +2692,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
         }
     });
 }
-- (void)editFloatCustomURL{
+- (void)editFloatCustomURLFrom:(UIViewController*)presenter{
     UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"自定义形象地址"
         message:@"填 https 图片直链（透明 PNG 最佳，≤5MB）。保存后自动下载缓存，并切换为自定义形象；透明底直接显示，无背景圆。"
         preferredStyle:UIAlertControllerStyleAlert];
@@ -2702,7 +2719,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
             UIAlertController *r=[UIAlertController alertControllerWithTitle:ok?@"已生效":@"下载失败"
                 message:msg preferredStyle:UIAlertControllerStyleAlert];
             [r addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
-            [self presentViewController:r animated:YES completion:nil];
+            [presenter presentViewController:r animated:YES completion:nil];
         });
     }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"清除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
@@ -2713,7 +2730,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
         [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
         [self reload];}]];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:ac animated:YES completion:nil];
+    [presenter presentViewController:ac animated:YES completion:nil];
 }
 - (void)tableView:(UITableView*)t didSelectRowAtIndexPath:(NSIndexPath*)ip{
     [t deselectRowAtIndexPath:ip animated:YES];
@@ -2751,31 +2768,13 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     if(item==14)[self showDiag];
     if(item==15)CheckUpdates(YES,@"手动",^{ [self reload]; });
     if(item==16){
-        UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"桌面宠物形象" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-        NSArray *names=@[@"哆啦A梦（默认）",@"自定义图片"];
-        NSInteger styles[]={9,5};
-        for(NSInteger i=0;i<2;i++){ NSInteger st=styles[i];
-            [ac addAction:[UIAlertAction actionWithTitle:names[i] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
-                [UD() setInteger:st forKey:kFloatStyle];
-                [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
-                [self reload];}]]; }
-        [ac addAction:[UIAlertAction actionWithTitle:@"贴边主题…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
-            [self.navigationController pushViewController:[LCUCThemeSettingsVC new] animated:YES];}]];
-        [ac addAction:[UIAlertAction actionWithTitle:@"鲸鱼动画（在线单片）…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
-            LCUCAnimGalleryVC *g=[LCUCAnimGalleryVC new]; g.project=0;
-            [self.navigationController pushViewController:g animated:YES];}]];
-        [ac addAction:[UIAlertAction actionWithTitle:@"哈希仙人动画（在线单片）…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
-            LCUCAnimGalleryVC *g=[LCUCAnimGalleryVC new]; g.project=1;
-            [self.navigationController pushViewController:g animated:YES];}]];
-        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        ac.popoverPresentationController.sourceView=cell; ac.popoverPresentationController.sourceRect=cell.bounds;
-        ac.popoverPresentationController.permittedArrowDirections=0;
-        [self presentViewController:ac animated:YES completion:nil];
+        LCUCThemeSettingsVC *appearance=[LCUCThemeSettingsVC new];
+        __weak typeof(self) weakSelf=self;
+        appearance.editCustomImage=^(UIViewController *presenter){
+            [weakSelf editFloatCustomURLFrom:presenter];
+        };
+        [self.navigationController pushViewController:appearance animated:YES];
     }
-    if(item==25)[self.navigationController pushViewController:[LCUCThemeSettingsVC new] animated:YES];
-    if(item==26||item==27){LCUCAnimGalleryVC *g=[LCUCAnimGalleryVC new]; g.project=(item==27);
-        [self.navigationController pushViewController:g animated:YES];}
-    if(item==17)[self editFloatCustomURL];
     // 18/19/20 为滑块行，拖动即生效，不弹选择器
     if(item==21)[self showFloatHelp];
     if(item==22)[self showSelfUpdate];
@@ -2857,1173 +2856,6 @@ static void DownloadFloatCustomImage(NSString *urlStr,void(^done)(BOOL ok,NSStri
         [ses finishTasksAndInvalidate];
     }] resume];
 }
-// ---------- 鲸鱼娘图库（Neko3000/deepseek-whalechan，CC BY-NC-SA，致谢见 README） ----------
-// 点开才拉清单，缩略图懒加载；选哪张自动下载哪张原图降采样缓存，之后离线用缓存不重复下载。
-// 桌面宠物动态走 transform 动画（呼吸浮动/倾斜/探头/更新闪烁跳跃），缓存图本身不重绘。
-static NSString *WhaleSelectedName(void){return SafeString([UD() objectForKey:kWhaleSelected]);}
-static NSString *WhaleCacheDir(void){
-    NSString *docs=LCUCDocuments();
-    if(!docs)return nil;
-    NSString *dir=[docs stringByAppendingPathComponent:@"LCUCWhaleCache"];
-    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
-    return dir;
-}
-static NSString *WhaleSafeFileName(NSString *name){
-    NSMutableString *m=[NSMutableString string];
-    for(NSUInteger i=0;i<name.length;i++){
-        unichar c=[name characterAtIndex:i];
-        if((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c=='.')[m appendFormat:@"%C",c];
-        else [m appendString:@"_"];
-    }
-    return m.length?m:@"whale";
-}
-static NSString *WhaleImagePath(NSString *name){
-    NSString *dir=WhaleCacheDir(); if(!dir||!name.length)return nil;
-    return [dir stringByAppendingPathComponent:[WhaleSafeFileName(name) stringByAppendingString:@".img"]];
-}
-static NSString *WhaleThumbPath(NSString *name){
-    NSString *dir=WhaleCacheDir(); if(!dir||!name.length)return nil;
-    return [dir stringByAppendingPathComponent:[@"thumb-" stringByAppendingString:[WhaleSafeFileName(name) stringByAppendingString:@".jpg"]]];
-}
-static unsigned long long WhaleCacheSize(void){
-    NSString *dir=WhaleCacheDir(); if(!dir)return 0;
-    unsigned long long total=0;
-    for(NSString *f in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil]?:@[]){
-        NSDictionary *a=[NSFileManager.defaultManager attributesOfItemAtPath:[dir stringByAppendingPathComponent:f] error:nil];
-        total+=[a[NSFileSize] unsignedLongLongValue];
-    }
-    return total;
-}
-static UIImage *gWhaleCache; static NSString *gWhaleCacheKey;
-static NSString *WhaleSetDir(NSString *setId);
-static UIImage *WhaleImage(void){
-    NSString *sel=WhaleSelectedName();
-    if([sel hasPrefix:@"set:"]){NSArray *fr=WhaleFrames(); return fr.firstObject;}
-    NSString *path=WhaleImagePath(sel); if(!path)return nil;
-    NSDictionary *attrs=[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
-    if(!attrs){gWhaleCache=nil;gWhaleCacheKey=nil;return nil;}
-    NSString *key=[NSString stringWithFormat:@"%@-%@-%@",path,attrs[NSFileModificationDate],attrs[NSFileSize]];
-    if(gWhaleCache&&[key isEqualToString:gWhaleCacheKey])return gWhaleCache;
-    NSData *d=[NSData dataWithContentsOfFile:path]; if(!d.length)return nil;
-    NSString *bgMark=[path stringByAppendingString:@".bgv2"];
-    if(![NSFileManager.defaultManager fileExistsAtPath:bgMark]){
-        UIImage *full=DownscaledImage(d,512);
-        if(full){full=RemoveSolidBackground(full);
-            NSData *png=UIImagePNGRepresentation(full);
-            if(png.length&&[png writeToFile:path atomically:YES])
-                [@"1" writeToFile:bgMark atomically:YES encoding:NSUTF8StringEncoding error:nil];}
-        d=[NSData dataWithContentsOfFile:path];
-    }
-    gWhaleCache=DownscaledImage(d,336); // 降采样到显示尺寸，省内存，之后全程复用不重绘
-    gWhaleCacheKey=gWhaleCache?key:nil;
-    return gWhaleCache;
-}
-
-// ---------- 鲸鱼娘按套缓存：点哪套下哪套，LRU 最多 3 套，绝不整体下载 ----------
-static NSString *WhaleSetDir(NSString *setId){
-    NSString *dir=WhaleCacheDir(); if(!dir||!setId.length)return nil;
-    NSString *d=[[dir stringByAppendingPathComponent:@"sets"] stringByAppendingPathComponent:WhaleSafeFileName(setId)];
-    [NSFileManager.defaultManager createDirectoryAtPath:d withIntermediateDirectories:YES attributes:nil error:nil];
-    return d;
-}
-static NSArray<NSString*> *WhaleSetLRU(void){return SafeArray([UD() objectForKey:@"LCUC.whaleSetLRU"]);}
-static unsigned long long WhaleDirSize(NSString *dir){
-    unsigned long long t=0; NSDirectoryEnumerator *en=[NSFileManager.defaultManager enumeratorAtPath:dir];
-    for(NSString *f in en){NSDictionary *a=[NSFileManager.defaultManager attributesOfItemAtPath:[dir stringByAppendingPathComponent:f] error:nil];
-        if([a[NSFileType] isEqualToString:NSFileTypeRegular])t+=[a[NSFileSize] unsignedLongLongValue];}
-    return t;
-}
-static void WhalePruneSets(void){ // 最多缓存 3 套，覆盖替换最旧
-    NSMutableArray *lru=[WhaleSetLRU() mutableCopy];
-    NSString *sel=WhaleSelectedName();
-    while(lru.count>3){
-        NSString *old=lru.firstObject; [lru removeObjectAtIndex:0];
-        if([sel isEqualToString:[@"set:" stringByAppendingString:old]]&&lru.count){[lru addObject:old];break;}
-        NSString *d=WhaleSetDir(old);
-        if(d)[NSFileManager.defaultManager removeItemAtPath:d error:nil];
-        LCUC_LOG(@"whale set pruned %@ (LRU>3)",old);
-    }
-    [UD() setObject:lru forKey:@"LCUC.whaleSetLRU"]; [UD() synchronize];
-}
-static void WhaleTouchSet(NSString *setId){
-    NSMutableArray *lru=[WhaleSetLRU() mutableCopy];
-    [lru removeObject:setId]; [lru addObject:setId];
-    [UD() setObject:lru forKey:@"LCUC.whaleSetLRU"]; [UD() synchronize];
-    WhalePruneSets();
-}
-static BOOL WhaleSetCached(NSString *setId){
-    NSString *d=WhaleSetDir(setId); if(!d)return NO;
-    for(NSString *f in [NSFileManager.defaultManager contentsOfDirectoryAtPath:d error:nil]?:@[])
-        if([f hasSuffix:@".img"])return YES;
-    return NO;
-}
-static NSArray<UIImage*> *gWhaleFrames; static NSString *gWhaleFramesKey;
-static NSArray<UIImage*> *WhaleFrames(void){
-    NSString *sel=WhaleSelectedName();
-    if(![sel hasPrefix:@"set:"])return @[];
-    NSString *setId=[sel substringFromIndex:4];
-    NSString *d=WhaleSetDir(setId); if(!d)return @[];
-    NSArray *files=[[[NSFileManager.defaultManager contentsOfDirectoryAtPath:d error:nil]?:@[]
-        filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF ENDSWITH '.img'"]]
-        sortedArrayUsingSelector:@selector(compare:)];
-    NSString *key=[NSString stringWithFormat:@"%@-%lu-%llu",setId,(unsigned long)files.count,WhaleDirSize(d)];
-    if(gWhaleFrames.count&&[key isEqualToString:gWhaleFramesKey])return gWhaleFrames;
-    NSMutableArray *out=[NSMutableArray array];
-    NSString *bgMark=[d stringByAppendingPathComponent:@".bgv2"];
-    BOOL bgDone=[NSFileManager.defaultManager fileExistsAtPath:bgMark];
-    for(NSString *f in files){NSData *data=[NSData dataWithContentsOfFile:[d stringByAppendingPathComponent:f]];
-        UIImage *img=data.length?DownscaledImage(data,512):nil; if(!img)continue;
-        if(!bgDone){img=RemoveSolidBackground(img); // 旧缓存迁移：抠背景后回写透明 PNG，只做一次
-            NSData *png=UIImagePNGRepresentation(img);
-            if(png.length)[png writeToFile:[d stringByAppendingPathComponent:f] atomically:YES];}
-        UIImage *disp=DownscaledImage(UIImagePNGRepresentation(img),336)?:img;
-        [out addObject:disp];}
-    if(!bgDone&&out.count)[@"1" writeToFile:bgMark atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    // 原生套装帧序播放：正放+倒放乒乓循环，动作自然不跳帧
-    if(out.count>2){NSArray *rev=[[out subarrayWithRange:NSMakeRange(1,out.count-2)] reverseObjectEnumerator].allObjects;
-        [out addObjectsFromArray:rev];}
-    gWhaleFrames=[out copy]; gWhaleFramesKey=out.count?key:nil;
-    return gWhaleFrames;
-}
-// ---------- 自动去背景：边缘洪泛抠图，米色/纯色底 -> 透明 PNG ----------
-// 鲸鱼娘原图带米色方块底，桌面宠物显示很丑；下载缓存时抠掉，旧缓存加载时迁移一次。
-static UIImage *RemoveSolidBackground(UIImage *src){
-    if(!src)return nil;
-    CGImageRef cg=src.CGImage; if(!cg)return src;
-    size_t w=CGImageGetWidth(cg), h=CGImageGetHeight(cg);
-    if(w<8||h<8||w>1024||h>1024)return src;
-    uint8_t *px=calloc(w*h,4); if(!px)return src;
-    CGContextRef c=CGBitmapContextCreate(px,w,h,8,w*4,CGColorSpaceCreateDeviceRGB(),
-        (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-    if(!c){free(px);return src;}
-    CGContextDrawImage(c,CGRectMake(0,0,w,h),cg);
-    // 四角采样：已透明或四角颜色差异大（照片/复杂底）则不抠
-    size_t corners[4]={0,w-1,(h-1)*w,(h-1)*w+w-1};
-    for(int i=0;i<4;i++)if(px[corners[i]*4+3]<200){CGContextRelease(c);free(px);return src;}
-    for(int i=0;i<4;i++)for(int j=i+1;j<4;j++){
-        int dr=(int)px[corners[i]*4]-(int)px[corners[j]*4];
-        int dg=(int)px[corners[i]*4+1]-(int)px[corners[j]*4+1];
-        int db=(int)px[corners[i]*4+2]-(int)px[corners[j]*4+2];
-        if(dr*dr+dg*dg+db*db>60*60){CGContextRelease(c);free(px);return src;}
-    }
-    float br=0,bg=0,bb=0;
-    for(int i=0;i<4;i++){br+=px[corners[i]*4];bg+=px[corners[i]*4+1];bb+=px[corners[i]*4+2];}
-    br/=4;bg/=4;bb/=4;
-    // 洪泛：从四边出发，只吃与背景色接近的连通区域，不误伤人物内部同色块
-    uint8_t *vis=calloc(w*h,1);
-    size_t *stack=malloc(w*h*sizeof(size_t)); size_t sp=0;
-    #define LCUC_PUSH(idx) do{size_t _i=(idx); if(!vis[_i]){vis[_i]=1; stack[sp++]=_i;}}while(0)
-    for(size_t x=0;x<w;x++){LCUC_PUSH(x); LCUC_PUSH((h-1)*w+x);}
-    for(size_t y=0;y<h;y++){LCUC_PUSH(y*w); LCUC_PUSH(y*w+w-1);}
-    const float tol2=46*46;
-    while(sp){
-        size_t i=stack[--sp]; size_t x=i%w, y=i/w;
-        float dr=px[i*4]-br, dg=px[i*4+1]-bg, db=px[i*4+2]-bb;
-        if(dr*dr+dg*dg+db*db>tol2)continue; // 边界外：保留，稍后按距离羽化
-        px[i*4]=px[i*4+1]=px[i*4+2]=px[i*4+3]=0;
-        if(x>0)LCUC_PUSH(i-1);
-        if(x+1<w)LCUC_PUSH(i+1);
-        if(y>0)LCUC_PUSH(i-w);
-        if(y+1<h)LCUC_PUSH(i+w);
-    }
-    // 羽化：已访问但未清掉的边界像素按与背景色距离给半透明，去毛边
-    for(size_t i=0;i<w*h;i++){
-        if(px[i*4+3]==0)continue;
-        float dr=px[i*4]-br, dg=px[i*4+1]-bg, db=px[i*4+2]-bb;
-        float dist=sqrtf(dr*dr+dg*dg+db*db);
-        if(!vis[i])continue;
-        float a=(dist-30.0f)/55.0f; a=a<0?0:(a>1?1:a);
-        px[i*4]=(uint8_t)(px[i*4]*a); px[i*4+1]=(uint8_t)(px[i*4+1]*a);
-        px[i*4+2]=(uint8_t)(px[i*4+2]*a); px[i*4+3]=(uint8_t)(255*a);
-    }
-    free(vis); free(stack);
-    CGImageRef out=CGBitmapContextCreateImage(c);
-    CGContextRelease(c); free(px);
-    if(!out)return src;
-    UIImage *img=[UIImage imageWithCGImage:out]; CGImageRelease(out);
-    return img;
-}
-static NSArray<NSDictionary*> *WhaleSetCatalog(void){
-    NSString *raw=@"https://raw.githubusercontent.com/Neko3000/deepseek-whalechan/main/";
-    NSArray *defs=@[
-      @[@"semi-chibi",@"鲸鱼娘 · 半Q版",@"skills/whalechan-image-character/assets/reference-images/semi-chibi",@"0015_data_still_in_brain_rendered_isolated.webp"],
-      @[@"chibi",@"鲸鱼娘 · Q版",@"skills/whalechan-image-character/assets/reference-images/chibi",@"0054_rice_identity_comic_rendered_isolated.webp"],
-      @[@"super-deformed",@"鲸鱼娘 · 极Q版",@"skills/whalechan-image-character/assets/reference-images/super-deformed",@"0019_literal_love_reply_rendered_isolated.webp"],
-      @[@"compact",@"鲸鱼娘 · 紧凑版",@"skills/whalechan-image-character/assets/reference-images/compact",@"0080_lounging_on_chair_rendered_isolated.webp"],
-      @[@"standard",@"鲸鱼娘 · 标准版",@"skills/whalechan-image-character/assets/reference-images/standard",@"01_gentle_wave.webp"],
-      @[@"comic-refs",@"鲸鱼娘 · 漫画参考套",@"skills/whalechan-image-comic/assets/comic-references",@"0014_shy_refusal_rendered.webp"],
-      @[@"character-samples",@"鲸鱼娘 · 角色样品套",@"assets/readme/cn/character-samples",@"whalechan-post-low-power-mode.webp"],
-      @[@"model-claude",@"Claude 娘套",@"skills/whalechan-image-comic/assets/supporting-character-references/models/claude",@"standard.webp"],
-      @[@"model-gpt",@"GPT 娘套",@"skills/whalechan-image-comic/assets/supporting-character-references/models/gpt",@"standard.webp"],
-      @[@"model-gemini",@"Gemini 娘套",@"skills/whalechan-image-comic/assets/supporting-character-references/models/gemini",@"standard.webp"],
-      @[@"model-grok",@"Grok 娘套",@"skills/whalechan-image-comic/assets/supporting-character-references/models/grok",@"standard.webp"],
-      @[@"model-kimi",@"Kimi 娘套",@"skills/whalechan-image-comic/assets/supporting-character-references/models/kimi",@"standard.webp"],
-      @[@"model-qwen",@"Qwen 娘套",@"skills/whalechan-image-comic/assets/supporting-character-references/models/qwen",@"standard.webp"],
-      @[@"model-glm",@"GLM 娘套",@"skills/whalechan-image-comic/assets/supporting-character-references/models/glm",@"standard.webp"],
-      @[@"model-doubao",@"豆包娘套",@"skills/whalechan-image-comic/assets/supporting-character-references/models/doubao",@"standard.webp"],
-    ];
-    NSMutableArray *out=[NSMutableArray array];
-    for(NSArray *d in defs)[out addObject:@{@"name":d[0],@"title":d[1],@"path":d[2],
-        @"url":[raw stringByAppendingFormat:@"%@/%@",d[2],d[3]]}];
-    return out;
-}
-static void DownloadWhaleSet(NSDictionary *set,void(^done)(BOOL ok,NSString *msg)){
-    NSString *setId=set[@"name"], *path=set[@"path"];
-    if(WhaleSetCached(setId)){WhaleTouchSet(setId);
-        if(done)done(YES,[NSString stringWithFormat:@"已用本地缓存（共缓存 %lu/3 套）",(unsigned long)WhaleSetLRU().count]);return;}
-    NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:
-        [NSString stringWithFormat:@"https://api.github.com/repos/Neko3000/deepseek-whalechan/contents/%@?ref=main",path]]];
-    req.timeoutInterval=20; [req setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
-    NSString *token=KeychainGet(@"github-token");
-    if(token.length)[req setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
-    [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
-        id json=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
-        if(err||![json isKindOfClass:NSArray.class]){
-            if(done)dispatch_async(dispatch_get_main_queue(),^{done(NO,err.localizedDescription?:@"拉取套装清单失败");});return;}
-        NSMutableArray *files=[NSMutableArray array];
-        for(id e in (NSArray*)json){NSDictionary *d=SafeDict(e);
-            NSString *n=SafeString(d[@"name"]),*dl=SafeString(d[@"download_url"]);
-            if(n.length&&dl.length&&[@[@"webp",@"png",@"jpg",@"jpeg",@"gif"] containsObject:n.pathExtension.lowercaseString])
-                [files addObject:@{@"name":n,@"url":dl}];}
-        if(files.count>20)files=[[files subarrayWithRange:NSMakeRange(0,20)] mutableCopy]; // 单套封顶，防过大
-        if(!files.count){if(done)dispatch_async(dispatch_get_main_queue(),^{done(NO,@"该套没有图片");});return;}
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-            NSString *dir=WhaleSetDir(setId); NSInteger okN=0;
-            for(NSDictionary *f in files){
-                NSData *d=[NSData dataWithContentsOfURL:[NSURL URLWithString:f[@"url"]]];
-                if(!d.length||d.length>15*1024*1024)continue;
-                UIImage *img=DownscaledImage(d,512); if(!img)continue;
-                img=RemoveSolidBackground(img); // 抠掉米色方块底，缓存透明 PNG
-                NSData *out=UIImagePNGRepresentation(img);
-                NSString *fp=[dir stringByAppendingPathComponent:[WhaleSafeFileName(f[@"name"]) stringByAppendingString:@".img"]];
-                if(out.length&&[out writeToFile:fp atomically:YES])okN++;
-            }
-            dispatch_async(dispatch_get_main_queue(),^{
-                if(okN>0){WhaleTouchSet(setId); gWhaleFrames=nil; gWhaleFramesKey=nil;
-                    if(done)done(YES,[NSString stringWithFormat:@"已缓存 %ld 张 · %.1f MB（共 %lu/3 套，最旧自动覆盖）",
-                        (long)okN,WhaleDirSize(dir)/1048576.0,(unsigned long)WhaleSetLRU().count]);}
-                else if(done)done(NO,@"下载失败，请检查网络后重试");
-            });
-        });
-    }] resume];
-}
-// 选中下载：已有缓存直接用（离线），否则下原图降采样到 512px 压缩缓存
-static void DownloadWhaleImage(NSString *name,NSString *urlStr,void(^done)(BOOL ok,NSString *msg)){
-    NSString *path=WhaleImagePath(name);
-    if(path&&[NSFileManager.defaultManager fileExistsAtPath:path]&&DownscaledImage([NSData dataWithContentsOfFile:path],64)){
-        if(done)done(YES,@"已用本地缓存"); return;
-    }
-    NSURL *url=[NSURL URLWithString:SafeStringOr(urlStr,@"")];
-    if(!url){ if(done)done(NO,@"图片地址无效"); return; }
-    NSURLSessionConfiguration *cfg=[NSURLSessionConfiguration ephemeralSessionConfiguration];
-    cfg.timeoutIntervalForRequest=30;
-    NSURLSession *ses=[NSURLSession sessionWithConfiguration:cfg];
-    [[ses dataTaskWithURL:url completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
-        BOOL ok=NO; NSString *msg=nil;
-        @try{
-            NSInteger code=[resp isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)resp).statusCode:0;
-            if(err)msg=err.localizedDescription;
-            else if(code>=400)msg=[NSString stringWithFormat:@"HTTP %ld",(long)code];
-            else if(data.length>15*1024*1024)msg=@"图片超过 15MB，已放弃";
-            else{
-                UIImage *img=DownscaledImage(data,512);
-                if(!img)msg=@"下载内容不是图片";
-                else{
-                    CGImageAlphaInfo ai=CGImageGetAlphaInfo(img.CGImage);
-                    BOOL hasAlpha=(ai==kCGImageAlphaFirst||ai==kCGImageAlphaLast||
-                                   ai==kCGImageAlphaPremultipliedFirst||ai==kCGImageAlphaPremultipliedLast);
-                    NSData *out=hasAlpha?UIImagePNGRepresentation(img):UIImageJPEGRepresentation(img,0.85);
-                    ok=path&&out.length&&[out writeToFile:path atomically:YES];
-                    msg=ok?[NSString stringWithFormat:@"已下载缓存（%.0f KB）",out.length/1024.0]:@"缓存写入失败";
-                }
-            }
-        }@catch(NSException *e){msg=e.reason?:@"下载异常";}
-        LCUC_LOG(@"whale image %@ ok=%d %@",name,ok,msg?:@"-");
-        if(done)dispatch_async(dispatch_get_main_queue(),^{done(ok,msg);});
-        [ses finishTasksAndInvalidate];
-    }] resume];
-}
-@interface LCUCWhaleGalleryVC ()
-@property NSArray<NSDictionary*> *items;
-@property NSCache *thumbCache;
-@property NSMutableDictionary *thumbTasks;
-@property UIActivityIndicatorView *spinner;
-@property UILabel *statusLabel;
-@property BOOL selecting;
-@end
-@implementation LCUCWhaleGalleryVC
-- (instancetype)init{
-    UICollectionViewFlowLayout *fl=[UICollectionViewFlowLayout new];
-    fl.minimumInteritemSpacing=10; fl.minimumLineSpacing=10;
-    fl.sectionInset=UIEdgeInsetsMake(12,12,12,12);
-    return [super initWithCollectionViewLayout:fl];
-}
-- (void)viewDidLoad{
-    [super viewDidLoad];
-    self.title=@"鲸鱼娘图库";
-    self.navigationItem.prompt=@"按套下载缓存（最多3套）· Neko3000/deepseek-whalechan";
-    self.collectionView.backgroundColor=UIColor.systemGroupedBackgroundColor;
-    [self.collectionView registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"whale"];
-    self.thumbCache=[NSCache new]; self.thumbCache.countLimit=80;
-    self.thumbTasks=[NSMutableDictionary dictionary];
-    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"清理缓存"
-        style:UIBarButtonItemStylePlain target:self action:@selector(clearCache)];
-    self.spinner=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-    self.spinner.translatesAutoresizingMaskIntoConstraints=NO;
-    [self.view addSubview:self.spinner];
-    // 状态栏固定底部（不透明底），不再浮在卡片中间重叠
-    self.statusLabel=[UILabel new]; self.statusLabel.translatesAutoresizingMaskIntoConstraints=NO;
-    self.statusLabel.font=[UIFont systemFontOfSize:12]; self.statusLabel.textColor=UIColor.secondaryLabelColor;
-    self.statusLabel.textAlignment=NSTextAlignmentCenter; self.statusLabel.numberOfLines=1;
-    self.statusLabel.adjustsFontSizeToFitWidth=YES; self.statusLabel.minimumScaleFactor=0.8;
-    self.statusLabel.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
-    [self.view addSubview:self.statusLabel];
-    self.collectionView.contentInset=UIEdgeInsetsMake(0,0,44,0);
-    [NSLayoutConstraint activateConstraints:@[
-        [self.spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [self.spinner.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:-30],
-        [self.statusLabel.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [self.statusLabel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.statusLabel.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
-        [self.statusLabel.heightAnchor constraintEqualToConstant:32]]];
-    [self fetchList];
-}
-- (CGSize)collectionView:(UICollectionView*)cv layout:(UICollectionViewLayout*)l
-    sizeForItemAtIndexPath:(NSIndexPath*)ip{ // 三列紧凑网格，按实际宽度算，中间不留空
-    CGFloat w=floor((cv.bounds.size.width-24-20)/3.0);
-    return CGSizeMake(w,w+22);
-}
-- (void)fetchList{
-    self.items=WhaleSetCatalog(); // 套装清单内置，点开零等待；点哪套才下载哪套，绝不整体下载
-    unsigned long long sz=WhaleDirSize(WhaleCacheDir());
-    self.statusLabel.text=[NSString stringWithFormat:@"已缓存 %lu/3 套 · %.1f MB（点套下载，超3套自动删最旧）",
-        (unsigned long)WhaleSetLRU().count,sz/1048576.0];
-    [self.collectionView reloadData];
-}
-- (NSInteger)collectionView:(UICollectionView*)cv numberOfItemsInSection:(NSInteger)s{return self.items.count;}
-- (UICollectionViewCell*)collectionView:(UICollectionView*)cv cellForItemAtIndexPath:(NSIndexPath*)ip{
-    UICollectionViewCell *c=[cv dequeueReusableCellWithReuseIdentifier:@"whale" forIndexPath:ip];
-    NSDictionary *item=self.items[ip.row];
-    NSString *name=item[@"name"];
-    objc_setAssociatedObject(c,@"lcucWhaleName",name,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    UIImageView *iv=[c.contentView viewWithTag:41];
-    UILabel *lb=[c.contentView viewWithTag:42];
-    UILabel *ck=[c.contentView viewWithTag:43];
-    if(!iv){
-        c.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
-        c.layer.cornerRadius=12; c.clipsToBounds=YES;
-        iv=[UIImageView new]; iv.tag=41; iv.contentMode=UIViewContentModeScaleAspectFill;
-        iv.clipsToBounds=YES; iv.translatesAutoresizingMaskIntoConstraints=NO;
-        lb=[UILabel new]; lb.tag=42; lb.font=[UIFont systemFontOfSize:10];
-        lb.textColor=UIColor.secondaryLabelColor; lb.textAlignment=NSTextAlignmentCenter;
-        lb.lineBreakMode=NSLineBreakByTruncatingMiddle; lb.translatesAutoresizingMaskIntoConstraints=NO;
-        ck=[UILabel new]; ck.tag=43; ck.text=@"✓ 已选"; ck.font=[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
-        ck.textColor=UIColor.whiteColor; ck.backgroundColor=[UIColor.systemBlueColor colorWithAlphaComponent:0.9];
-        ck.textAlignment=NSTextAlignmentCenter; ck.layer.cornerRadius=9; ck.clipsToBounds=YES;
-        ck.translatesAutoresizingMaskIntoConstraints=NO;
-        [c.contentView addSubview:iv]; [c.contentView addSubview:lb]; [c.contentView addSubview:ck];
-        [NSLayoutConstraint activateConstraints:@[
-            [iv.leadingAnchor constraintEqualToAnchor:c.contentView.leadingAnchor],
-            [iv.trailingAnchor constraintEqualToAnchor:c.contentView.trailingAnchor],
-            [iv.topAnchor constraintEqualToAnchor:c.contentView.topAnchor],
-            [iv.bottomAnchor constraintEqualToAnchor:lb.topAnchor],
-            [lb.leadingAnchor constraintEqualToAnchor:c.contentView.leadingAnchor constant:4],
-            [lb.trailingAnchor constraintEqualToAnchor:c.contentView.trailingAnchor constant:-4],
-            [lb.bottomAnchor constraintEqualToAnchor:c.contentView.bottomAnchor],
-            [lb.heightAnchor constraintEqualToConstant:22],
-            [ck.topAnchor constraintEqualToAnchor:c.contentView.topAnchor constant:6],
-            [ck.trailingAnchor constraintEqualToAnchor:c.contentView.trailingAnchor constant:-6],
-            [ck.widthAnchor constraintEqualToConstant:52],
-            [ck.heightAnchor constraintEqualToConstant:18]]];
-    }
-    lb.text=item[@"title"]?:name;
-    BOOL _sel=[WhaleSelectedName() isEqualToString:[@"set:" stringByAppendingString:name]];
-    ck.text=_sel?@"✓ 已选":(WhaleSetCached(name)?@"已缓存":@"点下载");
-    ck.hidden=NO;
-    iv.image=[self.thumbCache objectForKey:name];
-    if(!iv.image)[self loadThumb:item cell:c];
-    return c;
-}
-- (void)loadThumb:(NSDictionary*)item cell:(UICollectionViewCell*)cell{
-    NSString *name=item[@"name"];
-    if(self.thumbTasks[name])return;
-    // 先查磁盘缩略图缓存，命中零网络
-    NSString *tp=WhaleThumbPath(name);
-    NSData *cached=tp?[NSData dataWithContentsOfFile:tp]:nil;
-    if(cached.length){
-        UIImage *img=DownscaledImage(cached,240);
-        if(img){[self.thumbCache setObject:img forKey:name];
-            UIImageView *iv=[cell.contentView viewWithTag:41]; iv.image=img; return;}
-    }
-    // 缩略图走 wsrv 代理降尺寸，避免为预览下载几 MB 原图；失败回退原图
-    NSString *raw=item[@"url"];
-    NSString *noScheme=[raw hasPrefix:@"https://"]?[raw substringFromIndex:8]:raw;
-    NSString *enc=[noScheme stringByAddingPercentEncodingWithAllowedCharacters:
-        [NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#[]@!$&'()*+,;=%"]];
-    NSURL *thumbURL=[NSURL URLWithString:[NSString stringWithFormat:
-        @"https://wsrv.nl/?url=%@&w=240&h=240&fit=cover&output=jpg",enc]];
-    __weak typeof(self) weakSelf=self;
-    NSURLSessionDataTask *task=[NSURLSession.sharedSession dataTaskWithURL:thumbURL
-        completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
-        UIImage *img=(!err&&data.length)?DownscaledImage(data,240):nil;
-        if(!img){ // 回退原图下载后降采样
-            NSData *orig=[NSData dataWithContentsOfURL:[NSURL URLWithString:raw]];
-            img=orig.length?DownscaledImage(orig,240):nil;
-            data=img?UIImageJPEGRepresentation(img,0.8):nil;
-        }
-        dispatch_async(dispatch_get_main_queue(),^{
-            __strong typeof(weakSelf) self=weakSelf; if(!self)return;
-            [self.thumbTasks removeObjectForKey:name];
-            if(!img)return;
-            [self.thumbCache setObject:img forKey:name];
-            if(tp&&data.length)dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
-                [data writeToFile:tp atomically:YES];});
-            for(UICollectionViewCell *vis in self.collectionView.visibleCells)
-                if([objc_getAssociatedObject(vis,@"lcucWhaleName") isEqualToString:name])
-                    ((UIImageView*)[vis.contentView viewWithTag:41]).image=img;
-        });
-    }];
-    self.thumbTasks[name]=task;
-    [task resume];
-}
-- (void)collectionView:(UICollectionView*)cv didEndDisplayingCell:(UICollectionViewCell*)cell
-    forItemAtIndexPath:(NSIndexPath*)ip{
-    NSString *name=objc_getAssociatedObject(cell,@"lcucWhaleName");
-    NSURLSessionDataTask *t=name?self.thumbTasks[name]:nil;
-    if(t){[t cancel]; [self.thumbTasks removeObjectForKey:name];} // 滑出屏幕取消，懒加载省流量
-}
-- (void)collectionView:(UICollectionView*)cv didSelectItemAtIndexPath:(NSIndexPath*)ip{
-    if(self.selecting)return;
-    NSDictionary *item=self.items[ip.row];
-    NSString *name=item[@"name"];
-    self.selecting=YES;
-    [self.spinner startAnimating];
-    self.statusLabel.text=[NSString stringWithFormat:@"正在下载 %@ 套 …",item[@"title"]?:name];
-    __weak typeof(self) weakSelf=self;
-    DownloadWhaleSet(item,^(BOOL ok,NSString *msg){
-        __strong typeof(weakSelf) self=weakSelf; if(!self)return;
-        self.selecting=NO;
-        [self.spinner stopAnimating];
-        [self fetchList]; // 恢复底部状态栏缓存信息
-        if(ok){
-            [UD() setObject:[@"set:" stringByAppendingString:name] forKey:kWhaleSelected];
-            [UD() setInteger:6 forKey:kFloatStyle];
-            [UD() synchronize];
-            gWhaleCache=nil; gWhaleCacheKey=nil;
-            [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
-            [self.collectionView reloadData];
-            UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"鲸鱼娘已生效"
-                message:[NSString stringWithFormat:@"%@\n%@",item[@"title"]?:name,msg?:@""]
-                preferredStyle:UIAlertControllerStyleAlert];
-            [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
-                [self.navigationController popViewControllerAnimated:YES];}]];
-            [self presentViewController:ac animated:YES completion:nil];
-        }else{
-            UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"下载失败"
-                message:[NSString stringWithFormat:@"%@\n%@",name,msg?:@"请检查网络后重试"]
-                preferredStyle:UIAlertControllerStyleAlert];
-            [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
-            [self presentViewController:ac animated:YES completion:nil];
-        }
-    });
-}
-- (void)clearCache{
-    unsigned long long size=WhaleDirSize(WhaleCacheDir());
-    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"清理鲸鱼娘缓存"
-        message:[NSString stringWithFormat:@"当前缓存 %.1f MB，清理后已选形象恢复默认，需重新下载。",
-            size/1024.0/1024.0]
-        preferredStyle:UIAlertControllerStyleAlert];
-    [ac addAction:[UIAlertAction actionWithTitle:@"清理" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
-        NSString *dir=WhaleCacheDir();
-        if(dir)[NSFileManager.defaultManager removeItemAtPath:dir error:nil];
-        [self.thumbCache removeAllObjects];
-        gWhaleCache=nil; gWhaleCacheKey=nil;
-        if(FloatStyle()==6)[UD() setInteger:0 forKey:kFloatStyle];
-        [UD() removeObjectForKey:kWhaleSelected]; [UD() removeObjectForKey:@"LCUC.whaleSetLRU"]; gWhaleFrames=nil; gWhaleFramesKey=nil;
-        [UD() synchronize];
-        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
-        [self.collectionView reloadData];
-    }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:ac animated:YES completion:nil];
-}
-@end
-// ---------- 在线原生动画：鲸鱼动画 / 哈希仙人（选哪个下哪个，每项目最多缓存3个） ----------
-// 素材透明原生动画（APNG/动画WebP/GIF），ImageIO 逐帧预解码播放，不做假动态。
-// 授权：鲸鱼娘 © ZipZipPipe、上善无形、鹿鹿 rullerzhou-afk，CC BY-NC-SA 4.0；
-// 哈希仙人 © 鹿鹿 rullerzhou-afk（clawd-themes），致谢见 README。
-static NSString *AnimSelectedTitle(void){return SafeString([UD() objectForKey:kAnimSelectedTitle]);}
-static NSString *AnimProjectKey(NSInteger p){return p==1?@"hash":@"whale";}
-static NSString *AnimCacheDir(NSInteger p){
-    NSString *docs=LCUCDocuments();
-    if(!docs)return nil;
-    NSString *d=[[docs stringByAppendingPathComponent:@"LCUCAnimCache"] stringByAppendingPathComponent:AnimProjectKey(p)];
-    [NSFileManager.defaultManager createDirectoryAtPath:d withIntermediateDirectories:YES attributes:nil error:nil];
-    return d;
-}
-static NSString *AnimFilePath(NSInteger p,NSString *aid){
-    NSString *d=AnimCacheDir(p); if(!d||!aid.length)return nil;
-    return [d stringByAppendingPathComponent:[WhaleSafeFileName(aid) stringByAppendingString:(p==1?@".apng":@".mp4")]]; // 保留真实扩展名：无扩展名 AVFoundation 认不出 mp4，下载校验/解码全失败
-}
-static NSArray<NSString*> *AnimLRU(NSInteger p){
-    return SafeArray([UD() objectForKey:[@"LCUC.animLRU." stringByAppendingString:AnimProjectKey(p)]]);
-}
-static void AnimTouch(NSInteger p,NSString *aid){ // LRU 最多3个，超了自动覆盖最旧
-    NSMutableArray *lru=[AnimLRU(p) mutableCopy];
-    [lru removeObject:aid]; [lru addObject:aid];
-    while(lru.count>3){
-        NSString *old=lru.firstObject; [lru removeObjectAtIndex:0];
-        NSString *f=AnimFilePath(p,old);
-        if(f)[NSFileManager.defaultManager removeItemAtPath:f error:nil];
-        LCUC_LOG(@"anim pruned %@:%@ (LRU>3)",AnimProjectKey(p),old);
-    }
-    [UD() setObject:lru forKey:[@"LCUC.animLRU." stringByAppendingString:AnimProjectKey(p)]];
-    [UD() synchronize];
-}
-static BOOL AnimCached(NSInteger p,NSString *aid){
-    NSString *f=AnimFilePath(p,aid);
-    return f&&[NSFileManager.defaultManager fileExistsAtPath:f];
-}
-static NSArray<NSDictionary*> *AnimCatalog(NSInteger project); // 清单见下方
-static void AnimDiscoverAssets(NSInteger p,void(^done)(NSArray<NSString*>*urls));
-static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*items));
-// 帧时长：优先 ImageIO 属性，APNG 再解析 fcTL 兜底
-static NSTimeInterval AnimFrameDelay(CGImageSourceRef src,size_t i){
-    NSDictionary *props=(__bridge_transfer NSDictionary*)CGImageSourceCopyPropertiesAtIndex(src,i,NULL);
-    for(NSString *k in @[(NSString*)kCGImagePropertyGIFDictionary,(NSString*)kCGImagePropertyPNGDictionary,
-                         (NSString*)kCGImagePropertyWebPDictionary]){
-        NSDictionary *d=SafeDict(props[k]);
-        NSNumber *delay=d[(NSString*)kCGImagePropertyGIFUnclampedDelayTime]?:d[(NSString*)kCGImagePropertyGIFDelayTime]
-            ?:d[@"DelayTime"]?:d[@"delayTime"];
-        if([delay isKindOfClass:NSNumber.class]&&delay.doubleValue>0.005)return delay.doubleValue;
-    }
-    return 0;
-}
-static NSArray<NSNumber*> *APNGDelays(NSData *data){
-    const uint8_t *b=data.bytes; NSUInteger n=data.length;
-    if(n<8||memcmp(b,"\x89PNG\r\n\x1a\n",8))return nil;
-    NSMutableArray *out=[NSMutableArray array]; NSUInteger off=8;
-    while(off+12<=n){
-        uint32_t len=((uint32_t)b[off]<<24)|((uint32_t)b[off+1]<<16)|((uint32_t)b[off+2]<<8)|b[off+3];
-        if(off+12+len>n)break;
-        if(!memcmp(b+off+4,"fcTL",4)&&len>=26){
-            const uint8_t *f=b+off+8;
-            uint16_t num=(f[20]<<8)|f[21], den=(f[22]<<8)|f[23];
-            double d=den?((double)num/den):((double)num/100.0);
-            [out addObject:@(d>0.005?d:0.08)];
-        }
-        if(!memcmp(b+off+4,"IEND",4))break;
-        off+=12+len;
-    }
-    return out.count?out:nil;
-}
-static NSArray<UIImage*> *gAnimFrames; static NSString *gAnimFramesKey; static NSTimeInterval gAnimInterval=0.08;
-static BOOL gAnimDecoding=NO;
-static NSArray<UIImage*> *AnimFramesCached(NSTimeInterval *intervalOut){
-    if(intervalOut)*intervalOut=gAnimInterval;
-    NSString *sel=SafeString([UD() objectForKey:kAnimSelected]);
-    return (sel.length&&[sel isEqualToString:gAnimFramesKey])?gAnimFrames:nil;
-}
-static void AnimFramesAsync(void(^done)(NSArray<UIImage*>*frames,NSTimeInterval interval)){
-    NSTimeInterval iv=0; NSArray *hit=AnimFramesCached(&iv);
-    if(hit){if(done)done(hit,iv);return;}
-    if(gAnimDecoding)return;
-    NSString *sel=SafeString([UD() objectForKey:kAnimSelected]);
-    NSArray *parts=[sel componentsSeparatedByString:@":"];
-    if(parts.count!=2){if(done)done(nil,0);return;}
-    NSInteger p=[parts[0] isEqualToString:@"hash"]?1:0;
-    NSString *path=AnimFilePath(p,parts[1]);
-    if(!path||![NSFileManager.defaultManager fileExistsAtPath:path]){if(done)done(nil,0);return;}
-    gAnimDecoding=YES;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-        NSDate *t0=NSDate.date;
-        NSData *data=[NSData dataWithContentsOfFile:path];
-        NSMutableArray<UIImage*> *out=[NSMutableArray array];
-        NSTimeInterval interval=0.08; size_t count=0;
-        if(data.length){
-            CGImageSourceRef src=CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);
-            if(src){
-                count=CGImageSourceGetCount(src);
-                NSArray<NSNumber*> *apng=APNGDelays(data);
-                double total=0;
-                for(size_t i=0;i<count;i++){
-                    double d=AnimFrameDelay(src,i);
-                    if(d<=0&&i<apng.count)d=apng[i].doubleValue;
-                    total+=d>0?d:0.08;
-                }
-                // 帧太多（如哈希仙人睡眠453帧）均匀抽帧封顶160，间隔按总时长摊，内存可控仍丝滑
-                size_t step=count>160?(size_t)ceil(count/160.0):1;
-                for(size_t i=0;i<count;i+=step){
-                    @autoreleasepool{
-                        NSDictionary *opts=@{(id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
-                            (id)kCGImageSourceThumbnailMaxPixelSize:@192,
-                            (id)kCGImageSourceCreateThumbnailWithTransform:@YES};
-                        CGImageRef cg=CGImageSourceCreateThumbnailAtIndex(src,i,(__bridge CFDictionaryRef)opts);
-                        if(!cg)cg=CGImageSourceCreateImageAtIndex(src,i,NULL);
-                        if(cg){[out addObject:PredecodedFrame(cg)];CGImageRelease(cg);}
-                    }
-                }
-                if(out.count&&total>0)interval=total/out.count;
-                CFRelease(src);
-            }
-        }
-        if(!out.count&&data.length){ // 透明 HEVC MP4：AVFoundation 逐帧取图，24fps
-            AVURLAsset *asset=[AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:path] options:nil];
-            double dur=CMTimeGetSeconds(asset.duration);
-            if(dur>0.2){
-                AVAssetImageGenerator *gen=[[AVAssetImageGenerator alloc] initWithAsset:asset];
-                gen.appliesPreferredTrackTransform=YES;
-                gen.maximumSize=CGSizeMake(192,192);
-                gen.requestedTimeToleranceBefore=kCMTimeZero;
-                gen.requestedTimeToleranceAfter=kCMTimeZero;
-                count=(size_t)MIN(160,MAX(2,(NSInteger)(dur*24)));
-                for(size_t i=0;i<count;i++){
-                    @autoreleasepool{
-                        CMTime t=CMTimeMakeWithSeconds(dur*i/count,600);
-                        CGImageRef cg=[gen copyCGImageAtTime:t actualTime:NULL error:nil];
-                        if(cg){[out addObject:PredecodedFrame(cg)];CGImageRelease(cg);}
-                    }
-                }
-                if(out.count)interval=dur/out.count;
-            }
-        }
-        LCUC_LOG(@"anim %@ file=%luB frames=%lu decoded=%lu interval=%.3f in %.0fms",sel,
-            (unsigned long)data.length,(unsigned long)count,(unsigned long)out.count,interval,
-            [NSDate.date timeIntervalSinceDate:t0]*1000);
-        dispatch_async(dispatch_get_main_queue(),^{
-            gAnimDecoding=NO;
-            if(out.count&&[sel isEqualToString:SafeString([UD() objectForKey:kAnimSelected])]){
-                gAnimFrames=[out copy]; gAnimFramesKey=sel; gAnimInterval=interval;
-            }
-            if(done)done(out.count?[out copy]:nil,interval);
-            else [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];
-        });
-    });
-}
-static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double frac,long long doneBytes,long long totalBytes),void(^done)(BOOL ok,NSString *msg)){
-    NSString *aid=item[@"id"];
-    if(AnimCached(p,aid)){AnimTouch(p,aid);
-        if(done)done(YES,[NSString stringWithFormat:@"已用本地缓存（本项目共缓存 %lu/3 个）",(unsigned long)AnimLRU(p).count]);return;}
-    NSString *urlStr=SafeString(item[@"url"]);
-    if(!urlStr.length){
-        // 哈希仙人：页面 JS 拼接素材地址，静态扫描扫不到。候选目录逐个探活：
-        // Range 取头部验 PNG 签名+acTL（APNG 标志），命中才下全文件，不盲猜。
-        NSString *file=SafeString(item[@"file"]);
-        AnimDiscoverAssets(p,^(NSArray<NSString*>*urls){
-            NSString *hit=nil;
-            for(NSString *u in urls)if(file.length&&[u containsString:file]){hit=u;break;}
-            if(hit){NSMutableDictionary *m=[item mutableCopy]; m[@"url"]=hit; DownloadAnim(p,m,progress,done); return;}
-            NSArray *bases=@[@"https://hash-sage-art.pages.dev/progress/assets/",
-                @"https://hash-sage-art.pages.dev/progress/",
-                @"https://hash-sage-art.pages.dev/progress/anim/",
-                @"https://hash-sage-art.pages.dev/progress/animations/",
-                @"https://hash-sage-art.pages.dev/progress/apng/",
-                @"https://hash-sage-art.pages.dev/progress/media/",
-                @"https://hash-sage-art.pages.dev/assets/",
-                @"https://hash-sage-art.pages.dev/anim/",
-                @"https://hash-sage-art.pages.dev/"];
-            __block void (^probe)(NSUInteger);
-            probe=^(NSUInteger i){
-                if(i>=bases.count){if(done)done(NO,@"未在项目页找到该动画文件，站点可能已改版");return;}
-                NSString *cand=[bases[i] stringByAppendingString:file];
-                NSMutableURLRequest *rq=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:cand]];
-                rq.timeoutInterval=15; [rq setValue:@"bytes=0-4095" forHTTPHeaderField:@"Range"];
-                [[NSURLSession.sharedSession dataTaskWithRequest:rq completionHandler:^(NSData *d,NSURLResponse *r,NSError *e){
-                    NSInteger code=[r isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)r).statusCode:0;
-                    BOOL png=d.length>8&&!memcmp(d.bytes,"\x89PNG\r\n\x1a\n",8);
-                    BOOL actl=png&&[d rangeOfData:[@"acTL" dataUsingEncoding:NSASCIIStringEncoding]
-                        options:0 range:NSMakeRange(0,MIN(d.length,(NSUInteger)4096))].location!=NSNotFound;
-                    LCUC_LOG(@"anim probe %@ code=%ld png=%d actl=%d",cand,(long)code,png,actl);
-                    if((code==200||code==206)&&actl){
-                        NSMutableDictionary *m=[item mutableCopy]; m[@"url"]=cand; DownloadAnim(p,m,progress,done);
-                    }else probe(i+1);
-                }] resume];
-            };
-            probe(0);
-        });
-        return;
-    }
-    NSURL *url=[NSURL URLWithString:urlStr];
-    if(!url){if(done)done(NO,@"动画地址无效");return;}
-    NSURLSessionConfiguration *cfg=[NSURLSessionConfiguration ephemeralSessionConfiguration];
-    cfg.timeoutIntervalForRequest=60; cfg.timeoutIntervalForResource=300;
-    NSURLSession *ses=[NSURLSession sessionWithConfiguration:cfg];
-    __block NSURLSessionDownloadTask *dtask=nil; __block NSTimer *obs=nil;
-    dtask=[ses downloadTaskWithURL:url completionHandler:^(NSURL *loc,NSURLResponse *resp,NSError *err){
-        BOOL ok=NO; NSString *msg=nil;
-        @try{
-            NSInteger code=[resp isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)resp).statusCode:0;
-            NSDictionary *attrs=loc?[NSFileManager.defaultManager attributesOfItemAtPath:loc.path error:nil]:nil;
-            unsigned long long size=[attrs[NSFileSize] unsignedLongLongValue];
-            if(err)msg=err.localizedDescription;
-            else if(code>=400)msg=[NSString stringWithFormat:@"HTTP %ld",(long)code];
-            else if(!loc||size<1024)msg=@"下载内容异常";
-            else if(size>45*1024*1024)msg=@"动画超过 45MB，已放弃";
-            else{
-                NSData *head=[NSData dataWithContentsOfFile:loc.path options:NSDataReadingMappedIfSafe error:nil];
-                CGImageSourceRef src=head.length?CGImageSourceCreateWithData((__bridge CFDataRef)head,NULL):NULL;
-                size_t frames=src?CGImageSourceGetCount(src):0;
-                if(src)CFRelease(src);
-                if(frames<2){ // 透明 HEVC MP4（鲸鱼动画）：临时文件无扩展名，
-                    // AVFoundation 可能认不出，先验 ftyp 魔数，再带扩展名副本读时长
-                    const uint8_t *hb=head.bytes;
-                    BOOL ftyp=head.length>12&&!memcmp(hb+4,"ftyp",4);
-                    if(ftyp){
-                        NSString *tmp=[loc.path stringByAppendingPathExtension:@"mp4"];
-                        [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
-                        [NSFileManager.defaultManager copyItemAtPath:loc.path toPath:tmp error:nil];
-                        AVURLAsset *asset=[AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:tmp] options:nil];
-                        double dur=CMTimeGetSeconds(asset.duration);
-                        [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
-                        frames=dur>0.2?(size_t)(dur*24):121; // ftyp 命中即原生 mp4，时长读不到按动画站典型帧数
-                    }
-                }
-                if(frames<2)msg=@"下载内容不是原生动画";
-                else{
-                    NSString *dst=AnimFilePath(p,aid);
-                    [NSFileManager.defaultManager removeItemAtPath:dst error:nil];
-                    ok=dst&&[NSFileManager.defaultManager moveItemAtPath:loc.path toPath:dst error:nil];
-                    if(ok){AnimTouch(p,aid);
-                        msg=[NSString stringWithFormat:@"已下载缓存 %.1f MB · %lu 帧（本项目 %lu/3 个，最旧自动覆盖）",
-                            size/1048576.0,(unsigned long)frames,(unsigned long)AnimLRU(p).count];}
-                    else msg=@"缓存写入失败";
-                }
-            }
-        }@catch(NSException *e){msg=e.reason?:@"下载异常";}
-        [obs invalidate]; obs=nil;
-        LCUC_LOG(@"anim download %@:%@ ok=%d %@",AnimProjectKey(p),aid,ok,msg?:@"-");
-        if(done)dispatch_async(dispatch_get_main_queue(),^{done(ok,msg);});
-        [ses finishTasksAndInvalidate];
-    }];
-    if(progress){
-        progress(0,0,0);
-        obs=[NSTimer scheduledTimerWithTimeInterval:0.15 repeats:YES block:^(NSTimer *t){
-            NSProgress *prog=dtask.progress;
-            dispatch_async(dispatch_get_main_queue(),^{progress(prog.fractionCompleted,prog.completedUnitCount,prog.totalUnitCount);});
-        }];
-    }
-    [dtask resume];
-}
-// 清单：哈希仙人内置（标题/海报/文件名实查自站点）；鲸鱼动画运行时拉站点清单解析，
-// 选哪个才下载哪个。直链不写死：下载前从项目页/脚本里按文件名定位当前素材地址，防站点改版失效。
-static NSArray<NSDictionary*> *AnimCatalog(NSInteger project){
-    if(project==1){
-        NSString *posterBase=@"https://hash-sage-art.pages.dev/progress/posters/";
-        NSArray *defs=@[
-          @[@"idle",@"静立待机",@"71帧·7.5秒·4.1MB"],@[@"idle-cloud-play",@"指尖戏云",@"66帧·5.4秒·4.9MB"],
-          @[@"thinking",@"掐诀推演",@"185帧·15.4秒·12.2MB"],@[@"working",@"执笔制符",@"60帧·5秒·3.7MB"],
-          @[@"juggling",@"御剑·哈希符文",@"61帧·5秒·8.7MB"],@[@"busy",@"纸灵协作",@"120帧·10秒·7.5MB"],
-          @[@"attention",@"完成收功",@"61帧·5.1秒·5.3MB"],@[@"notification",@"小铃轻唤",@"60帧·5秒·3.7MB"],
-          @[@"error",@"怎么又炸了",@"41帧·3.4秒·3.1MB"],@[@"sweeping",@"拂尘引纸",@"48帧·4秒·3.5MB"],
-          @[@"carrying",@"牵云运匣",@"48帧·4秒·4.1MB"],@[@"yawning",@"哈欠入盹",@"61帧·5秒·3.4MB"],
-          @[@"dozing",@"托腮轻盹",@"61帧·5秒·3.3MB"],@[@"collapsing",@"云来安睡",@"73帧·6秒·5.1MB"],
-          @[@"dnd-sleep",@"直接安睡",@"49帧·4秒·3.4MB"],@[@"sleeping",@"云上代码梦",@"453帧·37.8秒·37MB"],
-          @[@"waking",@"伸懒腰醒来",@"65帧·5.4秒·5MB"],@[@"roam",@"乘云而行",@"60帧·5秒·4.9MB"],
-          @[@"roam-left",@"乘云而行·左",@"60帧·5秒·4.9MB"],@[@"react-drag",@"张手轻摆",@"67帧·5.6秒·4.1MB"],
-          @[@"react-surprise",@"小小吃惊",@"57帧·4.6秒·3.4MB"],@[@"react-annoyed",@"有点嫌弃",@"50帧·4秒·2.9MB"],
-          @[@"mini-idle",@"贴边呼吸",@"48帧·4秒·4.8MB"],@[@"mini-enter",@"从右侧走入",@"25帧·2秒·2.2MB"],
-          @[@"mini-peek",@"探出与呼吸",@"118帧·9.7秒·11.9MB"],@[@"mini-working",@"挥符验印",@"48帧·4秒·4.9MB"],
-          @[@"mini-working-left",@"挥符验印·左",@"48帧·4秒·4.9MB"],@[@"mini-happy",@"竖卷收功",@"40帧·3.3秒·4.1MB"],
-          @[@"mini-happy-left",@"竖卷收功·左",@"40帧·3.3秒·4.1MB"],@[@"mini-alert",@"摇铃金纹",@"48帧·4秒·5MB"],
-          @[@"mini-enter-sleep",@"闭眼梦游",@"49帧·4秒·4.1MB"],@[@"mini-sleep",@"贴墙安眠",@"48帧·4秒·4.8MB"],
-        ];
-        NSMutableArray *out=[NSMutableArray array];
-        for(NSArray *d in defs){
-            NSString *file=[NSString stringWithFormat:@"hash-sage-%@.apng",d[0]];
-            NSString *posterId=[d[0] stringByReplacingOccurrencesOfString:@"-left" withString:@""];
-            [out addObject:@{@"id":d[0],@"title":d[1],@"meta":d[2],@"file":file,
-                @"url":[@"https://hash-sage-art.pages.dev/progress/assets/" stringByAppendingString:file], // 实测直链，其余路径是 SPA 兜底 HTML
-                @"poster":[posterBase stringByAppendingFormat:@"hash-sage-%@.webp",posterId]}];
-        }
-        return out;
-    }
-    return @[]; // 鲸鱼娘：运行时拉动画站清单（见 AnimFetchCatalog）
-}
-static NSMutableDictionary<NSNumber*,NSArray<NSString*>*> *gAnimAssetURLs;
-static void AnimDiscoverAssets(NSInteger p,void(^done)(NSArray<NSString*>*urls)){
-    if(!gAnimAssetURLs)gAnimAssetURLs=[NSMutableDictionary dictionary];
-    NSArray *hit=gAnimAssetURLs[@(p)];
-    if(hit.count){done(hit);return;}
-    NSString *page=p==1?@"https://hash-sage-art.pages.dev/progress/":@"https://whale.clawdondesk.com/";
-    NSURL *base=[NSURL URLWithString:page];
-    NSMutableArray<NSString*> *found=[NSMutableArray array];
-    void (^scan)(NSString*)=^(NSString *text){
-        if(!text.length)return;
-        NSRegularExpression *re=[NSRegularExpression regularExpressionWithPattern:
-            @"[\"'\\(]([^\"'\\s\\)]+\\.(?:apng|webp|gif|mp4|mov)(?:\\?[^\"'\\s\\)]*)?)[\"'\\)]"
-            options:NSRegularExpressionCaseInsensitive error:nil];
-        for(NSTextCheckingResult *m in [re matchesInString:text options:0 range:NSMakeRange(0,text.length)]){
-            NSString *rel=[text substringWithRange:[m rangeAtIndex:1]];
-            NSURL *u=[NSURL URLWithString:([rel containsString:@"/"]||[rel hasPrefix:@"http"])?rel:[@"media/" stringByAppendingString:rel] relativeToURL:base];
-            if(u&&![found containsObject:u.absoluteString])[found addObject:u.absoluteString];
-        }
-    };
-    [[NSURLSession.sharedSession dataTaskWithURL:base completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
-        NSString *html=data.length?[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]:nil;
-        scan(html);
-        // 再扫页面引用的 JS（鲸鱼娘 clips 清单在脚本里）
-        NSMutableArray<NSURL*> *scripts=[NSMutableArray array];
-        if(html.length){
-            NSRegularExpression *re=[NSRegularExpression regularExpressionWithPattern:
-                @"(?:src|href)=[\"']([^\"']+\.(?:js|json)(?:\?[^\"']*)?)[\"']" options:0 error:nil];
-            for(NSTextCheckingResult *m in [re matchesInString:html options:0 range:NSMakeRange(0,html.length)]){
-                NSURL *u=[NSURL URLWithString:[html substringWithRange:[m rangeAtIndex:1]] relativeToURL:base];
-                if(u&&scripts.count<16)[scripts addObject:u];
-            }
-        }
-        if(!scripts.count){
-            dispatch_async(dispatch_get_main_queue(),^{gAnimAssetURLs[@(p)]=[found copy];done([found copy]);});
-            return;
-        }
-        dispatch_group_t grp=dispatch_group_create();
-        for(NSURL *u in scripts){
-            dispatch_group_enter(grp);
-            [[NSURLSession.sharedSession dataTaskWithURL:u completionHandler:^(NSData *d,NSURLResponse *r,NSError *e){
-                NSString *txt=d.length?[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding]:nil;
-                @synchronized(found){scan(txt);}
-                if(txt.length){ // 二级清单 clips/manifest 继续扫，全部动画都列出
-                    NSRegularExpression *re2=[NSRegularExpression regularExpressionWithPattern:
-                        @"[\"']([^\"']*(?:clips|manifest|catalog|animations?|data)[^\"']*\.(?:js|json)(?:\?[^\"']*)?)[\"']"
-                        options:NSRegularExpressionCaseInsensitive error:nil];
-                    for(NSTextCheckingResult *m in [re2 matchesInString:txt options:0 range:NSMakeRange(0,txt.length)]){
-                        NSURL *u2=[NSURL URLWithString:[txt substringWithRange:[m rangeAtIndex:1]] relativeToURL:base];
-                        if(!u2)continue;
-                        dispatch_group_enter(grp);
-                        [[NSURLSession.sharedSession dataTaskWithURL:u2 completionHandler:^(NSData *d2,NSURLResponse *r2,NSError *e2){
-                            @synchronized(found){scan(d2.length?[[NSString alloc] initWithData:d2 encoding:NSUTF8StringEncoding]:nil);}
-                            dispatch_group_leave(grp);
-                        }] resume];
-                    }
-                }
-                dispatch_group_leave(grp);
-            }] resume];
-        }
-        dispatch_group_notify(grp,dispatch_get_main_queue(),^{
-            gAnimAssetURLs[@(p)]=[found copy]; done([found copy]);});
-    }] resume];
-}
-static NSString *AnimTitleForFile(NSString *file){
-    NSDictionary *known=@{@"idle":@"待机发呆",@"working":@"认真敲键盘",@"conductor":@"指挥乐队",
-        @"done":@"完成举对勾",@"drag":@"拖拽挣扎",@"error":@"报错小剧场",@"mini-peek":@"迷你探头",
-        @"thinking":@"思考",@"reading":@"读书",@"eating":@"干饭",@"rice":@"捧饭",@"sleep":@"睡觉",
-        @"sleeping":@"安睡",@"mini-idle":@"迷你待机",@"mini-sleep":@"迷你睡觉",@"alert":@"提醒",
-        @"notification":@"举单提醒",@"happy":@"开心",@"wave":@"挥手"};
-    NSString *stem=file.lastPathComponent.stringByDeletingPathExtension;
-    // 去掉尺寸/哈希后缀：idle-480.43339af0 -> idle
-    stem=[[stem componentsSeparatedByString:@"."] firstObject];
-    stem=[stem stringByReplacingOccurrencesOfString:@"-480" withString:@""];
-    stem=[stem stringByReplacingOccurrencesOfString:@"-960" withString:@""];
-    stem=[stem stringByReplacingOccurrencesOfString:@"whale-chan-" withString:@""];
-    stem=[stem stringByReplacingOccurrencesOfString:@"whalechan-" withString:@""];
-    return known[stem]?:stem;
-}
-static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*items)){
-    if(p==1){done(AnimCatalog(1));return;}
-    // 鲸鱼动画：拉 clips.js 解析全部 29 段（中文名映射，480档mp4+poster）
-    NSURL *u=[NSURL URLWithString:@"https://whale.clawdondesk.com/clips.js"];
-    [[NSURLSession.sharedSession dataTaskWithURL:u completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
-        NSMutableArray *out=[NSMutableArray array];
-        @try{
-            NSString *txt=data.length?[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]:nil;
-            NSRange brace=[txt rangeOfString:@"{"];
-            if(brace.location!=NSNotFound){
-                NSString *json=[txt substringFromIndex:brace.location];
-                while([json hasSuffix:@";"]||[json hasSuffix:@"\n"]||[json hasSuffix:@" "])
-                    json=[json substringToIndex:json.length-1];
-                id root=[NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-                NSDictionary *clips=SafeDict(SafeDict(root)[@"clips"]);
-                if(!clips.count)clips=SafeDict(root);
-                NSDictionary *names=@{@"idle":@"陪你发一会儿呆",@"working":@"今天也在努力呀",@"thinking":@"认真想一想",
-                    @"rice":@"发现电饭煲啦",@"tail":@"把尾巴擦得亮晶晶",@"rain":@"撑着小伞去踩水",
-                    @"pool":@"泡在泳池里偷个懒",@"conductor":@"大家一起来合奏",@"bus":@"搭上鲸鱼巴士去兜风",
-                    @"done":@"任务完成啦！",@"drag":@"被拎起来也要晃一晃",@"notify":@"有件事要你确认哦",
-                    @"poke":@"戳我干嘛，哼！",@"error":@"报错也要被接住",@"sleep-idle-to-dozing":@"慢慢钻进纸箱里",
-                    @"sleep-dozing-loop":@"在纸箱里轻轻呼吸",@"sleep-dozing-to-cloud":@"从纸箱飘进云朵",
-                    @"sleep-idle-to-cloud":@"乘着云朵进入深睡",@"sleep-cloud-loop":@"睡在软绵绵的云上",
-                    @"sleep-cloud-to-idle":@"睡饱啦，回来陪你",@"mini-enter":@"从屏幕边探出头来",
-                    @"mini-idle":@"趴在屏幕边陪着你",@"mini-peek":@"撑起身子看看你",@"mini-alert":@"叮！有事找你",
-                    @"mini-happy":@"砰！做完啦",@"mini-working":@"认真干饭中",@"mini-sleep-enter":@"闭着眼也来陪你",
-                    @"mini-sleep-idle":@"趴在屏幕边睡着了",@"mini-sleep-peek":@"睡着也撑起身子"};
-                NSArray *order=@[@"idle",@"working",@"thinking",@"rice",@"tail",@"rain",@"pool",@"conductor",@"bus",
-                    @"done",@"drag",@"notify",@"poke",@"error",@"sleep-idle-to-dozing",@"sleep-dozing-loop",
-                    @"sleep-dozing-to-cloud",@"sleep-idle-to-cloud",@"sleep-cloud-loop",@"sleep-cloud-to-idle",
-                    @"mini-enter",@"mini-idle",@"mini-peek",@"mini-alert",@"mini-happy",@"mini-working",
-                    @"mini-sleep-enter",@"mini-sleep-idle",@"mini-sleep-peek"];
-                NSMutableArray *keys=[order mutableCopy];
-                for(NSString *k in clips.allKeys)if(![keys containsObject:k])[keys addObject:k];
-                for(NSString *key in keys){
-                    NSDictionary *c=SafeDict(clips[key]); if(!c.count)continue;
-                    NSDictionary *tier=SafeDict(SafeDict(c[@"tiers"])[@"480"]);
-                    NSDictionary *mp4=SafeDict(tier[@"mp4"]);
-                    NSString *file=SafeString(mp4[@"file"]);
-                    if(!file.length)continue;
-                    NSDictionary *poster=SafeDict(SafeDict(c[@"poster"])[@"480"]);
-                    NSString *pf=SafeString(poster[@"file"]);
-                    double dur=[c[@"durationMs"] doubleValue]/1000.0;
-                    double mb=[mp4[@"bytes"] doubleValue]/1048576.0;
-                    [out addObject:@{@"id":key,@"title":names[key]?:key,
-                        @"meta":[NSString stringWithFormat:@"%@帧·%.1f秒·%.1fMB",c[@"count"]?:@"",dur,mb],
-                        @"file":file,
-                        @"url":[@"https://whale.clawdondesk.com/media/" stringByAppendingString:file],
-                        @"poster":pf.length?[@"https://whale.clawdondesk.com/media/" stringByAppendingString:pf]:@""}];
-                }
-            }
-        }@catch(NSException *e){LCUC_LOG(@"whale clips parse %@",e);}
-        LCUC_LOG(@"whale anim catalog %lu items (clips.js)",(unsigned long)out.count);
-        if(out.count){dispatch_async(dispatch_get_main_queue(),^{done([out copy]);});return;}
-        // 兜底：站点素材扫描
-        AnimDiscoverAssets(0,^(NSArray<NSString*>*urls){
-            NSMutableArray *fb=[NSMutableArray array]; NSMutableSet *seen=[NSMutableSet set];
-            for(NSString *url in urls){
-                NSString *file=url.lastPathComponent, *low=file.lowercaseString;
-                if([low hasPrefix:@"hero-"]||[low hasPrefix:@"dmaster"]||[low containsString:@"-poster-"])continue;
-                NSString *stem=[[file.stringByDeletingPathExtension componentsSeparatedByString:@"."] firstObject];
-                stem=[stem stringByReplacingOccurrencesOfString:@"-480" withString:@""];
-                if([seen containsObject:stem])continue; [seen addObject:stem];
-                [fb addObject:@{@"id":stem,@"title":AnimTitleForFile(file),@"meta":file.pathExtension.uppercaseString,
-                    @"file":file,@"url":url,@"poster":@""}];
-            }
-            done([fb copy]);
-        });
-    }] resume];
-}
-@interface LCUCAnimGalleryVC ()
-@property NSArray<NSDictionary*> *items;
-@property NSCache *thumbCache;
-@property NSMutableDictionary *thumbTasks;
-@property UIActivityIndicatorView *spinner;
-@property UILabel *statusLabel;
-@property UIProgressView *dlProgress;
-@property BOOL selecting;
-@end
-@implementation LCUCAnimGalleryVC
-- (instancetype)init{
-    UICollectionViewFlowLayout *fl=[UICollectionViewFlowLayout new];
-    fl.minimumInteritemSpacing=10; fl.minimumLineSpacing=10;
-    fl.sectionInset=UIEdgeInsetsMake(12,12,12,12);
-    return [super initWithCollectionViewLayout:fl];
-}
-- (void)viewDidLoad{
-    [super viewDidLoad];
-    BOOL hash=self.project==1;
-    self.title=hash?@"哈希仙人动画":@"鲸鱼动画";
-    self.navigationItem.prompt=hash?@"选哪个下哪个（最多缓存3个）· 哈希仙人 © 鹿鹿"
-                                   :@"选哪个下哪个（最多缓存3个）· 鲸鱼娘 © 鹿鹿 CC BY-NC-SA";
-    self.collectionView.backgroundColor=UIColor.systemGroupedBackgroundColor;
-    [self.collectionView registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"anim"];
-    self.thumbCache=[NSCache new]; self.thumbCache.countLimit=80;
-    self.thumbTasks=[NSMutableDictionary dictionary];
-    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"清理缓存"
-        style:UIBarButtonItemStylePlain target:self action:@selector(clearCache)];
-    self.spinner=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-    self.spinner.translatesAutoresizingMaskIntoConstraints=NO;
-    [self.view addSubview:self.spinner];
-    self.statusLabel=[UILabel new]; self.statusLabel.translatesAutoresizingMaskIntoConstraints=NO;
-    self.statusLabel.font=[UIFont systemFontOfSize:12]; self.statusLabel.textColor=UIColor.secondaryLabelColor;
-    self.statusLabel.textAlignment=NSTextAlignmentCenter; self.statusLabel.numberOfLines=1;
-    self.statusLabel.adjustsFontSizeToFitWidth=YES; self.statusLabel.minimumScaleFactor=0.8;
-    self.statusLabel.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
-    [self.view addSubview:self.statusLabel];
-    self.dlProgress=[[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-    self.dlProgress.translatesAutoresizingMaskIntoConstraints=NO;
-    self.dlProgress.hidden=YES; self.dlProgress.progress=0;
-    [self.view addSubview:self.dlProgress];
-    self.collectionView.contentInset=UIEdgeInsetsMake(0,0,44,0);
-    [NSLayoutConstraint activateConstraints:@[
-        [self.spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [self.spinner.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:-30],
-        [self.statusLabel.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [self.statusLabel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.statusLabel.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
-        [self.statusLabel.heightAnchor constraintEqualToConstant:32],
-        [self.dlProgress.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
-        [self.dlProgress.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
-        [self.dlProgress.bottomAnchor constraintEqualToAnchor:self.statusLabel.topAnchor constant:-6],
-        [self.dlProgress.heightAnchor constraintEqualToConstant:4]]];
-    [self refreshStatus];
-}
-- (void)refreshStatus{
-    if(!self.items.count){
-        self.statusLabel.text=@"正在拉取动画清单…";
-        __weak typeof(self) weakSelf=self;
-        AnimFetchCatalog(self.project,^(NSArray<NSDictionary*>*items){
-            __strong typeof(weakSelf) self=weakSelf; if(!self)return;
-            self.items=items; [self refreshStatus];});
-    }
-    unsigned long long totalSz=WhaleDirSize(AnimCacheDir(self.project));
-    NSString *themesSubdir=[AnimCacheDir(self.project) stringByAppendingPathComponent:@"themes"];
-    unsigned long long themeSz=[NSFileManager.defaultManager fileExistsAtPath:themesSubdir]?WhaleDirSize(themesSubdir):0;
-    unsigned long long sz=(totalSz>themeSz)?(totalSz-themeSz):0;
-    self.statusLabel.text=self.items.count
-        ?[NSString stringWithFormat:@"共 %lu 个动画 · 已缓存 %lu/3 个 · %.1f MB（选哪个下哪个，超3个自动覆盖最旧）",
-            (unsigned long)self.items.count,(unsigned long)AnimLRU(self.project).count,sz/1048576.0]
-        :@"清单拉取失败，检查网络后重进";
-    [self.collectionView reloadData];
-}
-- (CGSize)collectionView:(UICollectionView*)cv layout:(UICollectionViewLayout*)l
-    sizeForItemAtIndexPath:(NSIndexPath*)ip{
-    CGFloat w=floor((cv.bounds.size.width-24-20)/3.0);
-    return CGSizeMake(w,w+34);
-}
-- (NSInteger)collectionView:(UICollectionView*)cv numberOfItemsInSection:(NSInteger)s{return self.items.count;}
-- (UICollectionViewCell*)collectionView:(UICollectionView*)cv cellForItemAtIndexPath:(NSIndexPath*)ip{
-    UICollectionViewCell *c=[cv dequeueReusableCellWithReuseIdentifier:@"anim" forIndexPath:ip];
-    NSDictionary *item=self.items[ip.row];
-    NSString *aid=item[@"id"];
-    objc_setAssociatedObject(c,@"lcucAnimId",aid,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    UIImageView *iv=[c.contentView viewWithTag:41];
-    UILabel *lb=[c.contentView viewWithTag:42];
-    UILabel *ck=[c.contentView viewWithTag:43];
-    if(!iv){
-        c.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
-        c.layer.cornerRadius=12; c.clipsToBounds=YES;
-        iv=[UIImageView new]; iv.tag=41; iv.contentMode=UIViewContentModeScaleAspectFit;
-        iv.clipsToBounds=YES; iv.translatesAutoresizingMaskIntoConstraints=NO;
-        lb=[UILabel new]; lb.tag=42; lb.font=[UIFont systemFontOfSize:10];
-        lb.textColor=UIColor.secondaryLabelColor; lb.textAlignment=NSTextAlignmentCenter;
-        lb.numberOfLines=2; lb.translatesAutoresizingMaskIntoConstraints=NO;
-        ck=[UILabel new]; ck.tag=43; ck.font=[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
-        ck.textColor=UIColor.whiteColor; ck.backgroundColor=[UIColor.systemBlueColor colorWithAlphaComponent:0.9];
-        ck.textAlignment=NSTextAlignmentCenter; ck.layer.cornerRadius=9; ck.clipsToBounds=YES;
-        ck.translatesAutoresizingMaskIntoConstraints=NO;
-        [c.contentView addSubview:iv]; [c.contentView addSubview:lb]; [c.contentView addSubview:ck];
-        [NSLayoutConstraint activateConstraints:@[
-            [iv.leadingAnchor constraintEqualToAnchor:c.contentView.leadingAnchor],
-            [iv.trailingAnchor constraintEqualToAnchor:c.contentView.trailingAnchor],
-            [iv.topAnchor constraintEqualToAnchor:c.contentView.topAnchor],
-            [iv.bottomAnchor constraintEqualToAnchor:lb.topAnchor],
-            [lb.leadingAnchor constraintEqualToAnchor:c.contentView.leadingAnchor constant:4],
-            [lb.trailingAnchor constraintEqualToAnchor:c.contentView.trailingAnchor constant:-4],
-            [lb.bottomAnchor constraintEqualToAnchor:c.contentView.bottomAnchor],
-            [lb.heightAnchor constraintEqualToConstant:34],
-            [ck.topAnchor constraintEqualToAnchor:c.contentView.topAnchor constant:6],
-            [ck.trailingAnchor constraintEqualToAnchor:c.contentView.trailingAnchor constant:-6],
-            [ck.widthAnchor constraintEqualToConstant:52],
-            [ck.heightAnchor constraintEqualToConstant:18]]];
-    }
-    NSString *meta=SafeString(item[@"meta"]);
-    lb.text=meta.length?[NSString stringWithFormat:@"%@\n%@",item[@"title"],meta]:item[@"title"];
-    NSString *sel=SafeString([UD() objectForKey:kAnimSelected]);
-    BOOL mine=[sel isEqualToString:[NSString stringWithFormat:@"%@:%@",AnimProjectKey(self.project),aid]];
-    ck.text=mine?@"✓ 已选":(AnimCached(self.project,aid)?@"已缓存":@"点下载");
-    ck.hidden=NO;
-    iv.image=[self.thumbCache objectForKey:aid];
-    if(!iv.image)[self loadThumb:item cell:c];
-    return c;
-}
-- (void)loadThumb:(NSDictionary*)item cell:(UICollectionViewCell*)cell{
-    NSString *aid=item[@"id"], *raw=SafeString(item[@"poster"]);
-    if(!raw.length||self.thumbTasks[aid])return;
-    __weak typeof(self) weakSelf=self;
-    NSURLSessionDataTask *task=[NSURLSession.sharedSession dataTaskWithURL:[NSURL URLWithString:raw]
-        completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
-        UIImage *img=(!err&&data.length)?DownscaledImage(data,240):nil;
-        dispatch_async(dispatch_get_main_queue(),^{
-            __strong typeof(weakSelf) self=weakSelf; if(!self)return;
-            [self.thumbTasks removeObjectForKey:aid];
-            if(!img)return;
-            [self.thumbCache setObject:img forKey:aid];
-            for(UICollectionViewCell *vis in self.collectionView.visibleCells)
-                if([objc_getAssociatedObject(vis,@"lcucAnimId") isEqualToString:aid])
-                    ((UIImageView*)[vis.contentView viewWithTag:41]).image=img;
-        });
-    }];
-    self.thumbTasks[aid]=task; [task resume];
-}
-- (void)collectionView:(UICollectionView*)cv didEndDisplayingCell:(UICollectionViewCell*)cell
-    forItemAtIndexPath:(NSIndexPath*)ip{
-    NSString *aid=objc_getAssociatedObject(cell,@"lcucAnimId");
-    NSURLSessionDataTask *t=aid?self.thumbTasks[aid]:nil;
-    if(t){[t cancel]; [self.thumbTasks removeObjectForKey:aid];}
-}
-- (void)collectionView:(UICollectionView*)cv didSelectItemAtIndexPath:(NSIndexPath*)ip{
-    if(self.selecting)return;
-    NSDictionary *item=self.items[ip.row];
-    self.selecting=YES; [self.spinner startAnimating];
-    self.dlProgress.hidden=NO; self.dlProgress.progress=0;
-    self.statusLabel.text=[NSString stringWithFormat:@"正在下载 %@ … 0%%",item[@"title"]];
-    __weak typeof(self) weakSelf=self;
-    DownloadAnim(self.project,item,^(double frac,long long dn,long long tot){
-        __strong typeof(weakSelf) self=weakSelf; if(!self||!self.selecting)return;
-        self.dlProgress.hidden=NO;
-        if(tot>0){self.dlProgress.progress=(float)frac;
-            self.statusLabel.text=[NSString stringWithFormat:@"正在下载 %@ … %.1f/%.1f MB（%d%%）",
-                item[@"title"],dn/1048576.0,tot/1048576.0,(int)(frac*100)];}
-        else self.statusLabel.text=[NSString stringWithFormat:@"正在下载 %@ … %.1f MB",
-            item[@"title"],dn/1048576.0];
-    },^(BOOL ok,NSString *msg){
-        __strong typeof(weakSelf) self=weakSelf; if(!self)return;
-        self.selecting=NO; [self.spinner stopAnimating];
-        self.dlProgress.progress=ok?1:0; self.dlProgress.hidden=YES;
-        [self refreshStatus];
-        if(ok){
-            [UD() setObject:[NSString stringWithFormat:@"%@:%@",AnimProjectKey(self.project),item[@"id"]] forKey:kAnimSelected];
-            [UD() setObject:item[@"title"] forKey:kAnimSelectedTitle];
-            [UD() setObject:@"clip" forKey:kLCUCStyle8Mode]; // 显式切回在线单片模式
-            [UD() setInteger:8 forKey:kFloatStyle];
-            [UD() synchronize];
-            gAnimFrames=nil; gAnimFramesKey=nil;
-            [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
-            [self.collectionView reloadData];
-            UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"桌面宠物已生效"
-                message:[NSString stringWithFormat:@"%@\n%@",item[@"title"],msg?:@""]
-                preferredStyle:UIAlertControllerStyleAlert];
-            [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
-                [self.navigationController popViewControllerAnimated:YES];}]];
-            [self presentViewController:ac animated:YES completion:nil];
-        }else{
-            UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"下载失败"
-                message:[NSString stringWithFormat:@"%@\n%@",item[@"title"],msg?:@"请检查网络后重试"]
-                preferredStyle:UIAlertControllerStyleAlert];
-            [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
-            [self presentViewController:ac animated:YES completion:nil];
-        }
-    });
-}
-- (void)clearCache{
-    unsigned long long totalSz=WhaleDirSize(AnimCacheDir(self.project));
-    NSString *themesSubdir=[AnimCacheDir(self.project) stringByAppendingPathComponent:@"themes"];
-    unsigned long long themeSz=[NSFileManager.defaultManager fileExistsAtPath:themesSubdir]?WhaleDirSize(themesSubdir):0;
-    unsigned long long size=(totalSz>themeSz)?(totalSz-themeSz):0;
-    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"清理本项目单片动画缓存"
-        message:[NSString stringWithFormat:@"当前单片缓存 %.1f MB，清理后需重新下载（不影响完整主题包）。",size/1048576.0]
-        preferredStyle:UIAlertControllerStyleAlert];
-    [ac addAction:[UIAlertAction actionWithTitle:@"清理" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
-        NSString *dir=AnimCacheDir(self.project);
-        if(dir){
-            for(NSString *entry in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil]?:@[]){
-                if([entry isEqualToString:@"themes"])continue; // 隔离保护完整主题目录
-                [NSFileManager.defaultManager removeItemAtPath:[dir stringByAppendingPathComponent:entry] error:nil];
-            }
-        }
-        [UD() removeObjectForKey:[@"LCUC.animLRU." stringByAppendingString:AnimProjectKey(self.project)]];
-        NSString *sel=SafeString([UD() objectForKey:kAnimSelected]);
-        if([sel hasPrefix:[AnimProjectKey(self.project) stringByAppendingString:@":"]]){
-            [UD() removeObjectForKey:kAnimSelected]; [UD() removeObjectForKey:kAnimSelectedTitle];
-            if(FloatStyle()==8&&!LCUCSelectedPermittedThemeId().length)[UD() setInteger:9 forKey:kFloatStyle];
-            gAnimFrames=nil; gAnimFramesKey=nil;
-        }
-        [UD() synchronize];
-        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
-        [self refreshStatus];
-    }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:ac animated:YES completion:nil];
-}
-@end
-static UIImage *PredecodedFrame(CGImageRef cg){
-    // 逐帧预解码成位图缓存，播放时零解码，不闪不卡
-    size_t w=CGImageGetWidth(cg),h=CGImageGetHeight(cg);
-    CGContextRef c=CGBitmapContextCreate(NULL,w,h,8,0,CGColorSpaceCreateDeviceRGB(),
-        (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-    if(!c)return [UIImage imageWithCGImage:cg];
-    CGContextDrawImage(c,CGRectMake(0,0,w,h),cg);
-    CGImageRef dec=CGBitmapContextCreateImage(c); CGContextRelease(c);
-    UIImage *img=dec?[UIImage imageWithCGImage:dec]:[UIImage imageWithCGImage:cg];
-    if(dec)CGImageRelease(dec);
-    return img;
-}
-
 // ---------- 启动 / 触发 ----------
 @interface LCUCFloatButton : UIButton @end
 @implementation LCUCFloatButton
@@ -4224,7 +3056,7 @@ static NSArray<UIImage*> *DoraemonFrames(void){ // 72 帧预绘制缓存复用�
 @end
 static NSDictionary *LCUCFloatPreferences(void){
     NSArray *keys=@[kTriggerType,kTriggerFingers,kFloatStyle,kFloatSize,kFloatAlpha,kFloatDockDelay,
-                    kFloatDockOn,kFloatPos,kFloatCustomURL,kAnimSelected,kLCUCStyle8Mode,kLCUCSelectedThemeId,
+                    kFloatPos,kFloatCustomURL,kLCUCStyle8Mode,kLCUCSelectedThemeId,
                     kLCUCThemeAutoPeek,kLCUCActivityFrequencyKey,kLCUCThemeCacheFolder,kLCUCThemeDirectory,kLCUCThemeFolder];
     NSMutableDictionary *values=[NSMutableDictionary dictionary];
     for(NSString *key in keys)values[key]=[UD() objectForKey:key];
@@ -4253,9 +3085,6 @@ static NSDictionary *LCUCFloatPreferences(void){
     NSDictionary *current=LCUCFloatPreferences();
     if(previous && ![previous isEqual:current]){
         force=YES;
-        if(![previous[kAnimSelected] ?: @"" isEqual:current[kAnimSelected] ?: @""]){
-            gAnimFrames=nil; gAnimFramesKey=nil;
-        }
         for(NSString *key in @[kLCUCThemeCacheFolder,kLCUCThemeDirectory,kLCUCThemeFolder]){
             if([previous[key] ?: @"" isEqual:current[key] ?: @""])continue;
             @synchronized(LCUCThemeCacheStore.class){LCUCThemeStore=nil;}
@@ -4434,7 +3263,7 @@ static NSDictionary *LCUCFloatPreferences(void){
         if(!self.floatDocked||!self.floatPeeking||!self.floatBtn)return; // 已点出/拖出就不缩回
         [UIView animateWithDuration:0.45 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
             self.floatBtn.center=CGPointMake(dockX,[self floatClampY:self.floatBtn.center.y]);
-            self.floatBtn.alpha=FloatDockAlpha() /*靠边透明度严格按滑杆值，旧版55%下限覆盖滑杆致不生效*/;
+            self.floatBtn.alpha=FloatDockAlpha();
         } completion:^(BOOL fin){ self.floatPeeking=NO; [self scheduleFloatPeek]; }];
     });
 }
@@ -4487,21 +3316,7 @@ static NSDictionary *LCUCFloatPreferences(void){
         return; // 状态未变绝不重设帧序列（旧版反复重设=闪烁/从头播）
     }
     self.lastFloatState=stateKey;
-    if(fstyle==8){ // 在线原生动画：选哪个下哪个，逐帧原生播放无限循环
-        NSTimeInterval iv=0; NSArray *fr=AnimFramesCached(&iv);
-        if(fr.count){ if(!self.floatDocked)btn.alpha=1;
-            [self setPetFrames:fr interval:iv>0?iv:0.08 fade:0]; }
-        else{
-            if(!self.petFrames.count){[self ensurePetViews]; self.petFront.image=nil; btn.alpha=0;}
-            __weak typeof(self) ws=self;
-            AnimFramesAsync(^(NSArray<UIImage*>*frames,NSTimeInterval interval){
-                __strong typeof(ws) ss=ws; if(!ss||FloatStyle()!=8||[LCUCThemeRuntimeController shared].isControllingButton)return;
-                ss.lastFloatState=nil;
-                if(frames.count){ if(!ss.floatDocked)ss.floatBtn.alpha=1; [ss refreshFloatState]; }
-                else { ss.floatBtn.alpha=1;
-                       [ss setPetFrames:DoraemonFrames() interval:1.0/24.0 fade:0]; }});
-        }
-    }else if(fstyle==5){ // 自定义静态（无图回退哆啦A梦）
+    if(fstyle==5){
         UIImage *custom=FloatCustomImage();
         if(custom)[self setPetFrames:@[custom] interval:0 fade:0];
         else [self setPetFrames:DoraemonFrames() interval:1.0/24.0 fade:0];
@@ -4544,8 +3359,8 @@ static NSDictionary *LCUCFloatPreferences(void){
     btn.bounds=CGRectMake(0,0,sz,sz);
     if(self.floatDocked){
         if(!self.floatPeeking){btn.center=CGPointMake(self.floatOnLeft?-sz*0.1:w.bounds.size.width+sz*0.1,[self floatClampY:c.y]);
-        btn.alpha=FloatDockAlpha() /*靠边透明度严格按滑杆值，旧版55%下限覆盖滑杆致不生效*/;}
-        if(!FloatDockOn()||FloatDockDelay()<=0){[self undockFloat];return;}
+        btn.alpha=FloatDockAlpha();}
+        if(FloatDockDelay()<=0){[self undockFloat];return;}
     }else{
         btn.center=CGPointMake(MIN(MAX(c.x,sz/2+4),w.bounds.size.width-sz/2-4),[self floatClampY:c.y]);
         btn.alpha=1;
@@ -4573,7 +3388,7 @@ static NSDictionary *LCUCFloatPreferences(void){
     [self.floatDockTimer invalidate]; self.floatDockTimer=nil;
     if([LCUCThemeRuntimeController shared].isControllingButton)return; // 旧靠边计时器不得接管完整主题
     NSTimeInterval delay=FloatDockDelay();
-    if(!FloatDockOn()||delay<=0){ // 开关关/延迟0=永不隐藏
+    if(delay<=0){ // 延迟0=不隐藏
         [self cancelFloatPeek];
         if(self.floatDocked)[self undockFloat];
         return;
@@ -4585,16 +3400,16 @@ static NSDictionary *LCUCFloatPreferences(void){
 }
 - (void)dockFloat{ // 靠边隐藏：留约 40% 可见（旧版 20%+虚化基本找不到），每 5 秒探头
     UIButton *btn=self.floatBtn; UIWindow *w=KeyWindow();
-    if(!btn||!w||self.floatDocked||!FloatDockOn()||FloatDockDelay()<=0)return;
+    if(!btn||!w||self.floatDocked||FloatDockDelay()<=0)return;
     self.floatDocked=YES;
     btn.transform=CGAffineTransformIdentity; // 靠边竖直半侧，不旋转横躺
     CGFloat sz=FloatSize();
     CGFloat x=self.floatOnLeft?-sz*0.1:w.bounds.size.width+sz*0.1; // 可见宽度 = sz*0.4
     [UIView animateWithDuration:0.45 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         btn.center=CGPointMake(x,[self floatClampY:btn.center.y]);
-        btn.alpha=FloatDockAlpha() /*靠边透明度严格按滑杆值，旧版55%下限覆盖滑杆致不生效*/;
+        btn.alpha=FloatDockAlpha();
     } completion:^(BOOL fin){ [self refreshFloatState]; [self scheduleFloatPeek]; }];
-    LCUC_LOG(@"float docked side=%@ visible=40%% alpha=%.2f",self.floatOnLeft?@"left":@"right",FloatDockAlpha() /*靠边透明度严格按滑杆值，旧版55%下限覆盖滑杆致不生效*/);
+    LCUC_LOG(@"float docked side=%@ visible=40%% alpha=%.2f",self.floatOnLeft?@"left":@"right",FloatDockAlpha());
 }
 - (void)undockFloat{ // 点按/拖出恢复完整显示
     UIButton *btn=self.floatBtn; UIWindow *w=KeyWindow();
@@ -4702,6 +3517,7 @@ __attribute__((constructor)) static void LCUCInit(void){
     // ctor 只排队到下一个主 runloop（不再固定延迟 0.35 秒，卡通要立即出现）
     dispatch_async(dispatch_get_main_queue(),^{
       @try{
+        MigrateFloatDockPreference();
         NSTimeInterval _t0=NSDate.date.timeIntervalSince1970;
         // 卡通立即上屏：初始化第一件事就装桌面宠物（首帧同步绘制、动画帧后台补），
         // 不等 hook/缓存/检测。旧版只靠 DidBecomeActive（注册时已错过本次）+6 秒后兜底，
@@ -4731,7 +3547,6 @@ __attribute__((constructor)) static void LCUCInit(void){
         if(gSafeMode)
             LCUC_LOG(@"SAFE MODE: previous launch did not finish init, auto-check/hooks disabled, manual check still available");
         LCUC_LOG(@"loaded %@ safeMode=%d trigger=%ld",LCUC_VERSION,gSafeMode,(long)TriggerType());
-        if(FloatStyle()==8&&!LCUCSelectedPermittedThemeId().length)AnimFramesAsync(nil); // 已选在线动画提前解码，启动不闪其它形象
         // 默认形象=哆啦A梦（未选过形象自动用默认，已选形象保留）
         if(![UD() boolForKey:@"LCUC.v036"]){
             [UD() setBool:YES forKey:@"LCUC.v036"];

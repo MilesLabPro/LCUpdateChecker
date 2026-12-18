@@ -228,6 +228,10 @@ static void TestThemeDirectory(NSString *sandbox, NSData *webp) {
         CHECK(![store selectLocalFolder:relative], "Reject direct selection of %s", relative.UTF8String);
 
     NSArray<NSDictionary *> *entries = [store scanThemeDirectory:@"pets"];
+    LCUCThemeCacheStore *external = openStore([sandbox stringByAppendingPathComponent:@"external/cache"]);
+    external.documentsDirectory = custom.stringByDeletingLastPathComponent;
+    CHECK(entries.count && [[[external scanThemeDirectory:@"pets"] valueForKey:@"folder"] isEqual:[entries valueForKey:@"folder"]],
+          "External cache does not relocate the default local theme directory");
     NSArray *expected = @[@"pets/A", @"pets/NamedHash", @"pets/Panda_42", @"pets/Unknown",
                           @"pets/Z", @"pets/hash-sage"];
     CHECK([store selectLocalFolder:nil], "Reset selection before scanning");
@@ -364,6 +368,80 @@ static void TestThemeDirectory(NSString *sandbox, NSData *webp) {
     CHECK(!fallback && !store.localEntry && !calls, "Missing selection never activates a different folder");
 }
 
+static void TestDownloadCacheCleanup(NSString *sandbox) {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSString *root = [sandbox stringByAppendingPathComponent:@"cache"];
+    void (^seed)(NSString *, NSString *) = ^(NSString *relative, NSString *contents) {
+        NSString *path = [root stringByAppendingPathComponent:relative];
+        [manager createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:NULL];
+        CHECK([contents writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL], "Seed cleanup fixture %s", relative.UTF8String);
+    };
+    seed(@"whale-chan/themes/whale-chan/1/assets/idle.webp", @"12345");
+    seed(@"second-theme/themes/second-theme/2/theme.json", @"1234567");
+    seed(@"whale/idle.mp4", @"123");
+    seed(@"hash/idle.apng", @"1234");
+    seed(@"hash/preview.webp", @"12");
+    seed(@"whale/notes.txt", @"keep unknown legacy neighbor");
+    seed(@"personal.txt", @"keep unknown root file");
+    seed(@"whale-chan/themes/notes.txt", @"keep unknown managed neighbor");
+    seed(@"whale-chan/themes/whale-chan/1/assets/notes.txt", @"keep unknown asset neighbor");
+    seed(@"unknown/assets/idle.webp", @"keep outside managed layout");
+    seed(@"pets/local/theme.json", @"{}");
+    seed(@"pets/local/assets/idle.webp", @"keep local source");
+    seed(@"my-local/theme.json", @"{}");
+    seed(@"my-local/assets/idle.webp", @"keep overlapping theme");
+    seed(@"my-local/themes/notes.txt", @"keep inside local theme");
+    seed(@"broken-local/theme.json", @"invalid json");
+    seed(@"broken-local/themes/broken-local/1/assets/idle.webp", @"keep unselected broken local theme");
+    seed(@"incomplete-local/assets/idle.webp", @"keep theme without manifest");
+    seed(@"incomplete-local/themes/incomplete-local/1/assets/idle.webp", @"keep incomplete local theme");
+    seed(@"second-theme/themes/selected-local/theme.json", @"{}");
+    seed(@"second-theme/themes/selected-local/assets/idle.webp", @"keep selected source");
+    NSString *outside = [sandbox stringByAppendingPathComponent:@"outside"];
+    [manager createDirectoryAtPath:outside withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *outsideFile = [outside stringByAppendingPathComponent:@"precious.webp"];
+    [@"keep symlink target" writeToFile:outsideFile atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    CHECK([manager createSymbolicLinkAtPath:[root stringByAppendingPathComponent:@"whale-chan/themes/link"] withDestinationPath:outside error:NULL],
+          "Seed symlink inside managed tree");
+    CHECK([manager createSymbolicLinkAtPath:[root stringByAppendingPathComponent:@"hash/linked.webp"] withDestinationPath:outsideFile error:NULL],
+          "Seed symlink legacy clip");
+    CHECK([manager createSymbolicLinkAtPath:[root stringByAppendingPathComponent:@"linked-project"] withDestinationPath:outside error:NULL],
+          "Seed symlink project");
+    LCUCThemeCacheStore *store = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:root];
+    store.localEntry = @{@"folder": [root stringByAppendingPathComponent:@"second-theme/themes/selected-local"]};
+    NSArray *protected = @[root, [root stringByAppendingPathComponent:@"pets"]];
+    CHECK([store downloadCacheBytesProtectingDirectories:protected] == 21,
+          "Count all managed downloads, excluding local sources, unknown files and symlinks (got %llu, local=%s)",
+          [store downloadCacheBytesProtectingDirectories:protected], [[store directoryPath:store.localEntry[@"folder"]] UTF8String]);
+    NSError *error = nil;
+    CHECK([store clearDownloadCacheProtectingDirectories:protected error:&error] && !error, "Clear managed downloads successfully");
+    CHECK([store downloadCacheBytesProtectingDirectories:protected] == 0, "Count and clear use identical inventory");
+    for (NSString *relative in @[@"whale-chan/themes/whale-chan/1/assets/idle.webp", @"second-theme/themes/second-theme/2/theme.json",
+                                @"whale/idle.mp4", @"hash/idle.apng", @"hash/preview.webp"])
+        CHECK(![manager fileExistsAtPath:[root stringByAppendingPathComponent:relative]], "Managed download removed %s", relative.UTF8String);
+    for (NSString *relative in @[@"whale/notes.txt", @"personal.txt", @"unknown/assets/idle.webp", @"pets/local/theme.json",
+                                @"whale-chan/themes/notes.txt", @"whale-chan/themes/whale-chan/1/assets/notes.txt",
+                                @"broken-local/themes/broken-local/1/assets/idle.webp",
+                                @"incomplete-local/themes/incomplete-local/1/assets/idle.webp",
+                                @"my-local/assets/idle.webp", @"my-local/themes/notes.txt", @"second-theme/themes/selected-local/assets/idle.webp"])
+        CHECK([manager fileExistsAtPath:[root stringByAppendingPathComponent:relative]], "Preserve local or unrelated file %s", relative.UTF8String);
+    CHECK([manager fileExistsAtPath:outsideFile], "Cache cleanup never follows symlinks");
+    LCUCThemeCacheStore *localRoot = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:[root stringByAppendingPathComponent:@"broken-local"]];
+    CHECK([localRoot downloadCacheBytesProtectingDirectories:nil] == 0 &&
+          [localRoot clearDownloadCacheProtectingDirectories:nil error:&error] && !error &&
+          [manager fileExistsAtPath:[root stringByAppendingPathComponent:@"broken-local/themes/broken-local/1/assets/idle.webp"]],
+          "Cache root that is itself an invalid local theme stays intact");
+    CHECK([store clearDownloadCacheProtectingDirectories:protected error:&error] && !error, "Empty cleanup is idempotent");
+    NSString *fileRoot = [sandbox stringByAppendingPathComponent:@"not-a-directory"];
+    [@"ordinary file" writeToFile:fileRoot atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    LCUCThemeCacheStore *invalid = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:fileRoot];
+    CHECK(![invalid clearDownloadCacheProtectingDirectories:nil error:&error] && error, "Invalid cache root reports failure without deletion");
+    CHECK([manager fileExistsAtPath:fileRoot], "Invalid root survives cleanup failure");
+    LCUCThemeCacheStore *missing = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:[sandbox stringByAppendingPathComponent:@"absent"]];
+    CHECK([missing downloadCacheBytesProtectingDirectories:nil] == 0 &&
+          [missing clearDownloadCacheProtectingDirectories:nil error:&error] && !error, "Missing cache is a successful no-op");
+}
+
 int main(void) {
     @autoreleasepool {
         NSString *sandbox = [NSTemporaryDirectory() stringByAppendingPathComponent:
@@ -389,6 +467,7 @@ int main(void) {
               "Reject unsafe or non-ASCII theme IDs");
         TestLegacyPreferences();
         TestThemeDirectory([sandbox stringByAppendingPathComponent:@"Documents"], minWebP);
+        TestDownloadCacheCleanup([sandbox stringByAppendingPathComponent:@"Cleanup"]);
         CHECK(LCUCThemeValidateAssetData(minWebP, @"webp", NULL), "Minimal synthetic WebP decodes cleanly");
         CHECK(!LCUCThemeValidateAssetData([@"<html>404 SPA</html>" dataUsingEncoding:NSUTF8StringEncoding], @"webp", NULL),
               "Reject HTML fallback page disguised as webp");
@@ -448,10 +527,11 @@ int main(void) {
 
         // 4. 验证连续轮换 7 个主题动作文件：不会像旧 AnimLRU 那样互相驱逐，无重复下载，且旧 3 个 mp4 完好无损
         LCUCThemeCacheStore *store = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:sandbox];
-        NSString *whaleManifestPath = @"/Users/dompling/Library/Application Support/clawd-on-desk/themes/whale-chan/theme.json";
-        NSString *whaleLicPath = @"/Users/dompling/Library/Application Support/clawd-on-desk/themes/whale-chan/LICENSE";
+        NSString *whaleManifestPath = @"tests/fixtures/whale-chan/theme.json";
+        NSString *whaleLicPath = @"tests/fixtures/whale-chan/LICENSE";
         NSData *realWhaleManifest = [NSData dataWithContentsOfFile:whaleManifestPath];
         NSData *realWhaleLic = [NSData dataWithContentsOfFile:whaleLicPath];
+        CHECK(realWhaleManifest.length && realWhaleLic.length, "Pinned offline bootstrap fixtures are present");
         if (realWhaleManifest.length && realWhaleLic.length) {
             NSMutableDictionary<NSString *, NSNumber *> *dlCounts = [NSMutableDictionary dictionary];
             __block BOOL simulateOffline = NO;

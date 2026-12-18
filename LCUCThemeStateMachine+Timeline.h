@@ -132,6 +132,13 @@
     if (_inBackground) return [self currentDecisionAtMs:nowMs];
 
     // 1. 位置过渡推进
+    if (_positionStage == LCUCThemePosExpanding && _stageMoveEndMs > 0 && nowMs >= _stageMoveEndMs) {
+        [self _bumpGeneration];
+        _stageMoveStartMs = _stageMoveEndMs = 0;
+        _positionStage = LCUCThemePosExpanded;
+        [self _scheduleDockFromMs:nowMs];
+        [self _consumePendingBatchIfReadyAtMs:nowMs];
+    }
     if (_positionStage == LCUCThemePosCrabwalk && _clipEndMs > 0 && nowMs >= _clipEndMs) {
         [self _bumpGeneration];
         _clipEndMs = 0;
@@ -420,8 +427,8 @@
         CGFloat rawX = _onLeft ? (_leftEdge + halfW + margin) : (_rightEdge - halfW - margin);
         d.targetCenterX = LCUCPixelAlign(rawX, _screenScale);
         d.alpha = 1.0;
-        d.animatePosition = NO;
-        d.positionAnimDurationSec = 0.0;
+        d.animatePosition = (_positionStage == LCUCThemePosExpanding && _stageMoveEndMs > nowMs);
+        d.positionAnimDurationSec = d.animatePosition ? ((_stageMoveEndMs - nowMs) / 1000.0) : 0.0;
     }
 
     // 计算最早的下一次截止时间（毫秒）
@@ -433,6 +440,7 @@
         if (_positionStage == LCUCThemePosPeekWaitingMove) LCUC_CONSIDER_DEADLINE(_stageMoveStartMs);
         if (_positionStage == LCUCThemePosPeekingOut ||
             _positionStage == LCUCThemePosPeekingBack ||
+            _positionStage == LCUCThemePosExpanding ||
             _positionStage == LCUCThemePosEnteringMini) LCUC_CONSIDER_DEADLINE(_stageMoveEndMs);
         LCUC_CONSIDER_DEADLINE(_clipEndMs);
         LCUC_CONSIDER_DEADLINE(_minDisplayUntilMs);

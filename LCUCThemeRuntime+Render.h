@@ -19,38 +19,37 @@
 
     // 2. 更新按钮画布尺寸与坐标（拖拽过程中位置由跟手 pan 直接控制）
     if (dec.positionStage != LCUCThemePosDragging) {
-        btn.transform = CGAffineTransformIdentity;
         CGSize targetSz = dec.canvasSizePt;
-        if (fabs(btn.bounds.size.width - targetSz.width) > 0.25 ||
-            fabs(btn.bounds.size.height - targetSz.height) > 0.25) {
-            CGPoint keepCenter = btn.center;
-            btn.bounds = CGRectMake(0, 0, targetSz.width, targetSz.height);
-            btn.center = keepCenter;
-            iv.bounds = btn.bounds;
-            iv.center = CGPointMake(targetSz.width * 0.5, targetSz.height * 0.5);
-        }
+        CGRect targetBounds = CGRectMake(0, 0, targetSz.width, targetSz.height);
         CGFloat clampedY = [self _clampCenterY:btn.center.y forCanvasHeight:targetSz.height];
         CGPoint targetCenter = CGPointMake(dec.targetCenterX, clampedY);
-
+        BOOL geometryChanged = !CGRectEqualToRect(btn.bounds, targetBounds) ||
+                               !CGPointEqualToPoint(btn.center, targetCenter) ||
+                               !CGAffineTransformIsIdentity(btn.transform) ||
+                               fabs(btn.alpha - dec.alpha) > 0.0001;
+        void (^applyGeometry)(void) = ^{
+            btn.transform = CGAffineTransformIdentity;
+            btn.bounds = targetBounds;
+            iv.bounds = targetBounds;
+            iv.center = CGPointMake(targetSz.width * 0.5, targetSz.height * 0.5);
+            btn.center = targetCenter;
+            btn.alpha = dec.alpha;
+        };
+        // The model layer already holds the destination while UIKit animates.
+        // Reapplying an asset/checking refresh must not cancel that animation.
         BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
-        if (dec.animatePosition && dec.positionAnimDurationSec > 0.01 && !reduceMotion) {
-            NSUInteger expectedGen = dec.generation;
+        if (geometryChanged && dec.animatePosition && dec.positionAnimDurationSec > 0.01 && !reduceMotion) {
             [UIView animateWithDuration:dec.positionAnimDurationSec
                                   delay:0
                                 options:UIViewAnimationOptionBeginFromCurrentState |
                                         UIViewAnimationOptionAllowUserInteraction |
                                         UIViewAnimationOptionCurveEaseInOut
-                             animations:^{
-                if (self->_lastDecision.generation == expectedGen) {
-                    btn.center = targetCenter;
-                    btn.alpha = dec.alpha;
-                }
-            } completion:nil];
-        } else {
+                             animations:applyGeometry completion:nil];
+        } else if (geometryChanged) {
             [btn.layer removeAnimationForKey:@"position"];
             [btn.layer removeAnimationForKey:@"opacity"];
-            btn.center = targetCenter;
-            btn.alpha = dec.alpha;
+            [btn.layer removeAnimationForKey:@"bounds"];
+            applyGeometry();
         }
     }
 

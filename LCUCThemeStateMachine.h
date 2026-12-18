@@ -362,6 +362,7 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 
 - (LCUCThemeDisplayDecision *)tapAtMs:(double)nowMs didOpenSettings:(BOOL *)outOpenSettings {
     if (outOpenSettings) *outOpenSettings = NO;
+    if (_positionStage == LCUCThemePosExpanding) return [self currentDecisionAtMs:nowMs];
     _lastInteractMs = nowMs;
     if ([self _isMiniPosition] || _positionStage == LCUCThemePosCrabwalk) {
         return [self expandFromMiniAtMs:nowMs];
@@ -374,19 +375,24 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 }
 
 - (LCUCThemeDisplayDecision *)expandFromMiniAtMs:(double)nowMs {
+    if (![self _isMiniPosition] && _positionStage != LCUCThemePosCrabwalk) {
+        return [self currentDecisionAtMs:nowMs];
+    }
     [self _bumpGeneration];
     _lastInteractMs = nowMs;
     _holdingPeek = NO;
     [self _cancelPeekTimers];
     [self _wakeIfSleepingAtMs:nowMs playWake:NO];
-    _positionStage = LCUCThemePosExpanded;
-    [self _scheduleDockFromMs:nowMs];
-    [self _consumePendingBatchIfReadyAtMs:nowMs];
+    _positionStage = LCUCThemePosExpanding;
+    _dockDeadlineMs = 0;
+    _stageMoveStartMs = nowMs;
+    _stageMoveEndMs = nowMs + 280.0;
     return [self currentDecisionAtMs:nowMs];
 }
 
 - (LCUCThemeDisplayDecision *)enterMiniNowAtMs:(double)nowMs skipCrabwalk:(BOOL)skipCrabwalk {
-    if ([self _isMiniPosition] || _positionStage == LCUCThemePosDragging) {
+    if ([self _isMiniPosition] || _positionStage == LCUCThemePosDragging ||
+        _positionStage == LCUCThemePosExpanding) {
         return [self currentDecisionAtMs:nowMs];
     }
     [self _bumpGeneration];
@@ -416,17 +422,12 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
                            ? @"mini-enter-sleep" : @"mini-enter";
     NSString *enterFile = [_snapshot primaryFileForState:enterState mini:YES];
     BOOL enterReady = enterFile && (!self.assetReadyLookup || self.assetReadyLookup(enterFile));
-    if (enterReady) {
-        _positionStage = LCUCThemePosEnteringMini;
-        double dur = [self _clipOneShotDurationMsForFile:enterFile fallbackMs:1200.0];
-        _clipEndMs = nowMs + dur;
-        _stageMoveEndMs = nowMs + 280.0;
-    } else {
-        _positionStage = LCUCThemePosDocked;
-        _clipEndMs = 0;
-        [self _consumePendingBatchIfReadyAtMs:nowMs];
-        [self _schedulePeriodicPeekFromMs:nowMs];
-    }
+    // Position motion is independent of whether the optional one-shot is ready.
+    _positionStage = LCUCThemePosEnteringMini;
+    _stageMoveStartMs = nowMs;
+    _stageMoveEndMs = nowMs + 280.0;
+    double dur = enterReady ? [self _clipOneShotDurationMsForFile:enterFile fallbackMs:1200.0] : 0;
+    _clipEndMs = nowMs + fmax(280.0, dur);
     return [self currentDecisionAtMs:nowMs];
 }
 

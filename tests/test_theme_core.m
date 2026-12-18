@@ -302,6 +302,81 @@ static void TestActivities(LCUCThemeSnapshot *whale) {
           "Pressing the expanded pet interrupts idle activity");
 }
 
+// Position transitions must survive missing assets and repeated decision refreshes.
+static void TestExpandAndCollapse(LCUCThemeSnapshot *snapshot) {
+    for (NSNumber *left in @[@NO, @YES]) {
+        for (NSNumber *ready in @[@NO, @YES]) {
+            LCUCThemeStateMachine *machine = [[LCUCThemeStateMachine alloc] initWithSnapshot:snapshot nowMs:0];
+            machine.assetReadyLookup = ^BOOL(NSString *file) {
+                return ready.boolValue || ![file containsString:@"mini-enter"];
+            };
+            machine.clipDurationMsLookup = ^double(NSString *file) { return 100; };
+            [machine endDragToLeft:left.boolValue alreadyNearEdge:YES nowMs:0];
+            LCUCThemeDisplayDecision *expanded = [machine currentDecisionAtMs:0];
+            LCUCThemeDisplayDecision *collapse = [machine enterMiniNowAtMs:100 skipCrabwalk:YES];
+            CHECK(collapse.positionStage == LCUCThemePosEnteringMini && collapse.animatePosition,
+                  "Collapse animates with ready, short, or unavailable mini-enter assets");
+            CHECK_NEAR(collapse.positionAnimDurationSec, 0.28, 0.001, "Collapse movement duration");
+            CHECK_NEAR(collapse.nextDeadlineMs, 380, 0.001, "Short clip cannot end movement early");
+            CHECK(fabs(collapse.targetCenterX - expanded.targetCenterX) > 1, "Collapse changes horizontal position");
+            LCUCThemeDisplayDecision *half = [machine advanceToMs:240];
+            CHECK(half.positionStage == LCUCThemePosEnteringMini && half.animatePosition,
+                  "Collapse remains transitional until movement finishes");
+            CHECK_NEAR(half.positionAnimDurationSec, 0.14, 0.001, "Refresh uses remaining collapse duration");
+            LCUCThemeDisplayDecision *docked = [machine advanceToMs:380];
+            CHECK(docked.positionStage == LCUCThemePosDocked && !docked.animatePosition &&
+                  docked.positionAnimDurationSec == 0, "Collapse settles without another animation");
+            BOOL open = YES;
+            LCUCThemeDisplayDecision *expand = [machine tapAtMs:2000 didOpenSettings:&open];
+            CHECK(!open && expand.positionStage == LCUCThemePosExpanding && expand.animatePosition,
+                  "Tapping docked pet expands with movement before opening settings");
+            CHECK(!expand.miniMode && expand.alpha == 1, "Expansion restores normal canvas and opacity");
+            CHECK_NEAR(expand.positionAnimDurationSec, 0.28, 0.001, "Expansion movement duration");
+            CHECK_NEAR(expand.targetCenterX, expanded.targetCenterX, 0.001, "Expansion returns to normal position");
+            CHECK_NEAR(expand.nextDeadlineMs, 2280, 0.001, "Expansion completion has a deadline");
+            half = [machine tapAtMs:2140 didOpenSettings:&open];
+            CHECK(!open && half.positionStage == LCUCThemePosExpanding, "Repeated tap cannot interrupt expansion");
+            CHECK_NEAR(half.positionAnimDurationSec, 0.14, 0.001, "Refresh uses remaining expansion duration");
+            [machine noteCheckBatch:123 hasNewUpdates:YES hadError:NO stillChecking:NO nowMs:2200];
+            CHECK(machine.lastConsumedBatchId == 0, "Result feedback waits for expansion to settle");
+            expanded = [machine advanceToMs:2280];
+            CHECK(expanded.positionStage == LCUCThemePosExpanded && !expanded.animatePosition &&
+                  expanded.positionAnimDurationSec == 0, "Expansion settles without another animation");
+            CHECK(machine.lastConsumedBatchId == 123 && [expanded.logicalState isEqual:@"notification"],
+                  "Settling expansion consumes pending result once");
+            [machine tapAtMs:2300 didOpenSettings:&open];
+            CHECK(open, "Settled pet can open settings");
+        }
+    }
+    LCUCThemeStateMachine *machine = [[LCUCThemeStateMachine alloc] initWithSnapshot:snapshot nowMs:0];
+    [machine enterMiniNowAtMs:100 skipCrabwalk:YES];
+    LCUCThemeDisplayDecision *decision = [machine advanceToMs:380];
+    CHECK(decision.positionStage == LCUCThemePosEnteringMini && !decision.animatePosition,
+          "Long enter clip continues after position movement finishes");
+    CHECK_NEAR(decision.nextDeadlineMs, 1300, 0.001, "Long one-shot keeps its independent completion deadline");
+    [machine advanceToMs:1300];
+    [machine expandFromMiniAtMs:2000];
+    decision = [machine expandFromMiniAtMs:2100];
+    CHECK_NEAR(decision.positionAnimDurationSec, 0.18, 0.001, "Repeated expand does not rearm motion");
+    decision = [machine advanceToMs:2280];
+    CHECK_NEAR(decision.nextDeadlineMs, 5280, 0.001, "Dock delay starts after expansion settles");
+    [machine enterMiniNowAtMs:2400 skipCrabwalk:YES];
+    [machine expandFromMiniAtMs:2450];
+    decision = [machine beginDragOnLeft:YES nowMs:2500];
+    CHECK(decision.positionStage == LCUCThemePosDragging && !decision.animatePosition,
+          "Dragging interrupts expansion and owns position");
+    CHECK([machine advanceToMs:2800].positionStage == LCUCThemePosDragging, "Old expansion deadline cannot finish a drag");
+    [machine endDragToLeft:YES alreadyNearEdge:YES nowMs:2900];
+    [machine enterMiniNowAtMs:3000 skipCrabwalk:YES];
+    [machine expandFromMiniAtMs:3100];
+    decision = [machine enterBackgroundAtMs:3150];
+    CHECK(decision.positionStage == LCUCThemePosExpanded && !decision.animatePosition && decision.nextDeadlineMs == 0,
+          "Background cancels expansion timers");
+    decision = [machine enterForegroundAtMs:6000 isChecking:NO];
+    CHECK(decision.positionStage == LCUCThemePosExpanded && !decision.animatePosition,
+          "Foreground does not replay expired expansion");
+}
+
 int main(void) {
     @autoreleasepool {
         // 1. 两套本地主题均可用；Hash 在线源尚未配置
@@ -333,6 +408,7 @@ int main(void) {
         CHECK(whale != nil, "Whale snapshot parse failed: %s", err.UTF8String ?: "");
         CHECK(whale.miniStates.count == 11, "Whale must have 11 mini states");
         TestActivities(whale);
+        TestExpandAndCollapse(whale);
         CHECK(whale.sleepPeekSpec.hasDelayMs && whale.sleepPeekSpec.delayMs == 0.0, "Explicit 0ms delay preserved");
         CHECK([whale.mirroredFiles[@"whale-chan-mini-sleep-idle.webp"] isEqualToString:@"whale-chan-mini-sleep-left.webp"],
               "Whale non-suffix sleep mirror mapping preserved");
