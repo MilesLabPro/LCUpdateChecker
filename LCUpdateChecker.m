@@ -1,4 +1,4 @@
-// LCUpdateChecker 0.4.3 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
+// LCUpdateChecker 0.4.4 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
 // 三指按压打开设置；读 LCAltStoreSourceURLs 源，bundleId 匹配版本；图标红点，按压弹菜单。
 #import <UIKit/UIKit.h>
 #import <Security/Security.h>
@@ -8,7 +8,7 @@
 #import <compression.h>
 #import <ImageIO/ImageIO.h>
 
-#define LCUC_VERSION @"0.4.3"
+#define LCUC_VERSION @"0.4.4"
 static NSString *const kLCUCRepo=@"githubdulong/LCUpdateChecker";
 
 static BOOL gSafeMode=NO;
@@ -1150,13 +1150,26 @@ static NSString *DownloadPathForUpdate(LCUCUpdate *up){
     self.view.backgroundColor=UIColor.systemBackgroundColor;
     self.title=[NSString stringWithFormat:@"更新 %@",self.update.appName];
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"取消" style:UIBarButtonItemStylePlain target:self action:@selector(cancel)];
-    self.statusLabel=[[UILabel alloc] initWithFrame:CGRectMake(24,140,self.view.bounds.size.width-48,80)];
+    self.statusLabel=[UILabel new];
     self.statusLabel.numberOfLines=0; self.statusLabel.textAlignment=NSTextAlignmentCenter;
-    self.statusLabel.autoresizingMask=UIViewAutoresizingFlexibleWidth;
+    self.statusLabel.font=[UIFont systemFontOfSize:15];
+    self.statusLabel.textColor=UIColor.labelColor;
+    self.statusLabel.translatesAutoresizingMaskIntoConstraints=NO;
     [self.view addSubview:self.statusLabel];
-    self.progress=[[UIProgressView alloc] initWithFrame:CGRectMake(24,240,self.view.bounds.size.width-48,4)];
-    self.progress.autoresizingMask=UIViewAutoresizingFlexibleWidth;
+    self.progress=[UIProgressView new];
+    self.progress.progressViewStyle=UIProgressViewStyleDefault;
+    self.progress.layer.cornerRadius=2; self.progress.clipsToBounds=YES;
+    self.progress.translatesAutoresizingMaskIntoConstraints=NO;
     [self.view addSubview:self.progress];
+    UILayoutGuide *g=self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [self.statusLabel.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:32],
+        [self.statusLabel.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-32],
+        [self.statusLabel.centerYAnchor constraintEqualToAnchor:g.centerYAnchor constant:-32],
+        [self.progress.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:32],
+        [self.progress.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-32],
+        [self.progress.topAnchor constraintEqualToAnchor:self.statusLabel.bottomAnchor constant:24],
+        [self.progress.heightAnchor constraintEqualToConstant:4]]];
     [self start];
 }
 - (void)cancel{ self.cancelled=YES; self.handled=YES; [self.task cancel]; [self.session invalidateAndCancel]; [self dismissViewControllerAnimated:YES completion:nil]; }
@@ -1291,20 +1304,45 @@ static void StartUpdateDownload(LCUCUpdate *up){
 @implementation LCUCDetailVC
 - (void)viewDidLoad{
     [super viewDidLoad];
-    self.view.backgroundColor=UIColor.systemBackgroundColor;
     self.title=self.update.appName;
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"关闭" style:UIBarButtonItemStylePlain target:self action:@selector(close)];
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"更新" style:UIBarButtonItemStyleDone target:self action:@selector(doUpdate)];
-    UILabel *head=[[UILabel alloc] initWithFrame:CGRectMake(20,100,self.view.bounds.size.width-40,60)];
-    head.numberOfLines=0; head.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleBottomMargin;
-    head.font=[UIFont systemFontOfSize:15];
-    head.text=[NSString stringWithFormat:@"当前 %@ → 新版本 %@\n来源：%@",LiveLocalVersion(self.update),self.update.latestVersion,self.update.sourceName?:@""];
-    [self.view addSubview:head];
-    UITextView *tv=[[UITextView alloc] initWithFrame:CGRectMake(16,170,self.view.bounds.size.width-32,self.view.bounds.size.height-190)];
-    tv.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    self.view.backgroundColor=UIColor.systemGroupedBackgroundColor;
+    UIView *card=[UIView new];
+    card.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
+    card.layer.cornerRadius=12; card.layer.cornerCurve=kCACornerCurveContinuous;
+    card.translatesAutoresizingMaskIntoConstraints=NO;
+    [self.view addSubview:card];
+    UILabel *ver=[UILabel new]; ver.translatesAutoresizingMaskIntoConstraints=NO;
+    ver.font=[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    ver.text=[NSString stringWithFormat:@"%@  →  %@",LiveLocalVersion(self.update),self.update.latestVersion];
+    UILabel *src=[UILabel new]; src.translatesAutoresizingMaskIntoConstraints=NO;
+    src.font=[UIFont systemFontOfSize:13]; src.textColor=UIColor.secondaryLabelColor;
+    src.text=[NSString stringWithFormat:@"来源：%@",self.update.sourceName?:@""];
+    [card addSubview:ver]; [card addSubview:src];
+    UITextView *tv=[UITextView new];
+    tv.translatesAutoresizingMaskIntoConstraints=NO;
     tv.editable=NO; tv.font=[UIFont systemFontOfSize:15];
+    tv.textColor=UIColor.labelColor; tv.backgroundColor=UIColor.clearColor;
+    tv.textContainerInset=UIEdgeInsetsMake(4,0,24,0);
     tv.text=self.update.notes.length?self.update.notes:@"（源 / Release 未提供更新说明）";
     [self.view addSubview:tv];
+    UILayoutGuide *g=self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [card.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:16],
+        [card.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-16],
+        [card.topAnchor constraintEqualToAnchor:g.topAnchor constant:16],
+        [ver.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
+        [ver.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
+        [ver.topAnchor constraintEqualToAnchor:card.topAnchor constant:14],
+        [src.leadingAnchor constraintEqualToAnchor:ver.leadingAnchor],
+        [src.trailingAnchor constraintEqualToAnchor:ver.trailingAnchor],
+        [src.topAnchor constraintEqualToAnchor:ver.bottomAnchor constant:4],
+        [src.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-14],
+        [tv.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:20],
+        [tv.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-20],
+        [tv.topAnchor constraintEqualToAnchor:card.bottomAnchor constant:16],
+        [tv.bottomAnchor constraintEqualToAnchor:g.bottomAnchor]]];
 }
 - (void)close{ [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)doUpdate{ [self dismissViewControllerAnimated:YES completion:^{ StartUpdateDownload(self.update); }]; }
@@ -1617,7 +1655,9 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
 // ---------- GitHub 绑定页（逐个确认，禁止自动/全部绑定） ----------
 @interface LCUCBindingVC : UITableViewController @end
 @implementation LCUCBindingVC
-- (void)viewDidLoad{ [super viewDidLoad]; self.title=@"GitHub 绑定"; }
+- (instancetype)init{ return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+- (void)viewDidLoad{ [super viewDidLoad]; self.title=@"GitHub 绑定";
+    self.tableView.backgroundColor=UIColor.systemGroupedBackgroundColor; }
 - (NSDictionary*)bindings{ return SafeDict([UD() objectForKey:kBindings]); }
 - (NSDictionary*)candidates{ return SafeDict([UD() objectForKey:kCandidates]); }
 - (NSArray*)bindingKeys{ return [self.bindings.allKeys sortedArrayUsingSelector:@selector(compare:)]; }
@@ -1629,20 +1669,26 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     return 4;
 }
 - (NSString*)tableView:(UITableView*)t titleForHeaderInSection:(NSInteger)s{
-    return @[@"已绑定（点按可解除）",@"待确认候选（点按逐个选仓库）",@"操作"][s];
+    return @[@"已绑定",@"待确认候选",@"操作"][s];
 }
 - (UITableViewCell*)tableView:(UITableView*)t cellForRowAtIndexPath:(NSIndexPath*)ip{
     UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"b"]?:[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"b"];
     c.accessoryType=UITableViewCellAccessoryNone; c.detailTextLabel.text=nil;
+    c.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
+    c.selectionStyle=UITableViewCellSelectionStyleDefault;
+    c.textLabel.textAlignment=NSTextAlignmentLeft;
     c.textLabel.textColor=UIColor.labelColor; c.textLabel.font=[UIFont systemFontOfSize:15];
     c.detailTextLabel.font=[UIFont systemFontOfSize:13]; c.detailTextLabel.textColor=UIColor.secondaryLabelColor;
     if(ip.section==0){
-        if(!self.bindings.count){c.textLabel.text=@"（无绑定）";c.textLabel.textColor=UIColor.secondaryLabelColor;}
+        if(!self.bindings.count){c.textLabel.text=@"暂无绑定";c.textLabel.textColor=UIColor.secondaryLabelColor;
+            c.textLabel.textAlignment=NSTextAlignmentCenter;c.selectionStyle=UITableViewCellSelectionStyleNone;}
         else{NSString *bid=self.bindingKeys[ip.row];
             c.textLabel.text=SafeString(self.bindings[bid]); c.detailTextLabel.text=bid;
             c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;}
     }else if(ip.section==1){
-        if(!self.candidates.count){c.textLabel.text=@"（无候选，先切全网 GitHub 点立即检测）";c.textLabel.textColor=UIColor.secondaryLabelColor;}
+        if(!self.candidates.count){c.textLabel.text=@"暂无候选";c.textLabel.textColor=UIColor.secondaryLabelColor;
+            c.textLabel.textAlignment=NSTextAlignmentCenter;c.selectionStyle=UITableViewCellSelectionStyleNone;
+            c.detailTextLabel.text=@"切全网 GitHub 点立即检测后出现";c.detailTextLabel.textAlignment=NSTextAlignmentCenter;}
         else{NSString *bid=self.candidateKeys[ip.row]; NSDictionary *cand=SafeDict(self.candidates[bid]);
             NSArray *items=[cand[@"items"] isKindOfClass:NSArray.class]?cand[@"items"]:@[];
             c.textLabel.text=SafeString(cand[@"appName"])?:bid;
@@ -1650,7 +1696,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
             c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;}
     }else{
         c.textLabel.text=@[@"全部绑定最佳候选",@"手动绑定",@"清除全部绑定并重新匹配",@"清除候选缓存"][ip.row];
-        if(ip.row==2)c.textLabel.textColor=UIColor.systemRedColor;
+        c.textLabel.textColor=ip.row==2?UIColor.systemRedColor:self.view.tintColor;
     }
     return c;
 }
@@ -1741,8 +1787,10 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
 @property NSString *notifStatus;
 @end
 @implementation LCUCSettingsVC
+- (instancetype)init{ return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad{
     [super viewDidLoad]; self.title=@"LCUpdateChecker";
+    self.tableView.backgroundColor=UIColor.systemGroupedBackgroundColor;
     self.tableView.rowHeight=48; // 紧凑行高，文字不再显得过大
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:@"LCUCUpdatesChanged" object:nil];
@@ -1815,18 +1863,14 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     return s==0?24:(s==1?MAX((NSInteger)gUpdates.count,1):4);
 }
 - (NSString*)tableView:(UITableView*)t titleForHeaderInSection:(NSInteger)s{
-    return @[@"设置",@"可更新",@"状态"][s];
-}
-- (NSString*)tableView:(UITableView*)t titleForFooterInSection:(NSInteger)s{
-    if(s!=0)return nil;
-    return @"悬浮按钮参数（触发方式选「悬浮按钮」后生效）：全身卡通形象可内置多选或自定义透明 PNG 地址；"
-           @"大小/靠边透明度/靠边延迟均为滑块连续调节，拖动实时显示数值并立即生效。"
-           @"卡通待机呼吸/眨眼/挥手/偶尔跳跃，检测中忙碌摆动；有更新黄色闪烁兴奋跳，本地更新红色闪烁。点「悬浮按钮说明」看详情。";
+    return s==0?nil:(s==1?@"可更新":@"状态");
 }
 - (UITableViewCell*)tableView:(UITableView*)t cellForRowAtIndexPath:(NSIndexPath*)ip{
     if(ip.section==0&&ip.row>=18&&ip.row<=20)return [self sliderCellForRow:ip.row table:t];
     UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"c"]?:[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"c"];
     c.accessoryView=nil; c.accessoryType=UITableViewCellAccessoryNone; c.detailTextLabel.text=nil;
+    c.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
+    c.textLabel.textAlignment=NSTextAlignmentLeft;
     c.textLabel.textColor=UIColor.labelColor; c.textLabel.font=[UIFont systemFontOfSize:15];
     c.detailTextLabel.font=[UIFont systemFontOfSize:13]; c.detailTextLabel.textColor=UIColor.secondaryLabelColor;
     c.selectionStyle=UITableViewCellSelectionStyleDefault;
@@ -1864,13 +1908,19 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
             else if(gSelfChecked)c.detailTextLabel.text=@"已是最新";
             else c.detailTextLabel.text=LCUC_VERSION;
         }
+        if([@[@1,@2,@3,@4,@6,@7,@8,@9,@10,@11,@13,@14,@16,@17,@21,@22] containsObject:@(ip.row)])
+            c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
+        if(ip.row==15)c.textLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     }else if(ip.section==1){
-        if(!gUpdates.count){c.textLabel.text=@"暂无更新";c.textLabel.textColor=UIColor.secondaryLabelColor;}
+        if(!gUpdates.count){c.textLabel.text=@"暂无更新";c.textLabel.textColor=UIColor.secondaryLabelColor;
+            c.textLabel.textAlignment=NSTextAlignmentCenter;c.selectionStyle=UITableViewCellSelectionStyleNone;}
         else{LCUCUpdate *up=SortedUpdates()[ip.row];
             c.textLabel.text=up.appName;
+            c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
             c.detailTextLabel.text=[NSString stringWithFormat:@"%@ → %@",up.localVersion,up.latestVersion];}
     }else{
-        c.textLabel.font=[UIFont systemFontOfSize:12];c.textLabel.textColor=UIColor.secondaryLabelColor;
+        c.textLabel.font=[UIFont systemFontOfSize:13];c.textLabel.textColor=UIColor.secondaryLabelColor;
+        c.selectionStyle=UITableViewCellSelectionStyleNone;
         NSDateFormatter *df=[NSDateFormatter new]; df.dateFormat=@"MM-dd HH:mm";
         NSTimeInterval lastAuto=[UD() doubleForKey:kLastAutoCheck];
         NSTimeInterval lastAny=[UD() doubleForKey:kLastCheck];
@@ -1907,11 +1957,12 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     if(!c){
         c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"lcuc-slider"];
         c.selectionStyle=UITableViewCellSelectionStyleNone;
+        c.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
         c.textLabel.font=[UIFont systemFontOfSize:15];
         sl=[UISlider new]; sl.tag=78; sl.translatesAutoresizingMaskIntoConstraints=NO;
         [sl addTarget:self action:@selector(floatSliderChanged:) forControlEvents:UIControlEventValueChanged];
         [sl addTarget:self action:@selector(floatSliderEnded:) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
-        val=[UILabel new]; val.tag=77; val.font=[UIFont systemFontOfSize:13];
+        val=[UILabel new]; val.tag=77; val.font=[UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightRegular];
         val.textColor=UIColor.secondaryLabelColor; val.textAlignment=NSTextAlignmentRight;
         val.translatesAutoresizingMaskIntoConstraints=NO;
         [c.contentView addSubview:sl]; [c.contentView addSubview:val];
@@ -1953,6 +2004,8 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     UITextView *tv=[[UITextView alloc] initWithFrame:vc.view.bounds];
     tv.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     tv.editable=NO; tv.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
+    tv.textColor=UIColor.labelColor; tv.backgroundColor=UIColor.systemBackgroundColor;
+    tv.textContainerInset=UIEdgeInsetsMake(16,16,32,16);
     NSString *diag=SafeString([UD() objectForKey:kDiag]);
     tv.text=diag.length?diag:@"尚无诊断记录，点「立即检测」后查看。";
     [vc.view addSubview:tv];
