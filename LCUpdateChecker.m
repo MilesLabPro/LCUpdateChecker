@@ -1725,8 +1725,19 @@ static void AttachBadge(UIView *host,CGRect iconFrame,NSString *bid){
     // pill 右上角对齐略探出。
     if(pill)badge.frame=CGRectMake(CGRectGetMaxX(iconFrame)-bw+8,CGRectGetMinY(iconFrame)-8,bw,bh);
     else badge.frame=CGRectMake(CGRectGetMaxX(iconFrame)-bw/2,CGRectGetMinY(iconFrame)-bh/2,bw,bh);
+    // 角标钳在卡片 bounds 内（探出图标、但不探出卡片），这样无需关宿主裁切也不会被裁。
+    // 旧版 host.clipsToBounds=NO 会关掉 LC 卡片的圆角裁切（masksToBounds），
+    // 卡片背景随即变直角灰底——严禁再改宿主 clipsToBounds/cornerRadius/mask。
+    if(host.bounds.size.width>bw+4&&host.bounds.size.height>bh+4){
+        CGRect bf=badge.frame;
+        bf.origin.x=MIN(MAX(bf.origin.x,2),host.bounds.size.width-bw-2);
+        bf.origin.y=MIN(MAX(bf.origin.y,2),host.bounds.size.height-bh-2);
+        badge.frame=bf;
+    }
     badge.hidden=NO; badge.layer.zPosition=9999; badge.userInteractionEnabled=YES;
-    host.clipsToBounds=NO;
+    // 主动修复已被旧版关掉裁切的圆角卡片：宿主带 cornerRadius 时恢复圆角裁切；
+    // cornerRadius=0 的宿主（背景由子层绘制）不碰，避免误改 LC 原有布局。
+    if(host.layer.cornerRadius>0||host.layer.mask)host.clipsToBounds=YES;
     [host bringSubviewToFront:badge];
     BadgeDiag([bid stringByAppendingString:@"-shown"],
         @"%@ 已挂载 frame=%@ icon=%@ host=%@ clips=%d",bid,NSStringFromCGRect(badge.frame),NSStringFromCGRect(iconFrame),NSStringFromClass(host.class),host.clipsToBounds);
