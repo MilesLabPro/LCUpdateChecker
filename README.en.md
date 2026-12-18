@@ -94,12 +94,13 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 
 ## Installation
 
-1. Open [Releases](https://github.com/githubdulong/LCUpdateChecker/releases/latest) and download the latest `LCUpdateChecker.dylib`.
-2. Place `LCUpdateChecker.dylib` into LiveContainer's **Tweaks** folder (available under the LiveContainer directory in the Files app).
-3. Go back to LiveContainer and **tap the tweak in the Tweaks list to sign it**.  
+1. Before installing the tweak, open LiveContainer Settings, tap the version number 5 times to enable Developer Settings, then turn on the “Load Modules into LiveContainer” toggle（中文原名「向 LiveContainer 加载模块」）. The tweak relies on this toggle to load and will not take effect while it is off.
+2. Open [Releases](https://github.com/githubdulong/LCUpdateChecker/releases/latest) and download the latest `LCUpdateChecker.dylib`.
+3. Place `LCUpdateChecker.dylib` into LiveContainer's **Tweaks** folder (available under the LiveContainer directory in the Files app).
+4. Go back to LiveContainer and **tap the tweak in the Tweaks list to sign it**.  
    **Important: the tweak is only loaded after signing. It will not take effect while unsigned.**
-4. Fully quit and relaunch LiveContainer.
-5. A cartoon floating button appears by default; tap it to open LCUpdateChecker Settings. You can switch to multi-finger gestures or shake in the “Trigger Method” setting.
+5. Fully quit and relaunch LiveContainer.
+6. A cartoon floating button appears by default; tap it to open LCUpdateChecker Settings. You can switch to multi-finger gestures or shake in the “Trigger Method” setting.
 
 > If your LiveContainer Tweaks list provides enable switches, make sure `LCUpdateChecker` is enabled as well.
 

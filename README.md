@@ -97,12 +97,13 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
 
 ## 安装
 
-1. 打开 [Releases](https://github.com/githubdulong/LCUpdateChecker/releases/latest)，下载最新的 `LCUpdateChecker.dylib`。
-2. 将 `LCUpdateChecker.dylib` 放入 LiveContainer 的 **Tweaks** 文件夹（可在「文件」App 的 LiveContainer 目录中找到）。
-3. 回到 LiveContainer，在 Tweaks 列表中**点击该插件进行签名**。  
+1. 安装插件前，在 LiveContainer 设置页连续点击版本号 5 次，开启开发者设置（Developer Settings），然后打开「向 LiveContainer 加载模块」开关。插件依赖该开关加载，不开启不生效。
+2. 打开 [Releases](https://github.com/githubdulong/LCUpdateChecker/releases/latest)，下载最新的 `LCUpdateChecker.dylib`。
+3. 将 `LCUpdateChecker.dylib` 放入 LiveContainer 的 **Tweaks** 文件夹（可在「文件」App 的 LiveContainer 目录中找到）。
+4. 回到 LiveContainer，在 Tweaks 列表中**点击该插件进行签名**。  
    **重要：必须签名后插件才会被加载，未签名不生效。**
-4. 完全退出并重新启动 LiveContainer。
-5. 启动后默认会出现卡通悬浮按钮，点按悬浮按钮打开 LCUpdateChecker 设置。若想改用多指手势或摇一摇，可在设置页「触发方式」中切换。
+5. 完全退出并重新启动 LiveContainer。
+6. 启动后默认会出现卡通悬浮按钮，点按悬浮按钮打开 LCUpdateChecker 设置。若想改用多指手势或摇一摇，可在设置页「触发方式」中切换。
 
 > 如果 LiveContainer 的 Tweaks 列表支持开关，请同时确认 `LCUpdateChecker` 已启用。
 
