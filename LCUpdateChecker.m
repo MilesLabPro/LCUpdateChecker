@@ -1,4 +1,4 @@
-// LCUpdateChecker 0.5.2 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
+// LCUpdateChecker 0.5.7 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
 // 三指按压打开设置；读 LCAltStoreSourceURLs 源，bundleId 匹配版本；图标红点，按压弹菜单。
 #import <UIKit/UIKit.h>
 #import <Security/Security.h>
@@ -13,7 +13,7 @@
 #import <errno.h>
 #import <string.h>
 
-#define LCUC_VERSION @"0.5.2"
+#define LCUC_VERSION @"0.5.7"
 static NSString *const kLCUCRepo=@"githubdulong/LCUpdateChecker";
 
 static BOOL gSafeMode=NO;
@@ -26,6 +26,7 @@ static void LCUCFileLog(NSString *line){
     if(!path)return;
     NSString *entry=[NSString stringWithFormat:@"%@ %@\n",NSDate.date,line];
     dispatch_async(q,^{ @try{
+        if([line isEqualToString:@"\x01RESET"]){[NSFileManager.defaultManager removeItemAtPath:path error:nil];return;}
         NSDictionary *attrs=[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
         if([attrs[NSFileSize] unsignedLongLongValue]>256*1024)
             [NSFileManager.defaultManager removeItemAtPath:path error:nil];
@@ -34,14 +35,21 @@ static void LCUCFileLog(NSString *line){
         [fh seekToEndOfFile];[fh writeData:[entry dataUsingEncoding:NSUTF8StringEncoding]];[fh closeFile];
     }@catch(NSException *e){} });
 }
-#define LCUC_LOG(fmt,...) do{NSString *_l=[NSString stringWithFormat:fmt,##__VA_ARGS__];NSLog(@"[LCUpdateChecker] %@",_l);LCUCFileLog(_l);}while(0)
+// 只写文件不走 NSLog：NSLog 同步刷系统日志，启动期几十行直接拖慢首帧
+#define LCUC_LOG(fmt,...) do{NSString *_l=[NSString stringWithFormat:fmt,##__VA_ARGS__];LCUCFileLog(_l);}while(0)
+// 日志按次覆盖：新一次启动/检测开始时清空旧文件，只保留本次操作记录
+static void LCUCLogReset(void){
+    static dispatch_once_t once; dispatch_once(&once,^{ (void)0; });
+    // 复用 LCUCFileLog 的串行队列顺序：先入队清空，再写新行
+    LCUCFileLog(@"\x01RESET");
+}
 static NSString *const kEnabled=@"LCUC.enabled", *const kInterval=@"LCUC.intervalHours",
  *const kScope=@"LCUC.scope", *const kLastCheck=@"LCUC.lastCheck", *const kIgnored=@"LCUC.ignoredVersions",
  *const kBindings=@"LCUC.githubBindings", *const kCandidates=@"LCUC.githubCandidates", *const kExtraSources=@"LCUC.extraSources", *const kDiag=@"LCUC.lastDiag",
  *const kTriggerType=@"LCUC.triggerType", *const kTriggerFingers=@"LCUC.triggerFingers", *const kBadgeStyle=@"LCUC.badgeStyle",
  *const kNotify=@"LCUC.notify", *const kLocalCheck=@"LCUC.localCheck", *const kDisabledSources=@"LCUC.disabledSources",
  *const kCachedUpdates=@"LCUC.cachedUpdates", *const kTokenInfo=@"LCUC.tokenInfo", *const kFloatPos=@"LCUC.floatPos",
- *const kLastAutoCheck=@"LCUC.lastAutoCheck", *const kLastSummary=@"LCUC.lastSummary", *const kLastTrigger=@"LCUC.lastTrigger",
+ *const kLastAutoCheck=@"LCUC.lastAutoCheck", *const kLastAttempt=@"LCUC.lastAttempt", *const kLastSummary=@"LCUC.lastSummary", *const kLastTrigger=@"LCUC.lastTrigger",
  *const kFloatStyle=@"LCUC.floatStyle", *const kFloatCustomURL=@"LCUC.floatCustomURL", *const kFloatSize=@"LCUC.floatSize",
  *const kFloatAlpha=@"LCUC.floatAlpha", *const kFloatDockDelay=@"LCUC.floatDockDelay",
  *const kSelfLatest=@"LCUC.selfLatestVersion", *const kSelfDL=@"LCUC.selfDownloadURL", *const kSelfRelease=@"LCUC.selfReleaseURL",
@@ -59,7 +67,7 @@ static BOOL SafeBool(id v){return [v isKindOfClass:NSNumber.class]?[v boolValue]
 static BOOL BoolOr(id v,BOOL def){return [v isKindOfClass:NSNumber.class]?[v boolValue]:def;}
 static NSInteger IntOr(id v,NSInteger def){return [v isKindOfClass:NSNumber.class]?[v integerValue]:def;}
 static BOOL Enabled(void){return BoolOr([UD() objectForKey:kEnabled],YES);}
-static NSInteger IntervalHours(void){return MAX(0,MIN(168,IntOr([UD() objectForKey:kInterval],6)));}
+static NSInteger IntervalHours(void){return MAX(0,MIN(168,IntOr([UD() objectForKey:kInterval],24)));} // 默认 24 小时（未设置时；已设置不覆盖）
 static NSInteger Scope(void){return MAX(0,MIN(2,IntOr([UD() objectForKey:kScope],0)));} //0源 1全网GitHub 2双开
 static NSInteger TriggerType(void){return MAX(0,MIN(3,IntOr([UD() objectForKey:kTriggerType],3)));} //0多指点按 1长按 2摇一摇 3悬浮按钮（默认，未设置时；已设置不覆盖）
 static NSInteger TriggerFingers(void){return MAX(2,MIN(5,IntOr([UD() objectForKey:kTriggerFingers],3)));}
@@ -74,6 +82,7 @@ static CGFloat FloatDockAlpha(void){id v=[UD() objectForKey:kFloatAlpha];return 
 static NSTimeInterval FloatDockDelay(void){id v=[UD() objectForKey:kFloatDockDelay];if(![v isKindOfClass:NSNumber.class])return 3;double d=[v doubleValue];return d<0.25?0:MIN(15,d);}
 static NSString *FloatStyleName(NSInteger st){return @[@"哆啦A梦",@"熊猫",@"橘猫",@"机器人",@"小黄鸭",@"自定义图片"][MAX(0,MIN(5,st))];}
 static NSString *FloatCustomCachePath(void);
+static void RefreshAllBanners(void);
 static UIImage *FloatCustomImage(void);
 static void DownloadFloatCustomImage(NSString *urlStr,void(^done)(BOOL ok,NSString *msg));
 static NSArray<NSNumber*> *VersionParts(NSString *s){
@@ -167,6 +176,19 @@ static void Diag(NSString *fmt,...){
     [gDiagLines addObject:line];
     if(gDiagLines.count>150)[gDiagLines removeObjectsInRange:NSMakeRange(0,gDiagLines.count-150)];
     }
+}
+
+// 诊断只保留本次操作：新操作开始清空内存+持久化+文件日志，旧记录不累积
+static void DiagReset(void){
+    @synchronized(NSNumber.class){ gDiagLines=[NSMutableArray array]; }
+    [UD() removeObjectForKey:kDiag];
+    LCUCLogReset();
+}
+static NSString *CurrentDiagText(void){
+    @synchronized(NSNumber.class){
+        if(gDiagLines.count)return [gDiagLines componentsJoinedByString:@"\n"];
+    }
+    return SafeString([UD() objectForKey:kDiag]);
 }
 
 // 检测进度（设置页「立即检测」行实时显示）
@@ -470,10 +492,13 @@ static void LoadSelfCache(void){
     gSelfChecked=BoolOr([UD() objectForKey:kSelfChecked],NO);
 }
 static void CheckSelfUpdate(void(^done)(void)){
-    if(gSafeMode){if(done)done();return;}
+    // 安全模式只禁自动路径：手动检查本体（done!=nil）永远可用
+    if(gSafeMode&&!done)return;
     if(gSelfChecking){if(done)done();return;}
-    // 自动自检节流 6 小时（手动 done!=nil 不节流）：旧版每次启动/每次检测都联网
-    if(!done&&gSelfChecked&&NSDate.date.timeIntervalSince1970-[UD() doubleForKey:@"LCUC.selfCheckedAt"]<6*3600)return;
+    // 自动自检节流 6 小时（手动 done!=nil 不节流），且按「尝试」时间记：
+    // 旧版只在成功时记时间，联网失败就每次进入 LC 都重试一遍。
+    if(!done&&NSDate.date.timeIntervalSince1970-[UD() doubleForKey:@"LCUC.selfCheckedAt"]<6*3600)return;
+    [UD() setDouble:NSDate.date.timeIntervalSince1970 forKey:@"LCUC.selfCheckedAt"];
     gSelfChecking=YES;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT,0),^{
         NSInteger code=0;
@@ -1055,6 +1080,7 @@ static void SaveCache(NSDictionary<NSString*,LCUCUpdate*> *updates){
     [UD() setObject:arr forKey:kCachedUpdates];
 }
 static void LoadCache(void){
+    NSDictionary *ignoredAll=IgnoredVersions(); // 循环外读一次，旧版每条缓存都读一遍 defaults
     NSMutableDictionary *m=[NSMutableDictionary dictionary];
     id _cache=[UD() objectForKey:kCachedUpdates];
     for(NSDictionary *d in [_cache isKindOfClass:NSArray.class]?_cache:@[]){
@@ -1067,11 +1093,13 @@ static void LoadCache(void){
         u.notes=[d[@"notes"] isKindOfClass:NSString.class]?d[@"notes"]:@""; u.crossValidated=SafeBool(d[@"crossValidated"]);
         u.origin=[d[@"origin"] isKindOfClass:NSNumber.class]?[d[@"origin"] integerValue]
             :([SafeString(u.sourceName) hasPrefix:@"本地"]?1:0);
-        if(u.bundleId.length&&!IsIgnoredVersion(IgnoredVersions(),u.bundleId,u.latestVersion))m[u.bundleId]=u;
+        if(u.bundleId.length&&!IsIgnoredVersion(ignoredAll,u.bundleId,u.latestVersion))m[u.bundleId]=u;
         else if(u.bundleId.length)LCUC_LOG(@"loadCache: %@ %@ 已忽略此版本，缓存不恢复提醒",u.appName,u.latestVersion);
     }
-    gUpdates=m;
-    if(m.count!=([_cache isKindOfClass:NSArray.class]?((NSArray*)_cache).count:0))SaveCache(m); // 有过滤才回写，启动不无谓写 defaults
+    BOOL filtered=m.count!=([_cache isKindOfClass:NSArray.class]?((NSArray*)_cache).count:0);
+    void (^assign)(void)=^{ gUpdates=m; if(filtered)SaveCache(m); }; // 有过滤才回写，启动不无谓写 defaults
+    if(NSThread.isMainThread)assign();
+    else dispatch_async(dispatch_get_main_queue(),assign); // 后台只解析，改 gUpdates 只在主线程防竞态
     LCUC_LOG(@"loaded %lu cached updates",(unsigned long)m.count);
 }
 // 缓存失效校验：覆盖安装后已安装版本已达/超过缓存的 latestVersion 时，
@@ -1183,7 +1211,10 @@ static BOOL gForceGitHubOnce=NO;
 static BOOL gChecking=NO, gPendingForce=NO;
 static void CheckUpdatesImpl(BOOL force,NSString *source,void(^done)(void)){
     if(!Enabled()){Diag(@"检测未启用");SetProgress(@"未启用更新检测");if(done)done();return;}
-    NSTimeInterval last=[UD() doubleForKey:kLastCheck];
+    // 节流基准取三者最新：上次完成、上次自动开始、上次任意开始。
+    // 旧版只看完成时间，检测没跑完就退出 LC，下次进入又从头全量检。
+    NSTimeInterval last=MAX(MAX([UD() doubleForKey:kLastCheck],[UD() doubleForKey:kLastAutoCheck]),
+                            [UD() doubleForKey:kLastAttempt]);
     if(!force){
         // 自动检测：间隔=0 表示手动，绝不自动跑（旧版条件写反，手动时反而每次回前台都检）
         if(IntervalHours()<=0){LCUC_LOG(@"auto check skipped (%@): interval=manual",source);if(done)done();return;}
@@ -1194,11 +1225,12 @@ static void CheckUpdatesImpl(BOOL force,NSString *source,void(^done)(void)){
         }
         [UD() setDouble:NSDate.date.timeIntervalSince1970 forKey:kLastAutoCheck];
     }
+    [UD() setDouble:NSDate.date.timeIntervalSince1970 forKey:kLastAttempt];
     [UD() setObject:source?:@"" forKey:kLastTrigger];
     dispatch_async(dispatch_get_main_queue(),^{
         [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];});
     gCheckStart=NSDate.date; ProgressReset(); SetProgress(@"扫描已安装 App…");
-    gDiagLines=[NSMutableArray array]; gSourceLatest=[NSMutableDictionary dictionary];
+    DiagReset(); gSourceLatest=[NSMutableDictionary dictionary];
     CheckSelfUpdate(nil); // 同时检查本体 GitHub Release（不阻塞主检测）
     Diag(@"开始检测 %@ 触发:%@ 范围:%@",[NSDateFormatter localizedStringFromDate:NSDate.date dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterMediumStyle],
          source,@[@"已安装的源地址",@"全网 GitHub",@"源+GitHub 双开"][MIN(Scope(),2)]);
@@ -1275,7 +1307,9 @@ static void CheckUpdatesImpl(BOOL force,NSString *source,void(^done)(void)){
 }
 
 static void CheckUpdates(BOOL force,NSString *source,void(^done)(void)){
-    if(gSafeMode){LCUC_LOG(@"safe mode: skip check");SetProgress(@"安全模式：检测已禁用");if(done)done();return;}
+    // 安全模式只禁自动检测/hook 危险路径，手动立即检测永远可用、随时可触发
+    if(gSafeMode&&!force){LCUC_LOG(@"safe mode: skip auto check");if(done)done();return;}
+    if(gSafeMode&&force)LCUC_LOG(@"safe mode: manual check allowed");
     if(gChecking){ if(force)gPendingForce=YES; LCUC_LOG(@"check already running, queued force=%d",force);
         SetProgress(ProgressText()?:@"检测进行中…"); if(done)done(); return; }
     gChecking=YES;
@@ -1296,6 +1330,25 @@ static void CheckUpdates(BOOL force,NSString *source,void(^done)(void)){
             gChecking=NO;LCUC_LOG(@"CheckUpdates exception: %@",e);
             SetProgress(@"检测异常，看诊断");if(done)done();});}
     });
+}
+// 严格按设置间隔自动检测：启动/回前台/定时/间隔变更都先过这道门。
+// 间隔未到（或手动模式）直接返回：只读缓存显示红点，不联网、不扫已安装 App、
+// 不拉源、不搜 GitHub。手动「立即检测」走 CheckUpdates(YES) 强制，不受此门限制。
+static void MaybeAutoCheck(NSString *source,void(^done)(void)){
+    if(gSafeMode||!Enabled()){if(done)done();return;}
+    if(IntervalHours()<=0){
+        LCUC_LOG(@"auto check skipped (%@): manual mode, cache only",source);
+        if(done)done();return;
+    }
+    NSTimeInterval last=MAX(MAX([UD() doubleForKey:kLastCheck],[UD() doubleForKey:kLastAutoCheck]),
+                            [UD() doubleForKey:kLastAttempt]);
+    NSTimeInterval remain=last>0?IntervalHours()*3600-(NSDate.date.timeIntervalSince1970-last):0;
+    if(remain>0){
+        LCUC_LOG(@"auto check skipped (%@): next in %.0f min, cache only",source,remain/60);
+        dispatch_async(dispatch_get_main_queue(),^{RefreshAllBanners();});
+        if(done)done();return;
+    }
+    CheckUpdates(NO,source,done);
 }
 // ---------- 内嵌详情 + 直接下载安装（不跳 Web） ----------
 // 交给 LC 安装：下载到 Documents/LCUCDownloads 后 openURL livecontainer://install?url=file://…
@@ -1742,8 +1795,13 @@ static void RefreshBannerImpl(UIView *banner){
     else { UIView *bd=objc_getAssociatedObject(banner,kBadgeKey); if(bd)bd.hidden=YES; }
 }
 static BOOL gRefreshingBanner=NO;
+static const void *kBannerRefreshAtKey=&kBannerRefreshAtKey;
 static void RefreshBanner(UIView *banner){
     if(gSafeMode||!banner||gRefreshingBanner)return;
+    // 同一 banner 1 秒内只刷一次：LC 列表首帧 layout 风暴时每个 banner 都遍历子树是首载大头
+    NSDate *lastAt=objc_getAssociatedObject(banner,kBannerRefreshAtKey);
+    if(lastAt&&[NSDate.date timeIntervalSinceDate:lastAt]<1.0)return;
+    objc_setAssociatedObject(banner,kBannerRefreshAtKey,NSDate.date,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     gRefreshingBanner=YES;
     @try{RefreshBannerImpl(banner);} @catch(NSException *e){LCUC_LOG(@"RefreshBanner exception: %@",e);}
     gRefreshingBanner=NO;
@@ -1764,7 +1822,8 @@ static NSString *BidFromLabelText(NSString *t){
 }
 static void ScanForBadges(void){
     if(gSafeMode||gScanning)return;
-    RevalidateThrottled(@"列表扫描"); // 覆盖安装后缓存失效，不等下次检测
+    // 不做文件系统全量校验：覆盖安装靠下方标签自带版本即时清红点，
+    // 全量扫描只在安装后触发，避免每次进列表都扫一遍已安装 App。
     if(!gUpdates.count)return;
     UIWindow *w=KeyWindow(); if(!w)return;
     if(KeyWindow().rootViewController.presentedViewController)return; // 弹窗/设置/详情在前台时不扫后台列表，省电防误挂
@@ -1828,6 +1887,7 @@ static void ScanForBadges(void){
             }
             AttachBadge(card,icon?[card convertRect:icon.bounds fromView:icon]:CGRectMake(16,16,72,72),key);
             attached++;
+            if(attached>=(NSInteger)gUpdates.count)break; // 全部挂完提前结束，不再遍历剩余窗口树
             BadgeDiag([key stringByAppendingString:@"-scan"],
                 @"scan %@ label=%@ card=%@ %@ icon=%@",key,[(UILabel*)v text],
                 NSStringFromClass(card.class),NSStringFromCGRect(card.frame),
@@ -2107,8 +2167,9 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
         case 2: ui=@[@1]; break;                            // 摇一摇：无多余项
         default: ui=@[@1,@16,@17,@18,@19,@20,@21]; break;   // 悬浮按钮：形象与靠边参数
     }
+    NSArray *diag=gSafeMode?@[@14,@22,@24,@100,@101,@102,@103]:@[@14,@22,@100,@101,@102,@103];
     return @[@[@0,@15],@[],@[@3,@4,@5,@23,@8,@11,@10],@[@6,@7,@9],
-             ui,@[@12,@13],@[@14,@22,@100,@101,@102,@103]];
+             ui,@[@12,@13],diag];
 }
 - (NSInteger)itemForIndexPath:(NSIndexPath*)ip{
     if(ip.section==1)return -1;
@@ -2158,7 +2219,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     c.detailTextLabel.font=[UIFont systemFontOfSize:13]; c.detailTextLabel.textColor=UIColor.secondaryLabelColor;
     c.selectionStyle=UITableViewCellSelectionStyleDefault;
     if(item>=0&&item<100){
-        NSArray *titles=@[@"启用更新检测",@"触发方式",@"触发指数",@"检测间隔",@"检测范围",@"本地检测（IPA/本地源）",@"GitHub Token",@"验证 Token / 额度",@"源管理",@"GitHub 绑定",@"忽略列表",@"红点样式",@"更新通知",@"测试通知",@"诊断信息",@"立即检测",@"悬浮按钮形象",@"自定义形象地址",@"悬浮按钮大小",@"靠边透明度",@"靠边隐藏延迟",@"悬浮按钮说明",@"检查本体更新",@"内置大源聚合"];
+        NSArray *titles=@[@"启用更新检测",@"触发方式",@"触发指数",@"检测间隔",@"检测范围",@"本地检测（IPA/本地源）",@"GitHub Token",@"验证 Token / 额度",@"源管理",@"GitHub 绑定",@"忽略列表",@"红点样式",@"更新通知",@"测试通知",@"诊断信息",@"立即检测",@"悬浮按钮形象",@"自定义形象地址",@"悬浮按钮大小",@"靠边透明度",@"靠边隐藏延迟",@"悬浮按钮说明",@"检查本体更新",@"内置大源聚合",@"退出安全模式"];
         c.textLabel.text=titles[item];
         if(item==0){UISwitch *sw=[UISwitch new];sw.on=Enabled();[sw addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
         if(item==1)c.detailTextLabel.text=@[@"多指点按",@"多指长按",@"摇一摇",@"悬浮按钮"][MIN(TriggerType(),3)];
@@ -2189,8 +2250,10 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
         if(item==18)c.detailTextLabel.text=[NSString stringWithFormat:@"%ld",(long)FloatSize()];
         if(item==19)c.detailTextLabel.text=[NSString stringWithFormat:@"%ld%%",(long)lround(FloatDockAlpha()*100)];
         if(item==20)c.detailTextLabel.text=FloatDockDelay()<=0?@"永不靠边":[NSString stringWithFormat:@"%ld 秒",(long)FloatDockDelay()];
+        if(item==24){c.textLabel.textColor=UIColor.systemOrangeColor;
+            c.detailTextLabel.text=@"自动检测已暂停";c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;}
         if(item==15){c.textLabel.textColor=self.view.tintColor;
-            c.detailTextLabel.text=gChecking?(ProgressText()?:@"检测中…"):(ProgressText()?:@"");
+            c.detailTextLabel.text=gChecking?(ProgressText()?:@"检测中…"):(gSafeMode?@"安全模式：手动可检":(ProgressText()?:@""));
             c.detailTextLabel.font=[UIFont systemFontOfSize:11];}
         if(item==23){UISwitch *sw=[UISwitch new];sw.on=BuiltinSourcesOn();[sw addTarget:self action:@selector(toggleBuiltin:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;
             c.detailTextLabel.text=@"大源自动匹配";}
@@ -2225,9 +2288,9 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
                 @"上次自动检测：尚无（间隔未到/未触发）";
         }else if(item==102){
             if(IntervalHours()<=0)c.textLabel.text=@"下次自动检测：手动模式，不自动检";
-            else if(lastAny<=0)c.textLabel.text=@"下次自动检测：启动/回前台时";
+            else if(MAX(MAX(lastAny,lastAuto),[UD() doubleForKey:kLastAttempt])<=0)c.textLabel.text=@"下次自动检测：启动/回前台时";
             else{
-                NSTimeInterval next=lastAny+IntervalHours()*3600;
+                NSTimeInterval next=MAX(MAX(lastAny,lastAuto),[UD() doubleForKey:kLastAttempt])+IntervalHours()*3600;
                 c.textLabel.text=next<=NSDate.date.timeIntervalSince1970
                     ?@"下次自动检测：已到期，回前台即检"
                     :[NSString stringWithFormat:@"下次自动检测：%@（间隔 %ld 小时）",
@@ -2297,13 +2360,13 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     tv.editable=NO; tv.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
     tv.textColor=UIColor.labelColor; tv.backgroundColor=UIColor.systemBackgroundColor;
     tv.textContainerInset=UIEdgeInsetsMake(16,16,32,16);
-    NSString *diag=SafeString([UD() objectForKey:kDiag]);
-    tv.text=diag.length?diag:@"尚无诊断记录，点「立即检测」后查看。";
+    NSString *diag=CurrentDiagText();
+    tv.text=diag.length?diag:@"尚无本次诊断记录。触发检测后，这里只显示本次操作日志。";
     [vc.view addSubview:tv];
     vc.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"复制" style:UIBarButtonItemStylePlain target:self action:@selector(copyDiag)];
     [self.navigationController pushViewController:vc animated:YES];
 }
-- (void)copyDiag{ UIPasteboard.generalPasteboard.string=SafeString([UD() objectForKey:kDiag])?:@""; }
+- (void)copyDiag{ UIPasteboard.generalPasteboard.string=CurrentDiagText()?:@""; }
 - (void)showBindings{ [self.navigationController pushViewController:[LCUCBindingVC new] animated:YES]; }
 - (void)manualBind{
     NSArray *apps=InstalledApps();
@@ -2366,7 +2429,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
                 @catch(NSException *e){[self reload];}
             }else [self reload];
             // 改间隔立即按新间隔判定一次：已到期就自动检，未到期日志记下次时间
-            if([key isEqualToString:kInterval])CheckUpdates(NO,@"间隔变更",^{ [self reload]; });
+            if([key isEqualToString:kInterval])MaybeAutoCheck(@"间隔变更",^{ [self reload]; });
             }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     ac.popoverPresentationController.sourceView=cell; ac.popoverPresentationController.sourceRect=cell.bounds; ac.popoverPresentationController.permittedArrowDirections=0;
@@ -2599,6 +2662,24 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     // 18/19/20 为滑块行，拖动即生效，不弹选择器
     if(item==21)[self showFloatHelp];
     if(item==22)[self showSelfUpdate];
+    if(item==24){
+        UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"退出安全模式"
+            message:@"上次启动初始化未完成，本次已暂停自动检测与红点 hook（手动立即检测不受影响）。退出后重启 LiveContainer 恢复全部功能。"
+            preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"退出并清除标记" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+            gSafeMode=NO; [UD() setBool:NO forKey:@"LCUC.starting"];
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{[UD() synchronize];});
+            LCUC_LOG(@"safe mode exited manually");
+            [self reload];
+            UIAlertController *ok=[UIAlertController alertControllerWithTitle:@"已退出安全模式"
+                message:@"请重启 LiveContainer，自动检测与红点标记恢复。手动立即检测现在即可用。"
+                preferredStyle:UIAlertControllerStyleAlert];
+            [ok addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:ok animated:YES completion:nil];
+        }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:ac animated:YES completion:nil];
+    }
 }
 @end
 
@@ -2684,45 +2765,76 @@ static UIImage *FloatAvatarFrame(NSInteger style,CGFloat size,NSInteger variant)
         // 右手终点：常态垂下 -> 挥手举高
         CGPoint rHand=CGPointMake(S*(0.84+0.05*wave),S*(0.72-0.34*wave));
         CGPoint lHand=CGPointMake(S*(0.15-0.04*waveL),S*(0.72-0.34*waveL));
-        if(style==0){ // 哆啦A梦全身
+        if(style==0){ // 哆啦A梦起飞姿势：横飞+竹蜻蜓（程序绘制，不打包官方素材）
             UIColor *blue=[UIColor colorWithRed:0.05 green:0.55 blue:0.95 alpha:1];
-            FillCircle(CGPointMake(S*0.76,S*0.80),S*0.045,UIColor.systemRedColor); // 尾巴球
-            Limb(CGPointMake(S*0.30,S*0.58),lHand,blue,S*0.10);
-            Limb(CGPointMake(S*0.70,S*0.58),rHand,blue,S*0.10);
-            FillEllipse(CGRectMake(S*0.25,S*0.46,S*0.50,S*0.46),blue); // 身体
-            StrokeEllipse(CGRectMake(S*0.25,S*0.46,S*0.50,S*0.46),line,S*0.012);
-            FillEllipse(CGRectMake(S*0.34,S*0.54,S*0.32,S*0.32),UIColor.whiteColor); // 白肚皮
-            UIBezierPath *pocket=[UIBezierPath bezierPathWithArcCenter:CGPointMake(S*0.50,S*0.70)
-                radius:S*0.105 startAngle:0 endAngle:M_PI clockwise:YES];
-            pocket.lineWidth=S*0.016;[ink setStroke];[pocket stroke]; // 口袋
-            FillEllipse(CGRectMake(S*0.26,S*0.885,S*0.21,S*0.085),UIColor.whiteColor); // 脚
-            FillEllipse(CGRectMake(S*0.53,S*0.885,S*0.21,S*0.085),UIColor.whiteColor);
-            StrokeEllipse(CGRectMake(S*0.26,S*0.885,S*0.21,S*0.085),line,S*0.012);
-            StrokeEllipse(CGRectMake(S*0.53,S*0.885,S*0.21,S*0.085),line,S*0.012);
-            FillCircle(lHand,S*0.058,UIColor.whiteColor); FillCircle(rHand,S*0.058,UIColor.whiteColor);
-            FillEllipse(CGRectMake(S*0.21,S*0.02,S*0.58,S*0.56),blue); // 头
-            StrokeEllipse(CGRectMake(S*0.21,S*0.02,S*0.58,S*0.56),line,S*0.012);
-            FillEllipse(CGRectMake(S*0.29,S*0.14,S*0.42,S*0.40),UIColor.whiteColor); // 白脸
-            FillEllipse(CGRectMake(S*0.395,S*0.075,S*0.105,S*0.17),UIColor.whiteColor);
-            FillEllipse(CGRectMake(S*0.50,S*0.075,S*0.105,S*0.17),UIColor.whiteColor);
-            StrokeEllipse(CGRectMake(S*0.395,S*0.075,S*0.105,S*0.17),line,S*0.010);
-            StrokeEllipse(CGRectMake(S*0.50,S*0.075,S*0.105,S*0.17),line,S*0.010);
-            if(blink){StrokeLine(CGPointMake(S*0.42,S*0.16),CGPointMake(S*0.475,S*0.16),ink,S*0.018);
-                      StrokeLine(CGPointMake(S*0.525,S*0.16),CGPointMake(S*0.58,S*0.16),ink,S*0.018);}
-            else{FillEllipse(CGRectMake(S*0.432,S*0.13,S*0.04,S*0.075),ink);
-                 FillEllipse(CGRectMake(S*0.528,S*0.13,S*0.04,S*0.075),ink);}
-            FillCircle(CGPointMake(S*0.50,S*0.27),S*0.038,UIColor.systemRedColor); // 红鼻子
-            StrokeLine(CGPointMake(S*0.50,S*0.31),CGPointMake(S*0.50,S*0.39),ink,S*0.014);
-            UIBezierPath *mouth=[UIBezierPath bezierPathWithArcCenter:CGPointMake(S*0.50,S*0.38)
-                radius:S*0.15 startAngle:M_PI*0.18 endAngle:M_PI*0.82 clockwise:YES];
-            mouth.lineWidth=S*0.018;mouth.lineCapStyle=kCGLineCapRound;[ink setStroke];[mouth stroke];
-            for(int i=0;i<3;i++){CGFloat y=S*(0.30+i*0.065);
-                StrokeLine(CGPointMake(S*0.27,y),CGPointMake(S*0.40,y-S*0.015),ink,S*0.012);
-                StrokeLine(CGPointMake(S*0.73,y),CGPointMake(S*0.60,y-S*0.015),ink,S*0.012);}
-            FillRR(CGRectMake(S*0.33,S*0.505,S*0.34,S*0.045),S*0.022,UIColor.systemRedColor); // 项圈
-            FillCircle(CGPointMake(S*0.50,S*0.575),S*0.032,[UIColor colorWithRed:1 green:0.78 blue:0.1 alpha:1]);
-            StrokeLine(CGPointMake(S*0.478,S*0.565),CGPointMake(S*0.522,S*0.565),ink,S*0.010);
-            FillCircle(CGPointMake(S*0.50,S*0.59),S*0.009,ink);
+            // 竹蜻蜓转速相位随帧变化：叶片横向宽度按余弦收放，模拟高速转动
+            CGFloat spin=fabs(cos(variant*1.15));
+            CGFloat bladeW=S*(0.10+0.17*spin);
+            FillEllipse(CGRectMake(S*0.62-S*0.27,S*0.035,S*0.54,S*0.035),
+                [[UIColor colorWithRed:0.65 green:0.9 blue:1 alpha:1] colorWithAlphaComponent:0.35]); // 转动残影
+            FillEllipse(CGRectMake(S*0.62-bladeW,S*0.028,bladeW,S*0.045),
+                [UIColor colorWithRed:1 green:0.85 blue:0.35 alpha:1]);
+            FillEllipse(CGRectMake(S*0.62,S*0.028,bladeW,S*0.045),
+                [UIColor colorWithRed:1 green:0.85 blue:0.35 alpha:1]);
+            StrokeLine(CGPointMake(S*0.62,S*0.05),CGPointMake(S*0.62,S*0.14),
+                [UIColor colorWithRed:0.75 green:0.5 blue:0.15 alpha:1],S*0.022); // 竹蜻蜓杆
+            FillEllipse(CGRectMake(S*0.565,S*0.125,S*0.11,S*0.04),
+                [UIColor colorWithRed:1 green:0.8 blue:0.3 alpha:1]); // 底座
+            // 腿向后蹬（左右脚交替踢动）
+            CGFloat kick=(variant%2)?S*0.035:-S*0.02;
+            Limb(CGPointMake(S*0.30,S*0.58),CGPointMake(S*0.13,S*0.50+kick),blue,S*0.10);
+            Limb(CGPointMake(S*0.30,S*0.72),CGPointMake(S*0.14,S*0.78-kick),blue,S*0.10);
+            FillEllipse(CGRectMake(S*0.015,S*0.44+kick,S*0.17,S*0.11),UIColor.whiteColor); // 脚
+            FillEllipse(CGRectMake(S*0.03,S*0.72-kick,S*0.17,S*0.11),UIColor.whiteColor);
+            StrokeEllipse(CGRectMake(S*0.015,S*0.44+kick,S*0.17,S*0.11),line,S*0.012);
+            StrokeEllipse(CGRectMake(S*0.03,S*0.72-kick,S*0.17,S*0.11),line,S*0.012);
+            FillCircle(CGPointMake(S*0.24,S*0.52),S*0.04,UIColor.systemRedColor); // 尾巴球
+            // 身体横置
+            FillEllipse(CGRectMake(S*0.20,S*0.46,S*0.44,S*0.38),blue);
+            StrokeEllipse(CGRectMake(S*0.20,S*0.46,S*0.44,S*0.38),line,S*0.012);
+            FillEllipse(CGRectMake(S*0.28,S*0.54,S*0.30,S*0.26),UIColor.whiteColor); // 白肚皮
+            UIBezierPath *pocket=[UIBezierPath bezierPathWithArcCenter:CGPointMake(S*0.43,S*0.68)
+                radius:S*0.09 startAngle:0 endAngle:M_PI clockwise:YES];
+            pocket.lineWidth=S*0.015;[ink setStroke];[pocket stroke]; // 口袋
+            // 手：一只向前伸（挥手帧抬起），一只贴肚皮
+            CGPoint fHand=CGPointMake(S*0.90,S*(0.62-0.22*wave));
+            Limb(CGPointMake(S*0.72,S*0.62),fHand,blue,S*0.10);
+            FillCircle(fHand,S*0.06,UIColor.whiteColor);
+            FillCircle(CGPointMake(S*0.36,S*0.56),S*0.055,UIColor.whiteColor);
+            // 大头
+            FillEllipse(CGRectMake(S*0.34,S*0.13,S*0.58,S*0.56),blue);
+            StrokeEllipse(CGRectMake(S*0.34,S*0.13,S*0.58,S*0.56),line,S*0.012);
+            FillEllipse(CGRectMake(S*0.43,S*0.24,S*0.44,S*0.42),UIColor.whiteColor); // 白脸
+            FillEllipse(CGRectMake(S*0.545,S*0.20,S*0.10,S*0.16),UIColor.whiteColor);
+            FillEllipse(CGRectMake(S*0.645,S*0.20,S*0.10,S*0.16),UIColor.whiteColor);
+            StrokeEllipse(CGRectMake(S*0.545,S*0.20,S*0.10,S*0.16),line,S*0.010);
+            StrokeEllipse(CGRectMake(S*0.645,S*0.20,S*0.10,S*0.16),line,S*0.010);
+            if(blink){StrokeLine(CGPointMake(S*0.57,S*0.28),CGPointMake(S*0.62,S*0.28),ink,S*0.018);
+                      StrokeLine(CGPointMake(S*0.67,S*0.28),CGPointMake(S*0.72,S*0.28),ink,S*0.018);}
+            else{FillEllipse(CGRectMake(S*0.58,S*0.25,S*0.038,S*0.07),ink);
+                 FillEllipse(CGRectMake(S*0.68,S*0.25,S*0.038,S*0.07),ink);}
+            FillCircle(CGPointMake(S*0.645,S*0.37),S*0.038,UIColor.systemRedColor); // 红鼻子
+            StrokeLine(CGPointMake(S*0.645,S*0.41),CGPointMake(S*0.645,S*0.47),ink,S*0.013);
+            // 张嘴大笑（兴奋帧张更大）
+            CGFloat mouthH=(variant==7)?S*0.20:S*0.15;
+            UIBezierPath *mouth=[UIBezierPath bezierPath];
+            [mouth moveToPoint:CGPointMake(S*0.53,S*0.47)];
+            [mouth addQuadCurveToPoint:CGPointMake(S*0.80,S*0.44)
+                controlPoint:CGPointMake(S*0.66,S*(0.47)+mouthH)];
+            [mouth addQuadCurveToPoint:CGPointMake(S*0.53,S*0.47)
+                controlPoint:CGPointMake(S*0.66,S*0.50)];
+            [mouth closePath];
+            [[UIColor colorWithRed:0.62 green:0.16 blue:0.14 alpha:1] setFill];[mouth fill];
+            FillEllipse(CGRectMake(S*0.60,S*0.53,S*0.14,S*0.06),
+                [UIColor colorWithRed:1 green:0.62 blue:0.58 alpha:1]); // 舌头
+            for(int i=0;i<3;i++){CGFloat y=S*(0.38+i*0.06);
+                StrokeLine(CGPointMake(S*0.44,y),CGPointMake(S*0.56,y-S*0.012),ink,S*0.011);
+                StrokeLine(CGPointMake(S*0.86,y-S*0.02),CGPointMake(S*0.73,y-S*0.03),ink,S*0.011);}
+            // 红项圈+铃铛（斜挂在头身之间）
+            StrokeLine(CGPointMake(S*0.44,S*0.66),CGPointMake(S*0.66,S*0.72),UIColor.systemRedColor,S*0.045);
+            FillCircle(CGPointMake(S*0.60,S*0.75),S*0.034,[UIColor colorWithRed:1 green:0.78 blue:0.1 alpha:1]);
+            StrokeLine(CGPointMake(S*0.578,S*0.74),CGPointMake(S*0.622,S*0.74),ink,S*0.010);
+            FillCircle(CGPointMake(S*0.60,S*0.765),S*0.009,ink);
         }else if(style==1){ // 熊猫全身
             Limb(CGPointMake(S*0.30,S*0.58),lHand,ink,S*0.11);
             Limb(CGPointMake(S*0.70,S*0.58),rHand,ink,S*0.11);
@@ -2733,10 +2845,11 @@ static UIImage *FloatAvatarFrame(NSInteger style,CGFloat size,NSInteger variant)
             FillEllipse(CGRectMake(S*0.53,S*0.88,S*0.22,S*0.09),ink);
             FillCircle(lHand,S*0.06,ink); FillCircle(rHand,S*0.06,ink);
             // 竹子
-            StrokeLine(CGPointMake(S*0.13,S*0.86),CGPointMake(S*0.17,S*0.58),
+            CGFloat sway=(variant==5?-S*0.035:(variant==6?S*0.035:0)); // 竹子左右摇
+            StrokeLine(CGPointMake(S*0.13,S*0.86),CGPointMake(S*0.17+sway,S*0.58),
                 [UIColor colorWithRed:0.25 green:0.65 blue:0.3 alpha:1],S*0.035);
-            FillEllipse(CGRectMake(S*0.05,S*0.52,S*0.13,S*0.06),[UIColor colorWithRed:0.35 green:0.75 blue:0.35 alpha:1]);
-            FillEllipse(CGRectMake(S*0.16,S*0.50,S*0.13,S*0.06),[UIColor colorWithRed:0.45 green:0.8 blue:0.4 alpha:1]);
+            FillEllipse(CGRectMake(S*0.05+sway,S*0.52,S*0.13,S*0.06),[UIColor colorWithRed:0.35 green:0.75 blue:0.35 alpha:1]);
+            FillEllipse(CGRectMake(S*0.16+sway,S*0.50,S*0.13,S*0.06),[UIColor colorWithRed:0.45 green:0.8 blue:0.4 alpha:1]);
             FillCircle(CGPointMake(S*0.28,S*0.10),S*0.10,ink);
             FillCircle(CGPointMake(S*0.72,S*0.10),S*0.10,ink);
             FillEllipse(CGRectMake(S*0.22,S*0.04,S*0.56,S*0.52),UIColor.whiteColor);
@@ -2751,12 +2864,15 @@ static UIImage *FloatAvatarFrame(NSInteger style,CGFloat size,NSInteger variant)
             UIBezierPath *m=[UIBezierPath bezierPathWithArcCenter:CGPointMake(S*0.50,S*0.46)
                 radius:S*0.09 startAngle:M_PI*0.2 endAngle:M_PI*0.8 clockwise:YES];
             m.lineWidth=S*0.016;m.lineCapStyle=kCGLineCapRound;[ink setStroke];[m stroke];
+            if(variant==7)FillEllipse(CGRectMake(S*0.455,S*0.47,S*0.09,S*0.07),
+                [UIColor colorWithRed:0.35 green:0.7 blue:0.3 alpha:1]); // 啃竹叶
             FillRR(CGRectMake(S*0.40,S*0.52,S*0.20,S*0.04),S*0.02,UIColor.systemRedColor);
         }else if(style==2){ // 橘猫全身
             UIColor *orange=[UIColor colorWithRed:1 green:0.58 blue:0.15 alpha:1];
             UIColor *darkO=[UIColor colorWithRed:0.9 green:0.45 blue:0.08 alpha:1];
+            CGFloat wag=sin(variant*1.35)*0.30; // 尾巴左右摇
             UIBezierPath *tail=[UIBezierPath bezierPathWithArcCenter:CGPointMake(S*0.72,S*0.74)
-                radius:S*0.20 startAngle:M_PI*0.1 endAngle:M_PI*1.15 clockwise:NO];
+                radius:S*0.20 startAngle:M_PI*0.1+wag endAngle:M_PI*1.15+wag clockwise:NO];
             tail.lineWidth=S*0.07;tail.lineCapStyle=kCGLineCapRound;[orange setStroke];[tail stroke];
             Limb(CGPointMake(S*0.31,S*0.58),lHand,orange,S*0.095);
             Limb(CGPointMake(S*0.69,S*0.58),rHand,orange,S*0.095);
@@ -2802,12 +2918,14 @@ static UIImage *FloatAvatarFrame(NSInteger style,CGFloat size,NSInteger variant)
             Limb(CGPointMake(S*0.72,S*0.56),rHand,gray,S*0.075);
             FillRR(CGRectMake(S*0.26,S*0.48,S*0.48,S*0.37),S*0.10,mint);
             FillRR(CGRectMake(S*0.35,S*0.56,S*0.30,S*0.20),S*0.05,[UIColor colorWithRed:0.08 green:0.12 blue:0.2 alpha:1]);
-            FillCircle(CGPointMake(S*0.50,S*0.66),S*0.045,UIColor.systemPinkColor);
+            FillCircle(CGPointMake(S*0.50,S*0.66),S*(variant==7?0.06:0.045),
+                variant%3==0?UIColor.systemPinkColor:(variant%3==1?UIColor.cyanColor:UIColor.systemYellowColor)); // 胸灯变色
             FillCircle(CGPointMake(S*0.42,S*0.60),S*0.018,UIColor.cyanColor);
             FillCircle(CGPointMake(S*0.58,S*0.60),S*0.018,UIColor.cyanColor);
             FillCircle(lHand,S*0.055,gray); FillCircle(rHand,S*0.055,gray);
             StrokeLine(CGPointMake(S*0.50,S*0.14),CGPointMake(S*0.50,S*0.05),ink,S*0.025);
-            FillCircle(CGPointMake(S*0.50,S*0.045),S*0.04,blink?UIColor.systemYellowColor:UIColor.systemRedColor);
+            FillCircle(CGPointMake(S*0.50,S*0.045),S*0.04,
+                blink?UIColor.systemYellowColor:(variant%2?UIColor.systemGreenColor:UIColor.systemRedColor)); // 天线灯闪烁
             FillRR(CGRectMake(S*0.20,S*0.13,S*0.60,S*0.40),S*0.14,mint);
             FillRR(CGRectMake(S*0.27,S*0.20,S*0.46,S*0.26),S*0.10,[UIColor colorWithRed:0.08 green:0.12 blue:0.2 alpha:1]);
             if(blink){StrokeLine(CGPointMake(S*0.36,S*0.32),CGPointMake(S*0.44,S*0.32),UIColor.cyanColor,S*0.022);
@@ -2825,8 +2943,12 @@ static UIImage *FloatAvatarFrame(NSInteger style,CGFloat size,NSInteger variant)
             FillEllipse(CGRectMake(S*0.22,S*0.44,S*0.56,S*0.48),yellow); // 身体
             FillEllipse(CGRectMake(S*0.34,S*0.56,S*0.32,S*0.30),[UIColor colorWithRed:1 green:0.95 blue:0.80 alpha:1]);
             // 左翅膀 + 右翅膀（挥手时抬起）
-            UIBezierPath *lw=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(S*0.14,S*0.54,S*0.20,S*0.30)];
+            CGContextSaveGState(ctx.CGContext);
+            CGContextTranslateCTM(ctx.CGContext,S*0.28,S*0.56);
+            CGContextRotateCTM(ctx.CGContext,(waveL>0||variant==7)?1.9:0.15*sin(variant*1.2)); // 左翅扑扇
+            UIBezierPath *lw=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(-S*0.18,-S*0.02,S*0.20,S*0.30)];
             [wing setFill];[lw fill];
+            CGContextRestoreGState(ctx.CGContext);
             CGContextSaveGState(ctx.CGContext);
             CGContextTranslateCTM(ctx.CGContext,S*0.72,S*0.56);
             CGContextRotateCTM(ctx.CGContext,-wave*1.9);
@@ -2843,6 +2965,8 @@ static UIImage *FloatAvatarFrame(NSInteger style,CGFloat size,NSInteger variant)
                  FillCircle(CGPointMake(S*0.375,S*0.21),S*0.014,UIColor.whiteColor);
                  FillCircle(CGPointMake(S*0.605,S*0.21),S*0.014,UIColor.whiteColor);}
             FillEllipse(CGRectMake(S*0.36,S*0.33,S*0.28,S*0.14),[UIColor colorWithRed:1 green:0.5 blue:0.05 alpha:1]);
+            if(variant==7)FillEllipse(CGRectMake(S*0.40,S*0.44,S*0.20,S*0.07),
+                [UIColor colorWithRed:0.95 green:0.42 blue:0.04 alpha:1]); // 张嘴嘎嘎叫
             StrokeLine(CGPointMake(S*0.38,S*0.40),CGPointMake(S*0.62,S*0.40),ink,S*0.013);
             FillEllipse(CGRectMake(S*0.27,S*0.34,S*0.11,S*0.07),[UIColor.systemPinkColor colorWithAlphaComponent:0.55]);
             FillEllipse(CGRectMake(S*0.62,S*0.34,S*0.11,S*0.07),[UIColor.systemPinkColor colorWithAlphaComponent:0.55]);
@@ -2850,21 +2974,33 @@ static UIImage *FloatAvatarFrame(NSInteger style,CGFloat size,NSInteger variant)
         }
     }];
 }
-static UIImage *FloatAvatarImage(NSInteger style,CGFloat size){return FloatAvatarFrame(style,size,0);}
 static NSArray<UIImage*> *gFloatFramesCache; static NSString *gFloatFramesKey;
+static NSString *FloatFramesKey(NSInteger style,CGFloat size){
+    NSInteger bucket=(NSInteger)lround(size/12.0)*12;
+    return [NSString stringWithFormat:@"%ld-%ld",(long)style,(long)bucket];
+}
+static UIImage *FloatAvatarImage(NSInteger style,CGFloat size){
+    // 首帧优先复用帧缓存，不重绘；缓存未命中才画一帧立即上屏
+    if(style!=5&&gFloatFramesCache&&[FloatFramesKey(style,size) isEqualToString:gFloatFramesKey])
+        return gFloatFramesCache.firstObject;
+    return FloatAvatarFrame(style,size,0);
+}
 static NSArray<UIImage*> *FloatAvatarFrames(NSInteger style,CGFloat size){
     if(style==5){UIImage *custom=FloatCustomImage(); if(custom)return @[custom]; style=0;}
-    // 单槽帧缓存：同形象同尺寸档不重绘（滑块/回前台/重装触发都复用），只留一份省内存
-    NSInteger bucket=(NSInteger)lround(size/12.0)*12;
-    NSString *key=[NSString stringWithFormat:@"%ld-%ld",(long)style,(long)bucket];
+    // 单槽帧缓存：同形象同尺寸档只预渲染一次（后台），之后滑块/回前台/重装全复用，不停加载
+    NSString *key=FloatFramesKey(style,size);
     if(gFloatFramesCache&&[key isEqualToString:gFloatFramesKey])return gFloatFramesCache;
-    // 待机循环：常态->挥手->回摆->挥手->常态->眨眼->双手举高->常态
-    UIImage *f0=FloatAvatarFrame(style,size,0);
-    gFloatFramesCache=@[f0,FloatAvatarFrame(style,size,1),FloatAvatarFrame(style,size,3),
-        FloatAvatarFrame(style,size,1),f0,FloatAvatarFrame(style,size,2),
-        FloatAvatarFrame(style,size,4),f0];
+    // 多元动作循环：常态->挥手->回摆->挥手->眨眼->双手举高->左倾/摇尾/摇竹->右倾->兴奋->常态
+    // 哆啦A梦每帧竹蜻蜓相位不同，循环即转动；其余形象尾巴/竹子/灯/翅膀随帧变化
+    NSMutableArray *frames=[NSMutableArray array];
+    for(NSNumber *v in @[@0,@1,@3,@1,@0,@2,@4,@5,@6,@7,@0,@2])
+        [frames addObject:FloatAvatarFrame(style,size,v.integerValue)];
+    gFloatFramesCache=[frames copy];
     gFloatFramesKey=key;
     return gFloatFramesCache;
+}
+static NSTimeInterval FloatAnimDuration(NSInteger style){
+    return style==0?3.6:7.2; // 哆啦A梦竹蜻蜓要转得快；其余慢循环省电
 }
 
 // ---------- 启动 / 触发 ----------
@@ -2881,6 +3017,7 @@ static NSArray<UIImage*> *FloatAvatarFrames(NSInteger style,CGFloat size){
 @property BOOL floatOnLeft;      // 靠左边还是右边
 @property NSTimer *floatDockTimer;
 @property CGPoint floatDragStart; // 拖拽起始中心，translation 叠加保证丝滑跟手
+@property NSString *lastFloatState; // 状态未变不重建动画，省主线程
 - (void)installGesture:(BOOL)force;
 - (void)refreshFloatState;
 - (void)applyFloatParams:(BOOL)redraw;
@@ -2908,8 +3045,12 @@ static NSArray<UIImage*> *FloatAvatarFrames(NSInteger style,CGFloat size){
     NSInteger type=TriggerType();
     // 回前台时按钮还在同一窗口就别重建（旧版每次回前台重建，靠边状态/位置被重置）
     if(!force&&type==3&&self.floatBtn&&self.floatBtn.superview==w){
+        // 已装好只钳位置：DidBecomeActive 启动时就会触发一次，6 秒后又触发，
+        // 旧版每次都重刷全部动画+重设定时器，纯浪费主线程
         self.floatBtn.center=CGPointMake(MIN(MAX(self.floatBtn.center.x,-FloatSize()*0.3),w.bounds.size.width+FloatSize()*0.3),
                                          [self floatClampY:self.floatBtn.center.y]);
+        [w bringSubviewToFront:self.floatBtn];
+        // 回前台时动画已被 stopFloatAnimations 停掉，必须恢复，否则卡通静止/靠边定时器丢失
         [self refreshFloatState];
         if(!self.floatDocked)[self scheduleFloatDock];
         return;
@@ -2942,12 +3083,21 @@ static NSArray<UIImage*> *FloatAvatarFrames(NSInteger style,CGFloat size){
         // 全身卡通透明底：无背景圆/边框/裁剪，只显示卡通本身
         btn.backgroundColor=UIColor.clearColor;
         btn.clipsToBounds=NO;
-        NSArray<UIImage*> *frames=FloatAvatarFrames(FloatStyle(),sz);
-        [btn setImage:frames.firstObject forState:UIControlStateNormal];
+        // 首帧先上屏，其余帧后台绘制：旧版主线程同步画 5 帧卡通，首次进入直接卡
+        NSInteger fstyle=FloatStyle();
+        [btn setImage:FloatAvatarImage(fstyle,sz) forState:UIControlStateNormal];
         btn.imageView.contentMode=UIViewContentModeScaleAspectFit;
-        btn.imageView.animationImages=frames.count>1?frames:nil;
-        btn.imageView.animationDuration=4.8; // 待机多状态循环
+        btn.imageView.animationDuration=FloatAnimDuration(fstyle); // 多元动作循环
         btn.imageView.animationRepeatCount=0;
+        __weak UIButton *weakBtn=btn;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+            NSArray<UIImage*> *frames=FloatAvatarFrames(fstyle,sz);
+            dispatch_async(dispatch_get_main_queue(),^{
+                UIButton *b=weakBtn; if(!b||b.superview!=w)return;
+                b.imageView.animationImages=frames.count>1?frames:nil;
+                [self refreshFloatState];
+            });
+        });
         btn.imageView.layer.masksToBounds=NO;
         btn.accessibilityLabel=@"LCUpdateChecker 悬浮按钮";
         UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragFloat:)];
@@ -2956,7 +3106,7 @@ static NSArray<UIImage*> *FloatAvatarFrames(NSInteger style,CGFloat size){
         UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(floatTapped:)];
         [tap requireGestureRecognizerToFail:pan];
         [btn addGestureRecognizer:tap];
-        [w addSubview:btn]; self.floatBtn=btn;
+        [w addSubview:btn]; [w bringSubviewToFront:btn]; self.floatBtn=btn;
         [self refreshFloatState];
         [self scheduleFloatDock];
     }
@@ -2967,13 +3117,18 @@ static NSArray<UIImage*> *FloatAvatarFrames(NSInteger style,CGFloat size){
 - (void)refreshFloatState{
     UIButton *btn=self.floatBtn; if(!btn)return;
     CALayer *il=btn.imageView.layer;
-    [il removeAnimationForKey:@"lcucBob"]; [il removeAnimationForKey:@"lcucJump"];
-    [il removeAnimationForKey:@"lcucWiggle"]; [il removeAnimationForKey:@"lcucGlow"];
-    [il removeAnimationForKey:@"lcucSway"]; [btn.layer removeAnimationForKey:@"lcucPeek"];
     BOOL hasLocal=NO,hasRemote=NO;
     for(LCUCUpdate *u in gUpdates.allValues){ if(u.origin==1)hasLocal=YES; else hasRemote=YES; }
     BOOL hasSelf=SelfUpdateAvailable();
     BOOL hasUpdate=hasLocal||hasRemote||hasSelf;
+    NSString *stateKey=[NSString stringWithFormat:@"%d-%d-%d-%d-%d-%d",
+        self.floatDocked,gChecking,hasLocal,hasRemote,hasSelf,self.floatOnLeft];
+    if([stateKey isEqualToString:self.lastFloatState]&&
+       (btn.imageView.isAnimating||self.floatDocked))return; // 动画用 transform 持续跑，不重绘不重建
+    self.lastFloatState=stateKey;
+    [il removeAnimationForKey:@"lcucBob"]; [il removeAnimationForKey:@"lcucJump"];
+    [il removeAnimationForKey:@"lcucWiggle"]; [il removeAnimationForKey:@"lcucGlow"];
+    [il removeAnimationForKey:@"lcucSway"]; [btn.layer removeAnimationForKey:@"lcucPeek"];
     if(self.floatDocked){
         // 靠边探头：停帧动画省电，每 4-6 秒滑出看一眼（露出约一半+歪头）再缩回
         [btn.imageView stopAnimating];
@@ -3066,14 +3221,23 @@ static NSArray<UIImage*> *FloatAvatarFrames(NSInteger style,CGFloat size){
         [self scheduleFloatDock]; // 延迟改动立即按新值计时
     }
     if(redraw){
-        NSArray<UIImage*> *frames=FloatAvatarFrames(FloatStyle(),sz);
-        [btn setImage:frames.firstObject forState:UIControlStateNormal];
-        btn.imageView.animationImages=frames.count>1?frames:nil;
-        btn.imageView.animationDuration=4.8; btn.imageView.animationRepeatCount=0;
+        // 帧预渲染放后台一次完成，滑块拖动不卡主线程；旧图先显示，好了再换
+        NSInteger st=FloatStyle(); __weak UIButton *weakBtn=btn;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+            NSArray<UIImage*> *frames=FloatAvatarFrames(st,sz);
+            dispatch_async(dispatch_get_main_queue(),^{
+                UIButton *b=weakBtn; if(!b||FloatStyle()!=st)return;
+                [b setImage:frames.firstObject forState:UIControlStateNormal];
+                b.imageView.animationImages=frames.count>1?frames:nil;
+                b.imageView.animationDuration=FloatAnimDuration(st); b.imageView.animationRepeatCount=0;
+                [self refreshFloatState];
+            });
+        });
     }
     [self refreshFloatState];
 }
 - (void)stopFloatAnimations{ // 进后台停动画省电
+    self.lastFloatState=nil; // 回前台强制重建动画
     [self.floatBtn.imageView stopAnimating];
     [self.floatBtn.imageView.layer removeAllAnimations];
     [self.floatBtn.layer removeAnimationForKey:@"lcucPeek"];
@@ -3168,19 +3332,40 @@ static void MotionEnded(id self,SEL _cmd,UIEventSubtype motion,UIEvent *event){
 }
 
 __attribute__((constructor)) static void LCUCInit(void){
-    // ctor 只排队，不做任何危险调用；延迟到主 runloop 且 LC 界面起来后初始化
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+    // ctor 只排队到下一个主 runloop（不再固定延迟 0.35 秒，卡通要立即出现）
+    dispatch_async(dispatch_get_main_queue(),^{
       @try{
-        // 启动保护：上次初始化未完成就崩了 -> 本次进安全模式（只保留手势，不 hook/不检测）
-        if([UD() boolForKey:@"LCUC.starting"]){
-            gSafeMode=YES;
-            LCUC_LOG(@"SAFE MODE: previous launch did not finish init, hooks/check disabled");
-        }
+        NSTimeInterval _t0=NSDate.date.timeIntervalSince1970;
+        // 卡通立即上屏：初始化第一件事就装悬浮按钮（首帧同步绘制、动画帧后台补），
+        // 不等 hook/缓存/检测。旧版只靠 DidBecomeActive（注册时已错过本次）+6 秒后兜底，
+        // 导致进入 LC 约 6 秒卡通才出现。窗口未就绪时 0.1 秒间隔短重试（最多约 3 秒）。
+        // 启动保护：先读上次标记再置位。旧版先 setBool:YES 再判断，标记恒为真，
+        // 导致每次启动必进安全模式、手动检测被禁用（0.5.5 实锤 bug）。
+        BOOL _prevStarting=[UD() boolForKey:@"LCUC.starting"];
+        if(_prevStarting)gSafeMode=YES; // 上次初始化未完成就崩了，本次只禁自动/hook
         [UD() setBool:YES forKey:@"LCUC.starting"];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{[UD() synchronize];}); // 标记及时落盘，崩溃才判得准；正常完成会在 init 末尾清除
+        if(!gUpdates)gUpdates=[NSMutableDictionary dictionary];
+        @try{[LCUCManager.shared installGesture:NO];}@catch(NSException *e){}
+        if(TriggerType()==3&&!LCUCManager.shared.floatBtn){
+            __block int _try=0;
+            __block void (^_retry)(void);
+            __weak void (^_weakRetry)(void);
+            _retry=^{
+                if(LCUCManager.shared.floatBtn||TriggerType()!=3||++_try>30)return;
+                @try{[LCUCManager.shared installGesture:NO];}@catch(NSException *e){}
+                if(!LCUCManager.shared.floatBtn)
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),_weakRetry);
+            };
+            _weakRetry=_retry;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),_retry);
+        }
+        DiagReset(); // 旧诊断日志不保留：每次启动清空，只记本次
+        if(gSafeMode)
+            LCUC_LOG(@"SAFE MODE: previous launch did not finish init, auto-check/hooks disabled, manual check still available");
         LCUC_LOG(@"loaded %@ safeMode=%d trigger=%ld",LCUC_VERSION,gSafeMode,(long)TriggerType());
         if(![UD() boolForKey:@"LCUC.v036"]){
             [UD() setBool:YES forKey:@"LCUC.v036"];
-            [UD() setBool:NO forKey:@"LCUC.starting"]; gSafeMode=NO;
             // 清掉旧版永久缓存的空候选，下次检测重新搜索
             NSMutableDictionary *cd=[SafeDict([UD() objectForKey:kCandidates]) mutableCopy];
             for(NSString *k in [cd.allKeys copy]) if(!SafeArray(SafeDict(cd[k])[@"items"]).count)[cd removeObjectForKey:k];
@@ -3188,10 +3373,17 @@ __attribute__((constructor)) static void LCUCInit(void){
             LCUC_LOG(@"upgraded to 0.3.6: guard+empty candidates cleared");
         }
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{ if(KeychainGet(@"github-token").length)[UD() setBool:YES forKey:@"LCUC.tokenSet"]; });
-        @try{LoadCache();}@catch(NSException *e){LCUC_LOG(@"LoadCache exception: %@",e);gUpdates=[NSMutableDictionary dictionary];}
         if(!gUpdates)gUpdates=[NSMutableDictionary dictionary];
-        @try{RevalidateUpdatesAgainstInstalled(@"启动",NO);} @catch(NSException *e){LCUC_LOG(@"startup revalidate exception: %@",e);}
-        @try{LoadSelfCache();}@catch(NSException *e){LCUC_LOG(@"LoadSelfCache exception: %@",e);}
+        // 缓存解析放后台：defaults 里缓存/候选/绑定数据量大，主线程同步解析拖首帧。
+        // 解析完回主线程刷角标/悬浮状态；hook 先装，期间无更新表也不挂角标，无副作用。
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+            @try{LoadCache();}@catch(NSException *e){LCUC_LOG(@"LoadCache exception: %@",e);}
+            @try{LoadSelfCache();}@catch(NSException *e){LCUC_LOG(@"LoadSelfCache exception: %@",e);}
+            dispatch_async(dispatch_get_main_queue(),^{
+                RefreshAllBanners();
+                [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];
+            });
+        });
         if(!gSafeMode){
             Swizzle(UIWindow.class,@selector(motionEnded:withEvent:),(IMP)MotionEnded,&origMotionEnded);
             Class banner=NSClassFromString(SafeString([UD() objectForKey:@"LCUC.bannerClass"])?:@"")
@@ -3222,9 +3414,9 @@ __attribute__((constructor)) static void LCUCInit(void){
         }
         [NSNotificationCenter.defaultCenter addObserverForName:@"LCUCUpdatesChanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
             dispatch_async(dispatch_get_main_queue(),^{RefreshAllBanners();ScanForBadges();});}];
-        if(!gSafeMode){NSTimer *scanT=[NSTimer scheduledTimerWithTimeInterval:5.0 repeats:YES block:^(NSTimer *t){
+        if(!gSafeMode){NSTimer *scanT=[NSTimer scheduledTimerWithTimeInterval:30.0 repeats:YES block:^(NSTimer *t){
             if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive)ScanForBadges();}];
-            scanT.tolerance=2.0;} // 3 秒一扫（无更新/弹窗时 ScanForBadges 内部直接跳过）
+            scanT.tolerance=10.0;} // 30 秒兜底一扫：角标主要靠 banner hook，扫描只是补漏，不必勤扫全窗口树
         [NSNotificationCenter.defaultCenter addObserverForName:@"LCUCTriggerChanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
             @try{[LCUCManager.shared installGesture];}@catch(NSException *e){LCUC_LOG(@"installGesture exception: %@",e);}}];
         [NSNotificationCenter.defaultCenter addObserverForName:@"LCUCFloatParamsChanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
@@ -3236,21 +3428,22 @@ __attribute__((constructor)) static void LCUCInit(void){
             [LCUCManager.shared stopFloatAnimations];}];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
             @try{[LCUCManager.shared installGesture:NO];}@catch(NSException *e){LCUC_LOG(@"installGesture exception: %@",e);}
-            @try{RevalidateUpdatesAgainstInstalled(@"回前台",YES);} @catch(NSException *e){LCUC_LOG(@"foreground revalidate exception: %@",e);}
-            CheckUpdates(NO,@"回前台",nil);
+            // 回前台只过间隔门：未到只读缓存红点，不扫描不联网
+            MaybeAutoCheck(@"回前台",nil);
         }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(6*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
             @try{[LCUCManager.shared installGesture:NO];}@catch(NSException *e){LCUC_LOG(@"installGesture exception: %@",e);}
-            CheckSelfUpdate(nil);
-            CheckUpdates(NO,@"启动",nil);
+            // 本体自检只随真正发生的检测一起跑，启动不单独联网
+            MaybeAutoCheck(@"启动",nil);
         });
         // 前台常驻时每 30 分钟醒一次，是否真检由间隔决定（日志记触发来源/跳过原因）
-        [NSTimer scheduledTimerWithTimeInterval:1800 repeats:YES block:^(NSTimer *t){CheckUpdates(NO,@"定时",nil);}];
+        [NSTimer scheduledTimerWithTimeInterval:1800 repeats:YES block:^(NSTimer *t){MaybeAutoCheck(@"定时",nil);}];
         // 初始化步骤全部完成即清启动标记（旧版等10秒：期间任何崩溃/杀进程都会让下次进安全模式，
         // 形成「首进崩、次进安全模式无标记无检测」的交替假象）
         [UD() setBool:NO forKey:@"LCUC.starting"];
-        [UD() synchronize];
-        LCUC_LOG(@"init ok, startup guard cleared");
+        // synchronize 是同步落盘，主线程调用直接卡首帧；放后台刷
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{[UD() synchronize];});
+        LCUC_LOG(@"init ok %.0fms, startup guard cleared",(NSDate.date.timeIntervalSince1970-_t0)*1000);
       }@catch(NSException *e){
         LCUC_LOG(@"LCUCInit exception: %@",e);
         gSafeMode=YES;
