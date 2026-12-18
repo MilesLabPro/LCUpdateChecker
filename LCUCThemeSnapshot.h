@@ -1,6 +1,18 @@
 #pragma once
 #import "LCUCThemeTypes.h"
 
+static inline NSString *LCUCThemeIdForLocalAlias(id rawValue) {
+    if (![rawValue isKindOfClass:NSString.class]) return nil;
+    NSString *value = [[rawValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
+    if ([value isEqualToString:kLCUCThemeIdWhale] ||
+        [value caseInsensitiveCompare:@"Whale-chan"] == NSOrderedSame ||
+        [value isEqualToString:@"鲸鱼娘"] || [value isEqualToString:@"鯨魚娘"]) return kLCUCThemeIdWhale;
+    if ([value isEqualToString:kLCUCThemeIdHash] || [value isEqualToString:@"哈希仙人"] ||
+        [[value stringByReplacingOccurrencesOfString:@" " withString:@"-"] isEqualToString:kLCUCThemeIdHash])
+        return kLCUCThemeIdHash;
+    return nil;
+}
+
 @implementation LCUCThemeSnapshot
 
 + (instancetype)snapshotWithThemeId:(NSString *)themeId
@@ -27,12 +39,29 @@
     if (!data.length) return nil;
     NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
     if (![root isKindOfClass:NSDictionary.class]) return nil;
-    id name = root[@"name"];
-    if ([name isKindOfClass:NSDictionary.class]) name = name[@"en"] ?: name[@"zh"];
-    id identifier = root[@"id"] ?: root[@"themeId"] ?: name ?: folderName;
-    if ([identifier isEqual:@"鲸鱼娘"]) identifier = kLCUCThemeIdWhale;
-    if (![identifier isKindOfClass:NSString.class]) return nil;
-    NSString *themeId = [identifier lowercaseString];
+    BOOL hasId = [root.allKeys containsObject:@"id"];
+    BOOL hasThemeId = [root.allKeys containsObject:@"themeId"];
+    NSString *themeId = nil;
+    if (hasId || hasThemeId) {
+        id rawId = hasId ? root[@"id"] : root[@"themeId"];
+        id rawThemeId = root[@"themeId"];
+        if (![rawId isKindOfClass:NSString.class] || (hasThemeId && ![rawThemeId isKindOfClass:NSString.class])) return nil;
+        themeId = [rawId lowercaseString];
+        if (!LCUCThemeIsWhitelisted(themeId) || (hasId && hasThemeId &&
+            ![themeId isEqualToString:[rawThemeId lowercaseString]]) ||
+            ![themeId isEqualToString:LCUCThemeIdForLocalAlias(folderName)]) return nil;
+    } else {
+        themeId = LCUCThemeIdForLocalAlias(folderName);
+        if (!themeId) {
+            id name = root[@"name"];
+            NSArray *names = [name isKindOfClass:NSDictionary.class] ? @[name[@"en"] ?: NSNull.null,
+                                                                          name[@"zh"] ?: NSNull.null] : @[name ?: NSNull.null];
+            for (id candidate in names) {
+                themeId = LCUCThemeIdForLocalAlias(candidate);
+                if (themeId) break;
+            }
+        }
+    }
     if (!LCUCThemeIsWhitelisted(themeId)) return nil;
     return [self _snapshotWithThemeId:themeId manifest:root error:NULL];
 }
