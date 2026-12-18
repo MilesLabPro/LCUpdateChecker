@@ -4,7 +4,7 @@
 
 <div align="center">
   <h1><b>LCUpdateChecker</b></h1>
-  <p><i>LiveContainer 已安装 App 更新检测插件 · 插件内下载安装 · 卡通悬浮提醒</i></p>
+  <p><i>LiveContainer 已安装 App 更新检测插件 · 插件内下载安装 · 桌面宠物提醒</i></p>
 </div>
 
 <div align="center">
@@ -18,13 +18,13 @@
 <p align="center"><b>简体中文</b> · <a href="./README.en.md">English</a></p>
 
 > **English Introduction**  
-> LCUpdateChecker is a tweak for LiveContainer that detects updates for installed apps from AltSources, GitHub Releases, or local IPA/source files. It adds iOS-style icon badges, downloads IPAs inside the tweak and hands them to LiveContainer for installation, provides a draggable animated cartoon floating button with multi-finger triggers, and can update itself from this repository's latest GitHub Release.
+> LCUpdateChecker is a tweak for LiveContainer that detects updates for installed apps from AltSources, GitHub Releases, or local IPA/source files. It adds iOS-style icon badges, downloads IPAs inside the tweak and hands them to LiveContainer for installation, provides a draggable animated desktop pet with multi-finger triggers, and can update itself from this repository's latest GitHub Release.
 
 ## 项目简介
 
-LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak，未签名 `dylib`）。它读取 LiveContainer 已安装的 App，对比 AltStore 源、GitHub Release 或本地 IPA / 本地源 JSON 中的版本，在有更新时给出图标角标、系统通知和卡通悬浮按钮提醒，并支持在插件内直接下载 IPA 交给 LiveContainer 安装。
+LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak，未签名 `dylib`）。它读取 LiveContainer 已安装的 App，对比 AltStore 源、GitHub Release 或本地 IPA / 本地源 JSON 中的版本，在有更新时给出图标角标、系统通知和桌面宠物提醒，并支持在插件内直接下载 IPA 交给 LiveContainer 安装。
 
-插件同时带本体自检：检查 `githubdulong/LCUpdateChecker` 的最新 Release，发现新版本时悬浮卡通会红色闪烁，可在设置里「检查本体更新」→「下载并自动替换」，点击该插件签名并重启 LiveContainer 完成升级。
+插件同时带本体自检：检查 `githubdulong/LCUpdateChecker` 的最新 Release，发现新版本时桌面宠物会红色闪烁，可在设置里「检查本体更新」→「下载并自动替换」，点击该插件签名并重启 LiveContainer 完成升级。
 
 ## 功能特性
 
@@ -35,7 +35,7 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
   - **已安装的源地址**：读取 LiveContainer 已添加的 AltSource JSON，按 `bundleId` 精确匹配版本；
   - **全网 GitHub**：按 App 名称搜索 GitHub Release，经严格筛选后匹配仓库；
   - **本地 IPA 与本地源 JSON**：读取本地 IPA 文件或本地源 JSON 进行版本对比。
-- **卡片式设置页**：浅灰背景、白色大圆角分组卡片，分组标题与简短说明在卡片上方；设置按常用、可更新、检测、GitHub、悬浮卡通、通知、诊断与关于分组，同类项聚类相邻；开关右对齐，检测范围与红点样式为分段选择器。
+- **卡片式设置页**：浅灰背景、白色大圆角分组卡片，分组标题与简短说明在卡片上方；设置按常用、可更新、检测、GitHub、桌面宠物、通知、诊断与关于分组，同类项聚类相邻；开关右对齐，检测范围与红点样式为分段选择器。
 - **加强检测**：
   - **bundleId 精确反查 GitHub**：优先用真实 `bundleId` 搜索仓库描述，再逐级补充名称查询，中文 App 名也能匹配；
   - **包内链接提取仓库**：从安装包的 `Info.plist` / `LCAppInfo.plist` 链接类字段提取 `owner/repo`，链接明确时高置信自动绑定；
@@ -63,13 +63,13 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
 - **内嵌更新说明**：更新详情内直接查看 Release notes 或源提供的更新说明。
 - **忽略列表**：可忽略指定 App 的当前版本，之后不再提醒；支持一键恢复。
 
-### 触发方式与悬浮按钮
+### 触发方式与桌面宠物
 
-- **默认卡通悬浮按钮**：首次使用默认以悬浮按钮触发，点按悬浮按钮即可打开设置。
-- **全身动态形象**：呼吸浮动、眨眼、挥手、探头、偶尔跳跃；检测中快速摆动。
-- **内置多形象**：哆啦A梦（默认）/ 熊猫 / 橘猫 / 机器人 / 小黄鸭，也可填写透明 PNG 图片直链使用自定义形象。
-- **悬浮按钮交互**：拖拽跟手并带倾斜反馈，松手自动吸边；靠边后虚化到只保留约 20% 可见宽度，并每隔 4–6 秒探头查看；支持大小、靠边透明度、靠边隐藏延迟滑块，实时生效。
-- **状态闪烁**：有 App 更新时卡通黄色闪烁并兴奋跳动；本地 IPA / 本地源更新或本体更新时卡通红色闪烁。
+- **默认桌面宠物**：首次使用默认以桌面宠物触发，点按桌面宠物即可打开设置。
+- **形象选择**：哆啦A梦（默认，程序绘制多动作动态）、鲸鱼动画、哈希仙人动画，或填写透明图片直链使用自定义图片。
+- **在线动画**：鲸鱼动画 / 哈希仙人动画点开列表选择下载，按项目缓存原生动画（每项目最多 3 个，超了自动覆盖最旧），透明底循环播放，之后离线使用缓存。
+- **桌面宠物交互**：拖拽跟手并带倾斜反馈，松手自动吸边；靠边后保留约 40% 可见宽度，并每隔约 5 秒探头滑出；支持大小、靠边透明度、靠边隐藏延迟滑块，实时生效。
+- **状态闪烁**：有 App 更新时桌面宠物黄色闪烁；本地 IPA / 本地源更新或本体更新时红色闪烁。
 - **其他触发方式**：多指点按（2 / 3 / 4 / 5 指）、多指长按、摇一摇，可在设置中切换。
 
 ### 通知与维护
@@ -103,7 +103,7 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
 4. 回到 LiveContainer，在 Tweaks 列表中**点击该插件进行签名**。  
    **重要：必须签名后插件才会被加载，未签名不生效。**
 5. 完全退出并重新启动 LiveContainer。
-6. 启动后默认会出现卡通悬浮按钮，点按悬浮按钮打开 LCUpdateChecker 设置。若想改用多指手势或摇一摇，可在设置页「触发方式」中切换。
+6. 启动后默认会出现桌面宠物，点按桌面宠物打开 LCUpdateChecker 设置。若想改用多指手势或摇一摇，可在设置页「触发方式」中切换。
 
 > 如果 LiveContainer 的 Tweaks 列表支持开关，请同时确认 `LCUpdateChecker` 已启用。
 
@@ -122,7 +122,7 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
 
 ### 1. 打开设置
 
-默认触发方式为**卡通悬浮按钮**，点按悬浮按钮打开设置。也可以在设置里把触发方式改为：
+默认触发方式为**桌面宠物**，点按桌面宠物打开设置。也可以在设置里把触发方式改为：
 
 - 多指点按（默认 3 指，可改 2 / 4 / 5 指）
 - 多指长按
@@ -187,18 +187,18 @@ GitHub 搜索可能遇到同名 App。插件会优先用 `bundleId` 精确反查
 
 LCUpdateChecker 会检查 `githubdulong/LCUpdateChecker` 的 GitHub Release 最新版本：
 
-- 检测到本体有新版本时，悬浮卡通红色闪烁。
+- 检测到本体有新版本时，桌面宠物红色闪烁。
 - 设置页 →「检查本体更新」显示当前版本 → 最新版本，可查看更新说明、执行「下载并自动替换」或重新检查。
 - 下载后会自动覆盖 Tweaks 文件夹中的 `LCUpdateChecker.dylib`，在 LiveContainer 里点击该插件签名并重启 LiveContainer 后生效。
 
-### 8. 悬浮按钮参数
+### 8. 桌面宠物参数
 
-在设置页「悬浮按钮形象」中可选择内置形象或自定义图片；「自定义形象地址」支持透明 PNG 直链（≤5MB），保存后自动下载并缓存。
+在设置页「桌面宠物形象」中可选择哆啦A梦（默认）或自定义图片；「自定义形象地址」支持透明 PNG / JPG 直链（≤5MB），保存后自动下载并缓存。「鲸鱼动画」「哈希仙人动画」是独立入口，点开列表选择下载并缓存原生动画。
 
-- **悬浮按钮大小**：36–84 滑块（默认 56）
+- **桌面宠物大小**：24–120 滑块（默认 56）
 - **靠边透明度**：10%–90% 滑块，决定靠边虚化后的不透明度（默认 35%）
-- **靠边隐藏延迟**：0–15 秒滑块，0 表示永不靠边（默认 3 秒）
-- 拖拽时按钮会放大并随速度倾斜；松手后自动吸边，靠边只保留约 20% 可见宽度，点按或拖出恢复完整显示。
+- **靠边隐藏延迟**：0–60 秒滑块，0 表示不隐藏（默认 3 秒）
+- 拖拽时桌面宠物会放大并随速度倾斜；松手后自动吸边，靠边保留约 40% 可见宽度，每隔约 5 秒探头滑出，点按或拖出恢复完整显示。
 - 有更新时黄色闪烁，本地更新或本体更新时红色闪烁。
 
 ### 9. 通知与诊断
@@ -212,7 +212,7 @@ LCUpdateChecker 会检查 `githubdulong/LCUpdateChecker` 的 GitHub Release 最�
 | 设置项 | 说明 |
 | --- | --- |
 | 启用更新检测 | 总开关 |
-| 触发方式 | 多指点按 / 多指长按 / 摇一摇 / 悬浮按钮（默认） |
+| 触发方式 | 多指点按 / 多指长按 / 摇一摇 / 桌面宠物（默认） |
 | 触发指数 | 2 / 3（默认）/ 4 / 5 指 |
 | 检测间隔 | 1 / 3 / 6 / 12 / 24 小时或手动 |
 | 检测范围 | 已安装的源地址 / 全网 GitHub / 源 + GitHub 双开 |
@@ -227,12 +227,14 @@ LCUpdateChecker 会检查 `githubdulong/LCUpdateChecker` 的 GitHub Release 最�
 | 测试通知 | 安排一条测试通知 |
 | 诊断信息 | 查看最近一次检测日志 |
 | 立即检测 | 立即执行一次完整检测 |
-| 悬浮按钮形象 | 哆啦A梦 / 熊猫 / 橘猫 / 机器人 / 小黄鸭 / 自定义图片 |
-| 自定义形象地址 | 透明 PNG 图片直链，保存后下载缓存 |
-| 悬浮按钮大小 | 36–84 滑块 |
+| 桌面宠物形象 | 哆啦A梦（默认）/ 自定义图片 |
+| 鲸鱼动画 | 点开列表选择下载原生动画缓存（每项目最多 3 个，自动覆盖最旧） |
+| 哈希仙人动画 | 点开列表选择下载原生动画缓存（每项目最多 3 个，自动覆盖最旧） |
+| 自定义形象地址 | 透明 PNG / JPG 图片直链，保存后下载缓存 |
+| 桌面宠物大小 | 24–120 滑块 |
 | 靠边透明度 | 10%–90% 滑块 |
-| 靠边隐藏延迟 | 0–15 秒滑块 |
-| 悬浮按钮说明 | 悬浮按钮交互与参数说明 |
+| 靠边隐藏延迟 | 0–60 秒滑块（0 = 不隐藏） |
+| 桌面宠物说明 | 桌面宠物交互与参数说明 |
 | 检查本体更新 | 检查并下载插件自身新版本 |
 | 内置大源聚合 | 默认开启，聚合 SideStore Community / AltGallery / CyPwn / Quantum Source++ / WuXu 五个源，可关闭 |
 
@@ -296,7 +298,7 @@ GitHub 的仓库搜索接口有**单独的限额**（约 30 次/分钟），与�
 IOS_SDK=/path/to/iPhoneOS.sdk ./build.sh
 ```
 
-依赖框架：`UIKit`、`Foundation`、`Security`、`QuartzCore`、`CoreGraphics`、`UserNotifications`、`ImageIO` 与 `compression`。
+依赖框架：`UIKit`、`Foundation`、`Security`、`QuartzCore`、`CoreGraphics`、`UserNotifications`、`ImageIO`、`AVFoundation`、`CoreMedia` 与 `compression`。
 
 ## 注意事项
 
@@ -309,6 +311,9 @@ IOS_SDK=/path/to/iPhoneOS.sdk ./build.sh
 
 ## 致谢
 
+- 鲸鱼动画来自 [whale.clawdondesk.com](https://whale.clawdondesk.com/)，作者 ZipZipPipe、上善无形、鹿鹿，授权 CC BY-NC-SA 4.0，点选后在线下载缓存。
+- 哈希仙人动画来自 [hash-sage-art.pages.dev/progress](https://hash-sage-art.pages.dev/progress/)，作者鹿鹿，点选后在线下载缓存。
+- 哆啦A梦为程序绘制的非商业同人致敬形象，角色 © 藤子·F·不二雄 / 藤子制作 / 小学馆，未打包官方素材。
 - [LiveContainer](https://github.com/LiveContainer/LiveContainer)：提供 Tweak 加载与 App 安装能力。
 - [Getipa](https://github.com/sngxpro3/Getipa)：参考项目。
 - 所有为 LiveContainer 生态做出贡献的开发者。

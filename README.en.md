@@ -4,7 +4,7 @@
 
 <div align="center">
   <h1><b>LCUpdateChecker</b></h1>
-  <p><i>Update checker for apps installed in LiveContainer · In-app downloading · Cartoon floating reminder</i></p>
+  <p><i>Update checker for apps installed in LiveContainer · In-app downloading · Desktop pet reminder</i></p>
 </div>
 
 <div align="center">
@@ -19,9 +19,9 @@
 
 ## Introduction
 
-LCUpdateChecker is an update-checking tweak (unsigned `dylib`) that runs inside **LiveContainer**. It reads the apps installed in LiveContainer and compares their versions against AltSources, GitHub Releases, or local IPA / local source JSON files. When updates are available, it shows icon badges, system notifications, and a cartoon floating button, and can download an IPA inside the tweak and hand it to LiveContainer for installation.
+LCUpdateChecker is an update-checking tweak (unsigned `dylib`) that runs inside **LiveContainer**. It reads the apps installed in LiveContainer and compares their versions against AltSources, GitHub Releases, or local IPA / local source JSON files. When updates are available, it shows icon badges, system notifications, and a desktop pet, and can download an IPA inside the tweak and hand it to LiveContainer for installation.
 
-The tweak also checks its own updates: it looks at the latest GitHub Release of `githubdulong/LCUpdateChecker` and flashes the floating cartoon in red when a new version is available; in Settings, use “Check Tweak Update” → “Download & Auto-Replace”, then sign and restart LiveContainer to finish upgrading.
+The tweak also checks its own updates: it looks at the latest GitHub Release of `githubdulong/LCUpdateChecker` and flashes the desktop pet in red when a new version is available; in Settings, use “Check Tweak Update” → “Download & Auto-Replace”, then sign and restart LiveContainer to finish upgrading.
 
 ## Features
 
@@ -32,7 +32,7 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
   - **Installed source URLs**: reads the AltSource JSON files added in LiveContainer and matches versions by exact `bundleId`;
   - **Global GitHub**: searches GitHub Releases by app name and filters candidates strictly before matching repositories;
   - **Local IPA and local source JSON**: compares versions using local IPA files or local source JSON files.
-- **Card-style Settings UI**: light gray background with white rounded group cards; each section title and short description sit above its card. Settings are grouped into Quick, Updates, Detection, GitHub, Floating Cartoon, Notifications, and Diagnostics & About, with related items together; switches are right-aligned and detection scope / badge style use segmented controls.
+- **Card-style Settings UI**: light gray background with white rounded group cards; each section title and short description sit above its card. Settings are grouped into Quick, Updates, Detection, GitHub, Desktop Pet, Notifications, and Diagnostics & About, with related items together; switches are right-aligned and detection scope / badge style use segmented controls.
 - **Enhanced detection**:
   - **Exact bundleId reverse lookup on GitHub**: searches repository descriptions with the real `bundleId` first, then falls back to progressively broader name queries, so apps with Chinese names can also be matched;
   - **Repository extraction from bundle metadata**: extracts `owner/repo` from link fields in `Info.plist` / `LCAppInfo.plist`; a clear in-bundle link is bound automatically as a high-confidence match;
@@ -60,13 +60,13 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 - **Embedded release notes**: update details show the Release notes or the update description provided by the source.
 - **Ignore list**: ignore the current version of a specific app so it stops being reported; restore ignored versions with one tap.
 
-### Triggers and Floating Button
+### Triggers and Desktop Pet
 
-- **Cartoon floating button by default**: out of the box, tap the floating button to open Settings.
-- **Full-body animation**: breathing float, blinking, waving, peeking, and occasional jumps; fast wiggling while checking.
-- **Built-in characters**: Doraemon (default) / Panda / Orange Cat / Robot / Yellow Duck, plus a custom transparent PNG image URL.
-- **Floating button interaction**: drag follows the finger with tilt feedback, snaps to the screen edge on release; when docked, it fades to about 20% visible width and peeks out every 4–6 seconds. Sliders adjust size, dockside opacity, and hide delay, taking effect immediately.
-- **State flashes**: app updates make the cartoon flash yellow and bounce excitedly; local IPA / local source updates or self-updates make it flash red.
+- **Desktop pet by default**: out of the box, tap the desktop pet to open Settings.
+- **Characters**: Doraemon (default, program-drawn multi-action animation), Whale animations, Hash Sage animations, or a custom image.
+- **Online animations**: Whale animations and Hash Sage animations open a gallery where you choose what to download; native animations are cached per project (up to 3, oldest auto-replaced) and loop transparently offline after downloading.
+- **Desktop pet interaction**: drag follows the finger with tilt feedback, snaps to the screen edge on release; when docked, about 40% remains visible and it peeks out every ~5 seconds. Sliders adjust size, dockside opacity, and hide delay, taking effect immediately.
+- **State flashes**: app updates make the pet flash yellow; local IPA / local source updates or self-updates make it flash red.
 - **Other triggers**: multi-finger tap (2 / 3 / 4 / 5 fingers), multi-finger long press, or shake, selectable in Settings.
 
 ### Notifications and Maintenance
@@ -100,7 +100,7 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 4. Go back to LiveContainer and **tap the tweak in the Tweaks list to sign it**.  
    **Important: the tweak is only loaded after signing. It will not take effect while unsigned.**
 5. Fully quit and relaunch LiveContainer.
-6. A cartoon floating button appears by default; tap it to open LCUpdateChecker Settings. You can switch to multi-finger gestures or shake in the “Trigger Method” setting.
+6. A desktop pet appears by default; tap it to open LCUpdateChecker Settings. You can switch to multi-finger gestures or shake in the “Trigger Method” setting.
 
 > If your LiveContainer Tweaks list provides enable switches, make sure `LCUpdateChecker` is enabled as well.
 
@@ -119,7 +119,7 @@ Delete `LCUpdateChecker.dylib` from LiveContainer's Tweaks folder and restart Li
 
 ### 1. Open Settings
 
-The default trigger is the **cartoon floating button**; tap it to open Settings. Other trigger methods can be selected in Settings:
+The default trigger is the **desktop pet**; tap it to open Settings. Other trigger methods can be selected in Settings:
 
 - Multi-finger tap (default 3 fingers; 2 / 4 / 5 selectable)
 - Multi-finger long press
@@ -184,18 +184,18 @@ If the Release asset is not an IPA (for example zip / deb / tweak package), the 
 
 LCUpdateChecker checks the latest GitHub Release of `githubdulong/LCUpdateChecker`:
 
-- When a newer version exists, the floating cartoon flashes red.
+- When a newer version exists, the desktop pet flashes red.
 - Settings → “Check Tweak Update” shows current version → latest version, release notes, a “Download & Auto-Replace” action, and a re-check button.
 - After downloading, the old `LCUpdateChecker.dylib` in the Tweaks folder is overwritten automatically; sign it in LiveContainer and restart LiveContainer to apply.
 
-### 8. Floating Button Parameters
+### 8. Desktop Pet Parameters
 
-In Settings → “Floating Button Style”, choose a built-in character or enter a custom image URL. The custom URL accepts a transparent PNG direct link (≤5 MB), which is downloaded and cached after saving.
+In Settings → “Desktop Pet Style”, choose Doraemon (default) or a custom image. “Custom Image URL” accepts a transparent PNG / JPG direct link (≤5 MB), which is downloaded and cached after saving. “Whale Animations” and “Hash Sage Animations” are separate entries that open their galleries for selecting and caching native animations.
 
-- **Floating button size**: 36–84 slider (default 56)
+- **Desktop pet size**: 24–120 slider (default 56)
 - **Dockside opacity**: 10%–90% slider for opacity after docking (default 35%)
-- **Dockside hide delay**: 0–15 seconds slider; 0 means never dock (default 3 s)
-- While dragging, the button enlarges and tilts with speed; on release it snaps to an edge, leaving about 20% visible width while docked. Tap or drag it out to restore full size.
+- **Dockside hide delay**: 0–60 seconds slider; 0 means never hide (default 3 s)
+- While dragging, the pet enlarges and tilts with speed; on release it snaps to an edge, leaving about 40% visible width while docked and peeking out every ~5 seconds. Tap or drag it out to restore full size.
 - Flashes yellow for app updates, red for local updates or self-updates.
 
 ### 9. Notifications and Diagnostics
@@ -209,7 +209,7 @@ In Settings → “Floating Button Style”, choose a built-in character or ente
 | Setting | Description |
 | --- | --- |
 | Enable Update Checking | Master switch |
-| Trigger Method | Multi-finger tap / multi-finger long press / shake / floating button (default) |
+| Trigger Method | Multi-finger tap / multi-finger long press / shake / desktop pet (default) |
 | Finger Count | 2 / 3 (default) / 4 / 5 fingers |
 | Check Interval | 1 / 3 / 6 / 12 / 24 hours or manual |
 | Detection Scope | Installed source URLs / Global GitHub / Sources + GitHub |
@@ -224,12 +224,14 @@ In Settings → “Floating Button Style”, choose a built-in character or ente
 | Test Notification | Schedules a test notification |
 | Diagnostics | Shows the latest check log |
 | Check Now | Runs a full check immediately |
-| Floating Button Style | Doraemon / Panda / Orange Cat / Robot / Yellow Duck / custom image |
-| Custom Image URL | Transparent PNG direct link, downloaded and cached after saving |
-| Floating Button Size | 36–84 slider |
+| Desktop Pet Style | Doraemon (default) / custom image |
+| Whale Animations | Opens the gallery to download and cache native animations (up to 3 cached; oldest auto-replaced) |
+| Hash Sage Animations | Opens the gallery to download and cache native animations (up to 3 cached; oldest auto-replaced) |
+| Custom Image URL | Transparent PNG / JPG direct link, downloaded and cached after saving |
+| Desktop Pet Size | 24–120 slider |
 | Dockside Opacity | 10%–90% slider |
-| Dockside Hide Delay | 0–15 second slider |
-| Floating Button Help | Explains floating button interactions and parameters |
+| Dockside Hide Delay | 0–60 second slider (0 = never hide) |
+| Desktop Pet Help | Explains desktop pet interactions and parameters |
 | Check Tweak Update | Checks for and downloads a new version of the tweak itself |
 | Built-in Source Aggregation | Enabled by default; aggregates SideStore Community / AltGallery / CyPwn / Quantum Source++ / WuXu, can be disabled |
 
@@ -293,7 +295,7 @@ Local build (requires the iOS SDK):
 IOS_SDK=/path/to/iPhoneOS.sdk ./build.sh
 ```
 
-Frameworks: `UIKit`, `Foundation`, `Security`, `QuartzCore`, `CoreGraphics`, `UserNotifications`, `ImageIO`, and `compression`.
+Frameworks: `UIKit`, `Foundation`, `Security`, `QuartzCore`, `CoreGraphics`, `UserNotifications`, `ImageIO`, `AVFoundation`, `CoreMedia`, and `compression`.
 
 ## Notes
 
@@ -308,6 +310,9 @@ Frameworks: `UIKit`, `Foundation`, `Security`, `QuartzCore`, `CoreGraphics`, `Us
 
 - [LiveContainer](https://github.com/LiveContainer/LiveContainer): provides Tweak loading and app installation.
 - [Getipa](https://github.com/sngxpro3/Getipa): reference project.
+- Whale animations come from [whale.clawdondesk.com](https://whale.clawdondesk.com/), by ZipZipPipe, 上善无形 and 鹿鹿, licensed CC BY-NC-SA 4.0; downloaded and cached on demand.
+- Hash Sage animations come from [hash-sage-art.pages.dev/progress](https://hash-sage-art.pages.dev/progress/), by 鹿鹿; downloaded and cached on demand.
+- Doraemon is a program-drawn non-commercial fan tribute; character © Fujiko F. Fujio / Fujiko Pro / Shogakukan; no official assets are bundled.
 - All developers contributing to the LiveContainer ecosystem.
 
 ## License
