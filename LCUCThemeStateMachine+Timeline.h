@@ -425,6 +425,7 @@
         CGFloat margin = 6.0;
         CGFloat halfW = canvasSz.width * 0.5;
         CGFloat rawX = _onLeft ? (_leftEdge + halfW + margin) : (_rightEdge - halfW - margin);
+        if (_freeExpanded && _expandedCenterX > 0) rawX = _expandedCenterX;
         d.targetCenterX = LCUCPixelAlign(rawX, _screenScale);
         d.alpha = 1.0;
         d.animatePosition = (_positionStage == LCUCThemePosExpanding && _stageMoveEndMs > nowMs);

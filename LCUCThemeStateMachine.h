@@ -72,6 +72,8 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
     LCUCThemeSleepStage _sleepStage;
     CGRect _windowBounds;
     CGFloat _leftEdge, _rightEdge, _screenScale, _floatSizePt, _dockAlpha;
+    CGFloat _expandedCenterX;
+    BOOL _freeExpanded;
     BOOL (^_assetReadyLookup)(NSString *);
     double (^_clipDurationMsLookup)(NSString *);
 }
@@ -107,6 +109,8 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 // 交互事件
 - (LCUCThemeDisplayDecision *)beginDragOnLeft:(BOOL)onLeft nowMs:(double)nowMs;
 - (LCUCThemeDisplayDecision *)endDragToLeft:(BOOL)onLeft alreadyNearEdge:(BOOL)nearEdge nowMs:(double)nowMs;
+// 拖到任意位置：中心 X 持久自由位置；只有靠侧边（近边）才自动收起
+- (LCUCThemeDisplayDecision *)endDragAtCenterX:(CGFloat)centerX nearEdge:(BOOL)nearEdge nowMs:(double)nowMs;
 - (LCUCThemeDisplayDecision *)tapAtMs:(double)nowMs didOpenSettings:(BOOL *)outOpenSettings;
 - (LCUCThemeDisplayDecision *)beginHoldPeekAtMs:(double)nowMs;
 - (LCUCThemeDisplayDecision *)endHoldPeekAtMs:(double)nowMs;
@@ -162,6 +166,8 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
         _activityFrequency = @"high";
         if (snapshot.activityStates.count) _activityAtMs = nowMs + [self _activityDelayMsFirst:YES];
         _lastInteractMs = nowMs;
+        _freeExpanded = NO;
+        _expandedCenterX = 0;
         [self _scheduleDockFromMs:nowMs];
     }
     return self;
@@ -208,6 +214,8 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
     [self _bumpGeneration];
     _lastInteractMs = nowMs;
     _stageMoveStartMs = 0; _stageMoveEndMs = 0; _clipEndMs = 0;
+    _freeExpanded = NO;
+    _expandedCenterX = 0;
     _minDisplayUntilMs = 0; _autoReturnAtMs = 0; _sleepStageEndMs = 0;
     _holdingPeek = NO;
     [self _cancelPeekTimers];
@@ -245,7 +253,7 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 }
 
 - (void)_scheduleDockFromMs:(double)nowMs {
-    if (_dockDelayMs > 0.0 && _positionStage == LCUCThemePosExpanded && !_inBackground) {
+    if (_dockDelayMs > 0.0 && _positionStage == LCUCThemePosExpanded && !_inBackground && !_freeExpanded) {
         _dockDeadlineMs = nowMs + _dockDelayMs;
     } else {
         _dockDeadlineMs = 0.0;
@@ -356,7 +364,33 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
     _holdingPeek = NO;
     [self _cancelPeekTimers];
     _positionStage = LCUCThemePosExpanded;
+    _freeExpanded = NO;
+    _expandedCenterX = 0;
     [self _scheduleDockFromMs:nowMs];
+    [self _consumePendingBatchIfReadyAtMs:nowMs];
+    return [self currentDecisionAtMs:nowMs];
+}
+
+- (LCUCThemeDisplayDecision *)endDragAtCenterX:(CGFloat)centerX nearEdge:(BOOL)nearEdge nowMs:(double)nowMs {
+    [self _bumpGeneration];
+    _lastInteractMs = nowMs;
+    _holdingPeek = NO;
+    [self _cancelPeekTimers];
+    [self _wakeIfSleepingAtMs:nowMs playWake:NO];
+    _positionStage = LCUCThemePosExpanded;
+    CGFloat mid = (_leftEdge + _rightEdge) * 0.5;
+    _onLeft = centerX < mid;
+    if (nearEdge) {
+        // 靠到侧边才自动收起贴边
+        _freeExpanded = NO;
+        _expandedCenterX = 0;
+        [self _scheduleDockFromMs:nowMs];
+    } else {
+        // 任意位置停驻：保持展开，不自动靠边
+        _freeExpanded = YES;
+        _expandedCenterX = centerX;
+        _dockDeadlineMs = 0;
+    }
     [self _consumePendingBatchIfReadyAtMs:nowMs];
     return [self currentDecisionAtMs:nowMs];
 }
@@ -386,6 +420,8 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
     [self _wakeIfSleepingAtMs:nowMs playWake:NO];
     _positionStage = LCUCThemePosExpanding;
     _dockDeadlineMs = 0;
+    _freeExpanded = NO;
+    _expandedCenterX = 0;
     _stageMoveStartMs = nowMs;
     _stageMoveEndMs = nowMs + 280.0;
     return [self currentDecisionAtMs:nowMs];
@@ -398,6 +434,8 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
     }
     [self _bumpGeneration];
     _dockDeadlineMs = 0;
+    _freeExpanded = NO;
+    _expandedCenterX = 0;
     _holdingPeek = NO;
     [self _cancelPeekTimers];
 
@@ -421,6 +459,8 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
     [self _cancelPeekTimers];
     _stageMoveStartMs = _stageMoveEndMs = 0;
     _clipEndMs = 0;
+    _freeExpanded = NO;
+    _expandedCenterX = 0;
     _sleepStage = LCUCThemeSleepAwake;
     _sleepStageEndMs = 0;
     _positionStage = LCUCThemePosDocked;

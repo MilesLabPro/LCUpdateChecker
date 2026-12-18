@@ -248,9 +248,15 @@
         }
     } else if (gr.state == UIGestureRecognizerStateEnded || gr.state == UIGestureRecognizerStateCancelled) {
         CGPoint vel = [gr velocityInView:w];
-        CGFloat projected = v.center.x + vel.x * 0.18;
+        // 自由落点：按甩动方向预测中心，只有贴近左右侧边才收起，其它位置停住
+        CGFloat projected = MIN(MAX(v.center.x + vel.x * 0.18, 10.0), w.bounds.size.width - 10.0);
         BOOL toLeft = (projected < w.bounds.size.width * 0.5);
-        LCUCThemeDisplayDecision *dec = [_stateMachine endDragToLeft:toLeft alreadyNearEdge:NO nowMs:now];
+        CGFloat size = _lastDecision ? _lastDecision.canvasSizePt.width : v.bounds.size.width;
+        CGFloat edgeZone = round(size * 0.25) + 30.0; // 参考 clawd：窗宽 25% + 30pt 容差
+        CGFloat leftGap = projected - size * 0.5;                  // 窗口左边距屏边距离
+        CGFloat rightGap = w.bounds.size.width - (projected + size * 0.5); // 窗口右边距屏边距离
+        BOOL nearEdge = (leftGap <= edgeZone) || (rightGap <= edgeZone);
+        LCUCThemeDisplayDecision *dec = [_stateMachine endDragAtCenterX:projected nearEdge:nearEdge nowMs:now];
         CGFloat targetY = clampY ? clampY(v.center.y, dec.canvasSizePt.height)
                                  : [self _clampCenterY:v.center.y forCanvasHeight:dec.canvasSizePt.height];
         CGPoint target = CGPointMake(dec.targetCenterX, targetY);

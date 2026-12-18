@@ -402,6 +402,48 @@ static void TestEnterDocked(LCUCThemeSnapshot *snapshot) {
     }
 }
 
+// 自由落点：拖到中间停在原地并保持展开；靠到左右侧边才自动收起
+static void TestFreeDrop(LCUCThemeSnapshot *snapshot) {
+    LCUCThemeStateMachine *machine = [[LCUCThemeStateMachine alloc] initWithSnapshot:snapshot nowMs:0];
+    machine.windowBounds = CGRectMake(0, 0, 390, 844);
+    machine.leftEdge = 0;
+    machine.rightEdge = 390;
+    machine.screenScale = 3.0;
+    machine.floatSizePt = 100.0;
+    machine.dockDelayMs = 3000.0;
+    machine.assetReadyLookup = ^BOOL(NSString *file) { return YES; };
+    machine.clipDurationMsLookup = ^double(NSString *file) { return 1000.0; };
+
+    // 拖到中间（x=180）松手：停在原位、展开态，不排自动靠边
+    LCUCThemeDisplayDecision *dec = [machine endDragAtCenterX:180.0 nearEdge:NO nowMs:0];
+    CHECK(dec.positionStage == LCUCThemePosExpanded && !dec.miniMode, "Mid-screen drop stays expanded");
+    CHECK_NEAR(dec.targetCenterX, 180.0, 0.01, "Mid-screen drop keeps dropped center");
+    LCUCThemeDisplayDecision *later = [machine advanceToMs:10000];
+    CHECK(later.positionStage == LCUCThemePosExpanded && !later.miniMode, "Mid-screen pet never auto-collapses");
+
+    // 左侧靠边（x=10）：自动收起贴边
+    dec = [machine endDragAtCenterX:10.0 nearEdge:YES nowMs:11000];
+    CHECK(dec.positionStage == LCUCThemePosExpanded && !dec.miniMode, "Edge drop starts expanded before dock delay");
+    later = [machine advanceToMs:11000 + 3000 + 100];
+    CHECK(later.positionStage == LCUCThemePosEnteringMini || later.positionStage == LCUCThemePosDocked,
+          "Edge drop auto-collapses after dock delay");
+
+    // 右侧靠边同样收起
+    LCUCThemeStateMachine *m2 = [[LCUCThemeStateMachine alloc] initWithSnapshot:snapshot nowMs:0];
+    m2.windowBounds = CGRectMake(0, 0, 390, 844);
+    m2.leftEdge = 0;
+    m2.rightEdge = 390;
+    m2.screenScale = 3.0;
+    m2.floatSizePt = 100.0;
+    m2.dockDelayMs = 3000.0;
+    m2.assetReadyLookup = ^BOOL(NSString *file) { return YES; };
+    m2.clipDurationMsLookup = ^double(NSString *file) { return 1000.0; };
+    [m2 endDragAtCenterX:380.0 nearEdge:YES nowMs:0];
+    later = [m2 advanceToMs:3100 + 100];
+    CHECK(later.positionStage == LCUCThemePosEnteringMini || later.positionStage == LCUCThemePosDocked,
+          "Right edge drop auto-collapses");
+}
+
 int main(void) {
     @autoreleasepool {
         // 1. 两套本地主题均可用；Hash 在线源尚未配置
@@ -435,6 +477,7 @@ int main(void) {
         TestActivities(whale);
         TestExpandAndCollapse(whale);
         TestEnterDocked(whale);
+        TestFreeDrop(whale);
         CHECK(whale.sleepPeekSpec.hasDelayMs && whale.sleepPeekSpec.delayMs == 0.0, "Explicit 0ms delay preserved");
         CHECK([whale.mirroredFiles[@"whale-chan-mini-sleep-idle.webp"] isEqualToString:@"whale-chan-mini-sleep-left.webp"],
               "Whale non-suffix sleep mirror mapping preserved");
