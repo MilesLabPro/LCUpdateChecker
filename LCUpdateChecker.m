@@ -79,7 +79,7 @@ static BOOL NotifyOn(void){return BoolOr([UD() objectForKey:kNotify],YES);}
 static BOOL LocalCheckOn(void){return BoolOr([UD() objectForKey:kLocalCheck],YES);}
 static BOOL BuiltinSourcesOn(void){return BoolOr([UD() objectForKey:kBuiltinSources],YES);} // 内置大源聚合，默认开可关
 // 桌面宠物参数：形象 5自定义图片 6鲸鱼娘图库 7鲸鱼娘动态 8在线原生动画 9哆啦A梦（程序绘制精细动态，默认）
-static NSInteger FloatStyle(void){NSInteger st=MAX(0,MIN(9,IntOr([UD() objectForKey:kFloatStyle],9)));return (st<5||st==6||st==7)?9:st;} // 旧内置丑宠物/已删鲸鱼娘图库/鲸鱼娘动态选择自动切哆啦A梦（与鲸鱼动画下载功能重复）
+static NSInteger FloatStyle(void){NSInteger st=MAX(0,MIN(9,IntOr([UD() objectForKey:kFloatStyle],9)));return (st<5||st==6||st==7)?9:st;} // 旧内置丑宠物/已删鲸鱼娘图库/鲸鱼娘动态选择自动切哆啦A梦（与鲸鱼娘动画下载功能重复）
 static BOOL FloatDockOn(void){return BoolOr([UD() objectForKey:kFloatDockOn],YES);} // 靠边隐藏开关，关=永不隐藏
 static CGFloat FloatSize(void){id v=[UD() objectForKey:kFloatSize];return [v isKindOfClass:NSNumber.class]?MAX(24,MIN(120,[v doubleValue])):56;}
 static CGFloat FloatDockAlpha(void){id v=[UD() objectForKey:kFloatAlpha];return [v isKindOfClass:NSNumber.class]?MAX(0.1,MIN(0.9,[v doubleValue]/100.0)):0.35;}
@@ -118,7 +118,7 @@ static void NoteCheckFinished(BOOL hadError){
 }
 @interface LCUCWhaleGalleryVC : UICollectionViewController @end
 @interface LCUCAnimGalleryVC : UICollectionViewController
-@property NSInteger project; //0鲸鱼动画 1哈希仙人
+@property NSInteger project; //0鲸鱼娘动画 1哈希仙人
 @end
 static NSString *AnimSelectedTitle(void);
 static void AnimFramesAsync(void(^done)(NSArray<UIImage*>*frames,NSTimeInterval interval));
@@ -2270,7 +2270,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     c.detailTextLabel.font=[UIFont systemFontOfSize:13]; c.detailTextLabel.textColor=UIColor.secondaryLabelColor;
     c.selectionStyle=UITableViewCellSelectionStyleDefault;
     if(item>=0&&item<100){
-        NSArray *titles=@[@"启用更新检测",@"触发方式",@"触发指数",@"检测间隔",@"检测范围",@"本地检测（IPA/本地源）",@"GitHub Token",@"验证 Token / 额度",@"源管理",@"GitHub 绑定",@"忽略列表",@"红点样式",@"更新通知",@"测试通知",@"诊断信息",@"立即检测",@"桌面宠物形象",@"自定义形象地址",@"桌面宠物大小",@"靠边透明度",@"靠边隐藏延迟",@"桌面宠物说明",@"检查本体更新",@"内置大源聚合",@"退出安全模式",@"",@"鲸鱼动画",@"哈希仙人动画",@"靠边隐藏"];
+        NSArray *titles=@[@"启用更新检测",@"触发方式",@"触发指数",@"检测间隔",@"检测范围",@"本地检测（IPA/本地源）",@"GitHub Token",@"验证 Token / 额度",@"源管理",@"GitHub 绑定",@"忽略列表",@"红点样式",@"更新通知",@"测试通知",@"诊断信息",@"立即检测",@"桌面宠物形象",@"自定义形象地址",@"桌面宠物大小",@"靠边透明度",@"靠边隐藏延迟",@"桌面宠物说明",@"检查本体更新",@"内置大源聚合",@"退出安全模式",@"",@"鲸鱼娘动画",@"哈希仙人动画",@"靠边隐藏"];
         c.textLabel.text=titles[item];
         if(item==0){UISwitch *sw=[UISwitch new];sw.on=Enabled();[sw addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
         if(item==1)c.detailTextLabel.text=@[@"多指点按",@"多指长按",@"摇一摇",@"桌面宠物"][MIN(TriggerType(),3)];
@@ -2585,12 +2585,12 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"桌面宠物说明"
         message:@"先把「触发方式」选为「桌面宠物」，以下参数才生效，改完立即生效不用重启：\n\n"
         @"• 桌面宠物形象：哆啦A梦（默认，多动作动态），或选「自定义图片」\n"
-        @"• 鲸鱼动画 / 哈希仙人动画：点开列表选哪个下载哪个原生动画缓存（每项目最多3个，超了自动覆盖最旧），透明底丝滑循环，之后离线用缓存\n"
+        @"• 鲸鱼娘动画 / 哈希仙人动画：点开列表选哪个下载哪个原生动画缓存（每项目最多3个，超了自动覆盖最旧），透明底丝滑循环，之后离线用缓存\n"
         @"• 自定义形象地址：填 https 图片直链（png/jpg，≤5MB），保存后自动下载缓存到本机；选自定义形象时显示它，下载失败回退哆啦A梦\n"
         @"• 桌面宠物大小：滑块 24–120 连续调节，默认 56\n"
         @"• 靠边透明度：滑块 10%–90%，靠边虚化后的不透明度，默认 35%\n"
         @"• 靠边隐藏延迟：滑块 0–60 秒（最左=不隐藏），默认 3 秒\n\n"
-        @"形象是全身卡通、透明底无背景圆，只播素材原生动态：哆啦A梦多动作动态，鲸鱼动画/哈希仙人播下载的原生动画，拖拽放大倾斜，松手吸边，"
+        @"形象是全身卡通、透明底无背景圆，只播素材原生动态：哆啦A梦多动作动态，鲸鱼娘动画/哈希仙人播下载的原生动画，拖拽放大倾斜，松手吸边，"
         @"靠边留约 40% 并每 5 秒探头滑出看一眼再缩回，找不到时点探头即可恢复，点按或拖出恢复，再点打开设置。"
         @"有更新黄色闪烁，本地 IPA/本地源更新与本体更新红色闪烁（无数字角标）。"
         preferredStyle:UIAlertControllerStyleAlert];
@@ -2723,7 +2723,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
                 [UD() setInteger:st forKey:kFloatStyle];
                 [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
                 [self reload];}]]; }
-        [ac addAction:[UIAlertAction actionWithTitle:@"鲸鱼动画…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        [ac addAction:[UIAlertAction actionWithTitle:@"鲸鱼娘动画…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
             LCUCAnimGalleryVC *g=[LCUCAnimGalleryVC new]; g.project=0;
             [self.navigationController pushViewController:g animated:YES];}]];
         [ac addAction:[UIAlertAction actionWithTitle:@"哈希仙人动画…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
@@ -3309,7 +3309,7 @@ static void DownloadWhaleImage(NSString *name,NSString *urlStr,void(^done)(BOOL 
     [self presentViewController:ac animated:YES completion:nil];
 }
 @end
-// ---------- 在线原生动画：鲸鱼动画 / 哈希仙人（选哪个下哪个，每项目最多缓存3个） ----------
+// ---------- 在线原生动画：鲸鱼娘动画 / 哈希仙人（选哪个下哪个，每项目最多缓存3个） ----------
 // 素材透明原生动画（APNG/动画WebP/GIF），ImageIO 逐帧预解码播放，不做假动态。
 // 授权：鲸鱼娘 © ZipZipPipe、上善无形、鹿鹿 rullerzhou-afk，CC BY-NC-SA 4.0；
 // 哈希仙人 © 鹿鹿 rullerzhou-afk（clawd-themes），致谢见 README。
@@ -3525,7 +3525,7 @@ static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double f
                 CGImageSourceRef src=head.length?CGImageSourceCreateWithData((__bridge CFDataRef)head,NULL):NULL;
                 size_t frames=src?CGImageSourceGetCount(src):0;
                 if(src)CFRelease(src);
-                if(frames<2){ // 透明 HEVC MP4（鲸鱼动画）：临时文件无扩展名，
+                if(frames<2){ // 透明 HEVC MP4（鲸鱼娘动画）：临时文件无扩展名，
                     // AVFoundation 可能认不出，先验 ftyp 魔数，再带扩展名副本读时长
                     const uint8_t *hb=head.bytes;
                     BOOL ftyp=head.length>12&&!memcmp(hb+4,"ftyp",4);
@@ -3565,7 +3565,7 @@ static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double f
     }
     [dtask resume];
 }
-// 清单：哈希仙人内置（标题/海报/文件名实查自站点）；鲸鱼动画运行时拉站点清单解析，
+// 清单：哈希仙人内置（标题/海报/文件名实查自站点）；鲸鱼娘动画运行时拉站点清单解析，
 // 选哪个才下载哪个。直链不写死：下载前从项目页/脚本里按文件名定位当前素材地址，防站点改版失效。
 static NSArray<NSDictionary*> *AnimCatalog(NSInteger project){
     if(project==1){
@@ -3680,7 +3680,7 @@ static NSString *AnimTitleForFile(NSString *file){
 }
 static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*items)){
     if(p==1){done(AnimCatalog(1));return;}
-    // 鲸鱼动画：拉 clips.js 解析全部 29 段（中文名映射，480档mp4+poster）
+    // 鲸鱼娘动画：拉 clips.js 解析全部 29 段（中文名映射，480档mp4+poster）
     NSURL *u=[NSURL URLWithString:@"https://whale.clawdondesk.com/clips.js"];
     [[NSURLSession.sharedSession dataTaskWithURL:u completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
         NSMutableArray *out=[NSMutableArray array];
@@ -3767,9 +3767,9 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
 - (void)viewDidLoad{
     [super viewDidLoad];
     BOOL hash=self.project==1;
-    self.title=hash?@"哈希仙人动画":@"鲸鱼动画";
+    self.title=hash?@"哈希仙人动画":@"鲸鱼娘动画";
     self.navigationItem.prompt=hash?@"选哪个下哪个（最多缓存3个）· 哈希仙人 © 鹿鹿"
-                                   :@"选哪个下哪个（最多缓存3个）· 鲸鱼娘 © 鹿鹿 CC BY-NC-SA";
+                                   :@"选哪个下哪个（最多缓存3个）· 鲸鱼娘动画 © 鹿鹿 CC BY-NC-SA";
     self.collectionView.backgroundColor=UIColor.systemGroupedBackgroundColor;
     [self.collectionView registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"anim"];
     self.thumbCache=[NSCache new]; self.thumbCache.countLimit=80;
