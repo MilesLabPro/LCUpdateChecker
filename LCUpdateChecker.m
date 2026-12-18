@@ -4698,6 +4698,7 @@ static void MotionEnded(id self,SEL _cmd,UIEventSubtype motion,UIEvent *event){
 }
 
 __attribute__((constructor)) static void LCUCInit(void){
+    if ([NSUserDefaults respondsToSelector:@selector(isLiveProcess)] && NSUserDefaults.isLiveProcess) return;
     // ctor 只排队到下一个主 runloop（不再固定延迟 0.35 秒，卡通要立即出现）
     dispatch_async(dispatch_get_main_queue(),^{
       @try{
