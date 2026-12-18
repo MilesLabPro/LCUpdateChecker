@@ -1,4 +1,4 @@
-// LCUpdateChecker 0.5.0 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
+// LCUpdateChecker 0.5.2 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
 // 三指按压打开设置；读 LCAltStoreSourceURLs 源，bundleId 匹配版本；图标红点，按压弹菜单。
 #import <UIKit/UIKit.h>
 #import <Security/Security.h>
@@ -13,25 +13,26 @@
 #import <errno.h>
 #import <string.h>
 
-#define LCUC_VERSION @"0.5.0"
+#define LCUC_VERSION @"0.5.2"
 static NSString *const kLCUCRepo=@"githubdulong/LCUpdateChecker";
 
 static BOOL gSafeMode=NO;
 static void LCUCFileLog(NSString *line){
-    @try{
+    // 异步串行写日志：旧版每行同步 open/write/close，诊断几十行全堵调用线程（启动/检测卡顿）
+    static dispatch_queue_t q; static dispatch_once_t once; static NSString *path;
+    dispatch_once(&once,^{ q=dispatch_queue_create("LCUC.log",DISPATCH_QUEUE_SERIAL);
         NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
-        if(!docs)return;
-        NSString *path=[docs stringByAppendingPathComponent:@"LCUC.log"];
+        path=docs?[docs stringByAppendingPathComponent:@"LCUC.log"]:nil; });
+    if(!path)return;
+    NSString *entry=[NSString stringWithFormat:@"%@ %@\n",NSDate.date,line];
+    dispatch_async(q,^{ @try{
         NSDictionary *attrs=[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
         if([attrs[NSFileSize] unsignedLongLongValue]>256*1024)
-            [NSFileManager.defaultManager removeItemAtPath:path error:nil]; // 日志轮转上限 256KB
-        NSString *entry=[NSString stringWithFormat:@"%@ %@\n",NSDate.date,line];
-        @synchronized(NSString.class){
+            [NSFileManager.defaultManager removeItemAtPath:path error:nil];
         NSFileHandle *fh=[NSFileHandle fileHandleForWritingAtPath:path];
         if(!fh){[entry writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];return;}
         [fh seekToEndOfFile];[fh writeData:[entry dataUsingEncoding:NSUTF8StringEncoding]];[fh closeFile];
-        }
-    }@catch(NSException *e){}
+    }@catch(NSException *e){} });
 }
 #define LCUC_LOG(fmt,...) do{NSString *_l=[NSString stringWithFormat:fmt,##__VA_ARGS__];NSLog(@"[LCUpdateChecker] %@",_l);LCUCFileLog(_l);}while(0)
 static NSString *const kEnabled=@"LCUC.enabled", *const kInterval=@"LCUC.intervalHours",
@@ -92,6 +93,23 @@ static NSComparisonResult CompareVersions(NSString *a,NSString *b){ // a vs b
         NSInteger xv=i<x.count?[x[i] integerValue]:0, yv=i<y.count?[y[i] integerValue]:0;
         if(xv>yv)return NSOrderedDescending; if(xv<yv)return NSOrderedAscending;
     } return NSOrderedSame;
+}
+// 忽略判定：忽略的版本及更低版本全不再提醒，直到更高版本出现。
+// 必须用版本比较，不能字符串精确比较：GitHub tag 是 v1.98.16、源内是 1.98.16，
+// 旧版 isEqualToString 不相等，忽略后检测一次又出现（iCTRL 实测）。
+static BOOL IsIgnoredVersion(NSDictionary *ignored,NSString *bid,NSString *ver){
+    if(!bid.length||!ver.length)return NO;
+    NSString *ig=SafeString(SafeDict(ignored)[bid]);
+    if(!ig.length)return NO;
+    return CompareVersions(ver,ig)!=NSOrderedDescending;
+}
+static NSDictionary *IgnoredVersions(void){return SafeDict([UD() objectForKey:kIgnored]);}
+// bundleId 匹配：相等或点边界前缀（patch 后缀），防 com.foo 误配 com.foobar、nil 崩溃
+static BOOL BidMatches(NSString *a,NSString *b){
+    if(!a.length||!b.length)return NO;
+    if([a isEqualToString:b])return YES;
+    NSString *s=a.length<b.length?a:b, *l=a.length<b.length?b:a;
+    return [l hasPrefix:[s stringByAppendingString:@"."]];
 }
 static UIWindow *KeyWindow(void){
     for(UIWindowScene *sc in UIApplication.sharedApplication.connectedScenes)
@@ -156,8 +174,11 @@ static NSString *gProgressText;
 static NSInteger gProgDone=0, gProgTotal=0;
 static NSDate *gCheckStart;
 static void SetProgress(NSString *text){
-    @synchronized(NSNumber.class){ gProgressText=[text copy]; }
-    dispatch_async(dispatch_get_main_queue(),^{
+    static NSTimeInterval lastPost=0; BOOL post=NO;
+    @synchronized(NSNumber.class){ gProgressText=[text copy];
+        NSTimeInterval now=NSDate.date.timeIntervalSince1970;
+        if(now-lastPost>0.25||[text hasPrefix:@"完成"]){lastPost=now;post=YES;} }
+    if(post)dispatch_async(dispatch_get_main_queue(),^{
         [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCProgressChanged" object:nil];});
 }
 static NSString *ProgressText(void){ @synchronized(NSNumber.class){ return gProgressText; } }
@@ -191,8 +212,8 @@ static NSString *ExtractGitHubRepo(NSString *str){
     if(parts.count<2)return nil;
     return SanitizeRepo([NSString stringWithFormat:@"%@/%@",parts[0],parts[1]]);
 }
-static NSString *RepoHintFromDict(NSDictionary *d,NSString **keyOut){
-    if(![d isKindOfClass:NSDictionary.class])return nil;
+static NSString *RepoHintFromDictDepth(NSDictionary *d,NSString **keyOut,NSInteger depth){
+    if(![d isKindOfClass:NSDictionary.class]||depth>3)return nil;
     // 优先看链接类 key，再扫全部字符串值
     NSMutableArray *keys=[NSMutableArray array];
     for(NSString *k in d.allKeys){
@@ -210,7 +231,7 @@ static NSString *RepoHintFromDict(NSDictionary *d,NSString **keyOut){
             NSString *repo=ExtractGitHubRepo(v);
             if(repo){ if(keyOut)*keyOut=k; return repo; }
         }else if([v isKindOfClass:NSDictionary.class]){
-            NSString *repo=RepoHintFromDict(v,keyOut);
+            NSString *repo=RepoHintFromDictDepth(v,keyOut,depth+1);
             if(repo)return repo;
         }else if([v isKindOfClass:NSArray.class]){
             for(id e in (NSArray*)v) if([e isKindOfClass:NSString.class]){
@@ -221,14 +242,19 @@ static NSString *RepoHintFromDict(NSDictionary *d,NSString **keyOut){
     }
     return nil;
 }
+static NSString *RepoHintFromDict(NSDictionary *d,NSString **keyOut){return RepoHintFromDictDepth(d,keyOut,0);}
 static NSArray<NSDictionary*> *gInstalledCache; static NSDate *gInstalledCacheAt;
 static NSArray<NSDictionary*> *InstalledAppsImpl(BOOL verbose){
     // 8 秒缓存：启动校验/回前台/列表扫描/检测频繁扫 Applications+AppGroup，
     // 每次逐个读 Info.plist 是首载卡顿大头；覆盖安装后 8 秒内自动刷新，
     // 列表标签版本校验仍即时清红点，不受缓存影响。
+    static NSLock *scanLock; static dispatch_once_t scanOnce;
+    dispatch_once(&scanOnce,^{scanLock=[NSLock new];});
+    [scanLock lock]; // 单飞：多线程同时扫只扫一遍，其余等缓存
     @synchronized(NSNumber.class){
-        if(gInstalledCache&&gInstalledCacheAt&&[NSDate.date timeIntervalSinceDate:gInstalledCacheAt]<8)
-            return gInstalledCache;
+        if(gInstalledCache&&gInstalledCacheAt&&[NSDate.date timeIntervalSinceDate:gInstalledCacheAt]<30){
+            NSArray *c=gInstalledCache; [scanLock unlock]; return c;
+        }
     }
     NSMutableArray *apps=[NSMutableArray array];
     NSMutableArray *dirs=[NSMutableArray array];
@@ -263,6 +289,7 @@ static NSArray<NSDictionary*> *InstalledAppsImpl(BOOL verbose){
         }
     }
     @synchronized(NSNumber.class){ gInstalledCache=[apps copy]; gInstalledCacheAt=NSDate.date; }
+    [scanLock unlock];
     if(verbose){
         Diag(@"已安装 app: %lu 个",(unsigned long)apps.count);
         for(NSDictionary *a in apps)Diag(@"  %@ %@ v%@%@",a[@"name"],a[@"bundleId"],a[@"version"],a[@"repoHint"]?[NSString stringWithFormat:@" 包内仓库:%@(%@)",a[@"repoHint"],a[@"hintKey"]]:@"");
@@ -315,9 +342,10 @@ static void CheckSourceMode(NSArray *apps,NSDictionary *ignored,NSMutableDiction
     for(NSString *urlStr in sourceURLs){
         NSURL *url=[NSURL URLWithString:urlStr]; if(!url){Diag(@"源URL无效: %@",urlStr);ProgressStep(@"源检测");continue;}
         dispatch_group_enter(group);
-        [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
+        NSMutableURLRequest *sreq=[NSMutableURLRequest requestWithURL:url]; sreq.timeoutInterval=20;
+        [[NSURLSession.sharedSession dataTaskWithRequest:sreq completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
             NSInteger code=[resp isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)resp).statusCode:0;
-            if(data&&!err&&code<400){
+            if(data&&data.length<=12*1024*1024&&!err&&code<400){
                 NSError *jerr=nil;
                 NSDictionary *json=[NSJSONSerialization JSONObjectWithData:data options:0 error:&jerr];
                 if(![json isKindOfClass:NSDictionary.class]){Diag(@"源 %@ 解析失败 HTTP%ld %@",urlStr,(long)code,jerr.localizedDescription?:@"非JSON");ProgressStep(@"源检测");dispatch_group_leave(group);return;}
@@ -338,11 +366,12 @@ static void CheckSourceMode(NSArray *apps,NSDictionary *ignored,NSMutableDiction
                         NSString *old=gSourceLatest[local[@"bundleId"]];
                         if(!old||CompareVersions(newVer,old)==NSOrderedDescending)gSourceLatest[local[@"bundleId"]]=newVer; }
                     if(CompareVersions(newVer,local[@"version"])!=NSOrderedDescending)continue;
-                    if([SafeString(ignored[local[@"bundleId"]]) isEqualToString:newVer])continue;
+                    if(IsIgnoredVersion(ignored,local[@"bundleId"],newVer)){
+                        Diag(@"  忽略 %@ %@（已忽略此版本，不再提醒）",local[@"name"],newVer);continue;}
                     LCUCUpdate *up=[LCUCUpdate new];
                     up.bundleId=local[@"bundleId"]; up.appName=local[@"name"]; up.localVersion=local[@"version"];
                     up.latestVersion=newVer; up.sourceName=srcName; up.sourceURL=urlStr;
-                    up.downloadURL=SafeString(latest[@"downloadURL"])?:SafeString(app[@"downloadURL"]);
+                    up.downloadURL=SafeString(latest[@"downloadURL"]).length?SafeString(latest[@"downloadURL"]):SafeString(app[@"downloadURL"]); if(!up.downloadURL.length)up.downloadURL=nil;
                     up.notes=SafeString(latest[@"localizedDescription"])?:SafeString(app[@"localizedDescription"])?:SafeString(app[@"versionDescription"]);
                     @synchronized(found){ LCUCUpdate *old=found[up.bundleId];
                         if(!old||CompareVersions(newVer,old.latestVersion)==NSOrderedDescending)found[up.bundleId]=up; }
@@ -385,7 +414,7 @@ static NSString *NormName(NSString *s){
     s=SafeStringOr(s,@"");
     NSMutableString *o=[NSMutableString string];
     for(NSUInteger i=0;i<s.length;i++){unichar c=[s characterAtIndex:i];
-        if(isalnum(c))[o appendFormat:@"%c",tolower(c)];}
+        if(c<128&&isalnum((int)c))[o appendFormat:@"%c",tolower((int)c)];} // isalnum 只吃 ASCII，中文 unichar 传入是 UB
     return o;
 }
 static BOOL VersionJumpSuspicious(NSString *local,NSString *latest){
@@ -396,15 +425,21 @@ static BOOL VersionJumpSuspicious(NSString *local,NSString *latest){
     } return NO;
 }
 static id FetchJSONSync(NSString *urlStr,NSInteger *codeOut){
+    if(![NSURL URLWithString:SafeStringOr(urlStr,@"")]){if(codeOut)*codeOut=0;return nil;}
     dispatch_semaphore_t sem=dispatch_semaphore_create(0);
-    __block id json=nil; __block NSInteger code=0;
-    [[NSURLSession.sharedSession dataTaskWithRequest:GitHubRequest(urlStr) completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
-        code=[resp isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)resp).statusCode:0;
-        if(data&&!err)json=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    __block id json=nil; __block NSInteger code=0; __block BOOL abandoned=NO;
+    NSURLSessionDataTask *task=[NSURLSession.sharedSession dataTaskWithRequest:GitHubRequest(urlStr) completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
+        @synchronized(NSNumber.class){ if(abandoned)return;
+            code=[resp isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)resp).statusCode:0;
+            if(data&&data.length<=12*1024*1024&&!err)json=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        }
         dispatch_semaphore_signal(sem);
-    }] resume];
+    }];
+    [task resume];
     if(dispatch_semaphore_wait(sem,dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_SEC))!=0){
-        if(codeOut)*codeOut=0; return nil; // 超时放弃，避免回调后写 __block 与读取竞态
+        @synchronized(NSNumber.class){abandoned=YES;}
+        [task cancel]; // 超时取消，回调不再写 __block 与读取竞态
+        if(codeOut)*codeOut=0; return nil;
     }
     if(codeOut)*codeOut=code;
     return json;
@@ -437,6 +472,8 @@ static void LoadSelfCache(void){
 static void CheckSelfUpdate(void(^done)(void)){
     if(gSafeMode){if(done)done();return;}
     if(gSelfChecking){if(done)done();return;}
+    // 自动自检节流 6 小时（手动 done!=nil 不节流）：旧版每次启动/每次检测都联网
+    if(!done&&gSelfChecked&&NSDate.date.timeIntervalSince1970-[UD() doubleForKey:@"LCUC.selfCheckedAt"]<6*3600)return;
     gSelfChecking=YES;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT,0),^{
         NSInteger code=0;
@@ -461,7 +498,7 @@ static void CheckSelfUpdate(void(^done)(void)){
                 if(dl.length)[UD() setObject:dl forKey:kSelfDL];else[UD() removeObjectForKey:kSelfDL];
                 if(html.length)[UD() setObject:html forKey:kSelfRelease];
                 if(notes.length)[UD() setObject:notes forKey:kSelfNotes];else[UD() removeObjectForKey:kSelfNotes];
-                [UD() setBool:YES forKey:kSelfChecked];
+                [UD() setBool:YES forKey:kSelfChecked]; [UD() setDouble:NSDate.date.timeIntervalSince1970 forKey:@"LCUC.selfCheckedAt"];
                 LCUC_LOG(@"self update check: current %@ latest %@ %@%@",LCUC_VERSION,newVer,
                     SelfUpdateAvailable()?@"有更新":@"已是最新",
                     (SelfUpdateAvailable()&&!dl.length)?@"（Release 无 .dylib 资产）":@"");
@@ -563,7 +600,9 @@ static void CleanupVersionedSelfDownloads(void){
             [fm removeItemAtPath:[docs stringByAppendingPathComponent:name] error:nil];
     }
 }
+static BOOL gSelfDownloading=NO;
 static void DownloadSelfUpdate(void){
+    if(gSelfDownloading)return; gSelfDownloading=YES;
     NSString *urlStr=SafeString(gSelfDownloadURL);
     if(!urlStr.length){
         UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"没有 dylib 下载地址"
@@ -572,14 +611,14 @@ static void DownloadSelfUpdate(void){
         if(gSelfReleaseURL.length)[ac addAction:[UIAlertAction actionWithTitle:@"打开 Release" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
             [UIApplication.sharedApplication openURL:[NSURL URLWithString:gSelfReleaseURL] options:@{} completionHandler:nil];}]];
         [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
-        [TopVC() presentViewController:ac animated:YES completion:nil];
+        [TopVC() presentViewController:ac animated:YES completion:nil]; gSelfDownloading=NO;
         return;
     }
     NSURL *url=[NSURL URLWithString:urlStr];
     if(!url||![@[@"http",@"https"] containsObject:url.scheme.lowercaseString?:@""]){
         UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"下载地址无效" message:urlStr preferredStyle:UIAlertControllerStyleAlert];
         [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
-        [TopVC() presentViewController:ac animated:YES completion:nil]; return;
+        [TopVC() presentViewController:ac animated:YES completion:nil]; gSelfDownloading=NO; return;
     }
     NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:url];
     req.timeoutInterval=60;
@@ -589,6 +628,7 @@ static void DownloadSelfUpdate(void){
         NSInteger code=[resp isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)resp).statusCode:0;
         if(err)msg=err.localizedDescription;
         else if(code>=400)msg=[NSString stringWithFormat:@"下载失败 HTTP %ld",(long)code];
+        else if(data.length>50*1024*1024)msg=@"下载内容异常过大";
         else if(data.length<8192)msg=@"下载内容过小，不是有效 dylib";
         else{
             const unsigned char *b=data.bytes;
@@ -614,6 +654,7 @@ static void DownloadSelfUpdate(void){
                 }
             }
         }
+        gSelfDownloading=NO;
         LCUC_LOG(@"self update download ok=%d replaced=%d %@ %@",ok,replaced,saved?:@"-",msg?:@"");
         dispatch_async(dispatch_get_main_queue(),^{
             if(ok&&replaced){
@@ -643,9 +684,13 @@ static void DownloadSelfUpdate(void){
 // 候选评分：名字精确+语言+topics+描述，低分直接淘汰（防同名无关仓库）
 static NSInteger CandidateScore(NSDictionary *repo,NSString *appName,NSString *bid){
     NSString *rn=NormName(SafeStringOr(repo[@"name"],@"")), *an=NormName(appName);
-    if(rn.length<2||an.length<2)return -1;
+    if(rn.length<2)return -1;
     NSInteger score=0;
-    if([rn isEqualToString:an])score+=50;
+    if(an.length<2){ // 中文名 app：名字比不了，只认 bundleId 精确命中描述
+        if(SafeString(bid).length&&[[SafeStringOr(repo[@"description"],@"") lowercaseString] containsString:bid.lowercaseString])score+=60;
+        else return -1;
+    }
+    else if([rn isEqualToString:an])score+=50;
     else if([rn hasPrefix:an]||[an hasPrefix:rn])score+=25;
     else if([rn containsString:an]||[an containsString:rn])score+=15;
     else if(SafeString(bid).length&&[[SafeStringOr(repo[@"description"],@"") lowercaseString] containsString:bid.lowercaseString])score+=40; // bundleId 精确命中描述，名字不同也保留
@@ -683,7 +728,7 @@ static void CheckGitHubMode(NSArray *apps,NSDictionary *ignored,NSMutableDiction
             repo=SanitizeRepo(local[@"repoHint"]);
             if(repo.length){
                 NSMutableDictionary *b=[SafeDict([UD() objectForKey:kBindings]) mutableCopy];
-                b[bid]=repo; [UD() setObject:b forKey:kBindings]; [UD() synchronize];
+                b[bid]=repo; [UD() setObject:b forKey:kBindings];
                 Diag(@"GitHub %@ 高置信自动绑定 %@（包内链接 %@）",local[@"name"],repo,local[@"hintKey"]?:@"");
             }
         }
@@ -692,7 +737,7 @@ static void CheckGitHubMode(NSArray *apps,NSDictionary *ignored,NSMutableDiction
             NSString *u=[NSString stringWithFormat:@"https://api.github.com/repos/%@/releases?per_page=10",repo];
             [[NSURLSession.sharedSession dataTaskWithRequest:GitHubRequest(u) completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
                 NSInteger code=[resp isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)resp).statusCode:0;
-                NSString *remain=[(NSHTTPURLResponse*)resp valueForHTTPHeaderField:@"x-ratelimit-remaining"];
+                NSString *remain=[resp isKindOfClass:NSHTTPURLResponse.class]?[(NSHTTPURLResponse*)resp valueForHTTPHeaderField:@"x-ratelimit-remaining"]:nil;
                 if(data&&!err){
                     id json=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
                     if(code==403||code==429)Diag(@"GitHub 限流 %@ HTTP%ld 剩余%@",repo,(long)code,remain?:@"?");
@@ -712,7 +757,7 @@ static void CheckGitHubMode(NSArray *apps,NSDictionary *ignored,NSMutableDiction
                         Diag(@"GitHub %@(%@) 本地%@ 最新%@%@ 剩余额度%@",local[@"name"],repo,local[@"version"],tag?:@"(无Release)",
                             crossOK?@"（源+GitHub一致，已交叉验证）":(VersionJumpSuspicious(local[@"version"],tag)?@" ⚠️版本跨度异常疑似误匹配":@""),remain?:@"?");
                         if(tag&&CompareVersions(tag,local[@"version"])==NSOrderedDescending
-                           &&![SafeString(ignored[bid]) isEqualToString:tag]){
+                           &&!IsIgnoredVersion(ignored,bid,tag)){
                             LCUCUpdate *up=[LCUCUpdate new];
                             up.bundleId=bid; up.appName=local[@"name"]; up.localVersion=local[@"version"];
                             up.latestVersion=tag; up.sourceName=[@"GitHub " stringByAppendingString:repo];
@@ -726,7 +771,7 @@ static void CheckGitHubMode(NSArray *apps,NSDictionary *ignored,NSMutableDiction
                                     if([NormName(an2) containsString:NormName(local[@"name"])])as+=2;
                                     if([low containsString:@"simulator"])as-=3;
                                     if(as>bestAssetScore){bestAssetScore=as;up.downloadURL=SafeString(asset[@"browser_download_url"]);}}}
-                            if(!up.downloadURL)Diag(@"GitHub %@ Release 无 IPA/TIPA 直装资产（资产:%@），只能看版本，更新需手动处理",local[@"name"],assetNames.count?[assetNames componentsJoinedByString:@","]:@"无");
+                            if(!up.downloadURL.length){up.downloadURL=nil;Diag(@"GitHub %@ Release 无 IPA/TIPA 直装资产（资产:%@），只能看版本，更新需手动处理",local[@"name"],assetNames.count?[assetNames componentsJoinedByString:@","]:@"无");}
                             up.notes=SafeString(rel[@"body"]);
                             @synchronized(found){ LCUCUpdate *old=found[bid];
                                 if(!old||CompareVersions(tag,old.latestVersion)==NSOrderedDescending)found[bid]=up; }
@@ -837,7 +882,7 @@ static void CheckGitHubMode(NSArray *apps,NSDictionary *ignored,NSMutableDiction
                         Diag(@"GitHub %@ 高置信自动绑定 %@（评分%ld，领先%ld）",local[@"name"],top[@"repo"],(long)topScore,(long)(topScore-secondScore));
                         NSString *tag=SafeString(top[@"latestTag"]);
                         if(tag.length&&CompareVersions(tag,local[@"version"])==NSOrderedDescending
-                           &&![SafeString(ignored[bid]) isEqualToString:tag]){
+                           &&!IsIgnoredVersion(ignored,bid,tag)){
                             LCUCUpdate *up=[LCUCUpdate new];
                             up.bundleId=bid; up.appName=local[@"name"]; up.localVersion=local[@"version"];
                             up.latestVersion=tag; up.sourceName=[@"GitHub " stringByAppendingString:top[@"repo"]];
@@ -854,7 +899,6 @@ static void CheckGitHubMode(NSArray *apps,NSDictionary *ignored,NSMutableDiction
                     candidates[bid]=@{@"appName":local[@"name"],@"localVersion":local[@"version"],@"items":verified,
                                       @"ts":@(NSDate.date.timeIntervalSince1970)};
                     [UD() setObject:candidates forKey:kCandidates];
-                    [UD() synchronize];
                 }
                 if(!verified.count)Diag(@"GitHub %@ 无合格候选（可手动绑定 owner/repo）",local[@"name"]);
                 ProgressStep(@"GitHub 检测");
@@ -896,7 +940,7 @@ static NSDictionary *IPAInfo(NSString *path){
     uint32_t cdOff=b[eocd+16]|(b[eocd+17]<<8)|(b[eocd+18]<<16)|((uint32_t)b[eocd+19]<<24);
     if(cdOff>=size||cdOff+cdSize>size){[fh closeFile];return nil;} // EOCD 校验，防注释里假签名
     [fh seekToFileOffset:cdOff];
-    NSData *cd=[fh readDataToEndOfFile]; const uint8_t *c=cd.bytes;
+    NSData *cd=[fh readDataOfLength:cdSize]; const uint8_t *c=cd.bytes;
     NSDictionary *result=nil;
     for(NSUInteger i=0,off=0;i<count&&off+46<=cd.length;i++){ // off 必须宽类型：中央目录常超64KB，uint16 会溢出解析错条目
         if(!(c[off]==0x50&&c[off+1]==0x4B&&c[off+2]==0x01&&c[off+3]==0x02))break;
@@ -913,7 +957,7 @@ static NSDictionary *IPAInfo(NSString *path){
             if(localOff+30>size)break;
             [fh seekToFileOffset:localOff];
             NSData *lh=[fh readDataOfLength:30]; const uint8_t *l=lh.bytes;
-            if(lh.length==30&&l[0]==0x50&&l[1]==0x4B&&(method==0||method==8)){
+            if(lh.length==30&&l[0]==0x50&&l[1]==0x4B&&l[2]==0x03&&l[3]==0x04&&(method==0||method==8)){
                 uint16_t ln=l[26]|(l[27]<<8), le=l[28]|(l[29]<<8);
                 unsigned long long dataOff=(unsigned long long)localOff+30+ln+le;
                 if(dataOff+compSize>size||compSize>32*1024*1024)break;
@@ -933,7 +977,7 @@ static void ConsiderUpdate(NSMutableDictionary *found,NSDictionary *ignored,NSDi
                            NSString *srcName,NSString *srcURL,NSString *dl,NSString *notes){
     newVer=SafeString(newVer); dl=SafeString(dl); notes=SafeString(notes); srcName=SafeString(srcName); srcURL=SafeString(srcURL);
     if(!newVer||CompareVersions(newVer,local[@"version"])!=NSOrderedDescending)return;
-    if([SafeString(ignored[local[@"bundleId"]]) isEqualToString:newVer])return;
+    if(IsIgnoredVersion(ignored,local[@"bundleId"],newVer))return;
     LCUCUpdate *up=[LCUCUpdate new];
     up.bundleId=local[@"bundleId"]; up.appName=local[@"name"]; up.localVersion=local[@"version"];
     up.latestVersion=newVer; up.sourceName=srcName; up.sourceURL=srcURL; up.downloadURL=dl; up.notes=notes;
@@ -950,7 +994,7 @@ static void CheckLocalMode(NSArray *apps,NSDictionary *ignored,NSMutableDictiona
     NSDirectoryEnumerator *en=[NSFileManager.defaultManager enumeratorAtPath:docs];
     NSInteger ipaCount=0,jsonCount=0;
     for(NSString *rel in en){
-        if([rel hasPrefix:@"Applications/"]||[rel hasPrefix:@"LCUCDownloads/"]){[en skipDescendants];continue;}
+        if([rel hasPrefix:@"Applications/"]||[rel hasPrefix:@"LCUCDownloads/"]||[rel hasPrefix:@"Tweaks/"]){[en skipDescendants];continue;}
         if([rel.pathExtension.lowercaseString isEqualToString:@"app"]){[en skipDescendants];continue;}
         NSString *ext=rel.pathExtension.lowercaseString;
         NSString *full=[docs stringByAppendingPathComponent:rel];
@@ -976,8 +1020,10 @@ static void CheckLocalMode(NSArray *apps,NSDictionary *ignored,NSMutableDictiona
             if(local&&ver)ConsiderUpdate(found,ignored,local,ver,@"本地 IPA",full,full,
                 [NSString stringWithFormat:@"本地文件 %@ 里有更新版本，点「更新」直接调用 LC 安装（覆盖/新建由 LC 提示）。",rel.lastPathComponent]);
         }else if([ext isEqualToString:@"json"]){
+            unsigned long long fsz=[[NSFileManager.defaultManager attributesOfItemAtPath:full error:nil][NSFileSize] unsignedLongLongValue];
+            if(!fsz||fsz>5*1024*1024)continue; // 先查大小再读，旧版先全量读入才判大小，大文件撑内存
             NSData *data=[NSData dataWithContentsOfFile:full];
-            if(!data||data.length>5*1024*1024)continue;
+            if(!data)continue;
             NSDictionary *json=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
             if(![json isKindOfClass:NSDictionary.class]||![json[@"apps"] isKindOfClass:NSArray.class])continue;
             jsonCount++;
@@ -1021,9 +1067,12 @@ static void LoadCache(void){
         u.notes=[d[@"notes"] isKindOfClass:NSString.class]?d[@"notes"]:@""; u.crossValidated=SafeBool(d[@"crossValidated"]);
         u.origin=[d[@"origin"] isKindOfClass:NSNumber.class]?[d[@"origin"] integerValue]
             :([SafeString(u.sourceName) hasPrefix:@"本地"]?1:0);
-        if(u.bundleId.length)m[u.bundleId]=u;
+        if(u.bundleId.length&&!IsIgnoredVersion(IgnoredVersions(),u.bundleId,u.latestVersion))m[u.bundleId]=u;
+        else if(u.bundleId.length)LCUC_LOG(@"loadCache: %@ %@ 已忽略此版本，缓存不恢复提醒",u.appName,u.latestVersion);
     }
-    if(m.count){gUpdates=m;LCUC_LOG(@"loaded %lu cached updates",(unsigned long)m.count);}
+    gUpdates=m;
+    if(m.count!=([_cache isKindOfClass:NSArray.class]?((NSArray*)_cache).count:0))SaveCache(m); // 有过滤才回写，启动不无谓写 defaults
+    LCUC_LOG(@"loaded %lu cached updates",(unsigned long)m.count);
 }
 // 缓存失效校验：覆盖安装后已安装版本已达/超过缓存的 latestVersion 时，
 // 立即清掉该条更新（红点/角标/闪烁），不等下次检测。Getipa 1.3.3->1.3.4 覆盖后
@@ -1031,7 +1080,7 @@ static void LoadCache(void){
 static NSDate *gLastRevalidate;
 static BOOL RevalidateUpdatesAgainstInstalled(NSString *reason,BOOL post){
     if(!gUpdates.count)return NO;
-    // 文件系统扫描不占主线程：启动/回前台/安装后调用都转后台，校验完主线程刷 UI
+    // 扫描后台、改 gUpdates 只在主线程：旧版后台直接改字典，主线程读角标/列表竞态可崩
     if(NSThread.isMainThread){
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
             @try{RevalidateUpdatesAgainstInstalled(reason,post);}
@@ -1044,34 +1093,37 @@ static BOOL RevalidateUpdatesAgainstInstalled(NSString *reason,BOOL post){
         if(a[@"bundleId"]&&a[@"version"])verByBid[a[@"bundleId"]]=a[@"version"];
         if(a[@"cfBundleId"]&&a[@"version"]&&!verByBid[a[@"cfBundleId"]])verByBid[a[@"cfBundleId"]]=a[@"version"];
     }
-    if(!verByBid.count)return NO;
-    BOOL changed=NO;
-    for(NSString *bid in [gUpdates.allKeys copy]){
-        LCUCUpdate *up=gUpdates[bid];
-        NSString *installed=verByBid[bid];
-        if(!installed)for(NSString *k in verByBid)
-            if([bid hasPrefix:k]||[k hasPrefix:bid]){installed=verByBid[k];break;}
-        if(!installed.length)continue;
-        if(CompareVersions(installed,up.latestVersion)!=NSOrderedAscending){
-            LCUC_LOG(@"revalidate(%@): %@ 已安装 %@ >= 最新 %@，清除更新提示",reason,up.appName,installed,up.latestVersion);
-            [gUpdates removeObjectForKey:bid]; changed=YES;
-        }else if(![SafeString(up.localVersion) isEqualToString:installed]){
-            up.localVersion=installed; changed=YES; // 刷新缓存里的当前版本
+    NSDictionary *ignored=IgnoredVersions();
+    dispatch_async(dispatch_get_main_queue(),^{
+        BOOL changed=NO;
+        for(NSString *bid in [gUpdates.allKeys copy]){
+            LCUCUpdate *up=gUpdates[bid]; if(!up)continue;
+            if(IsIgnoredVersion(ignored,bid,up.latestVersion)){
+                LCUC_LOG(@"revalidate(%@): %@ %@ 已忽略，清除",reason,up.appName,up.latestVersion);
+                [gUpdates removeObjectForKey:bid]; changed=YES; continue;
+            }
+            NSString *installed=verByBid[bid];
+            if(!installed)for(NSString *k in verByBid)if(BidMatches(bid,k)){installed=verByBid[k];break;}
+            if(!installed.length)continue;
+            if(CompareVersions(installed,up.latestVersion)!=NSOrderedAscending){
+                LCUC_LOG(@"revalidate(%@): %@ 已安装 %@ >= 最新 %@，清除",reason,up.appName,installed,up.latestVersion);
+                [gUpdates removeObjectForKey:bid]; changed=YES;
+            }else if(![SafeString(up.localVersion) isEqualToString:installed]){
+                up.localVersion=installed; changed=YES;
+            }
         }
-    }
-    if(changed){
-        SaveCache(gUpdates);
-        dispatch_async(dispatch_get_main_queue(),^{
+        if(changed){
+            SaveCache(gUpdates);
             UIApplication.sharedApplication.applicationIconBadgeNumber=NotifyOn()?(NSInteger)gUpdates.count:0;
             [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];
             if(post)[NSNotificationCenter.defaultCenter postNotificationName:@"LCUCUpdatesChanged" object:nil];
-        });
-    }
-    return changed;
+        }
+    });
+    return NO;
 }
 // 节流版：列表扫描每 3 秒一轮，文件系统校验最多 15 秒一次（标签版本校验在扫描内即时做）
 static void RevalidateThrottled(NSString *reason){
-    if(gLastRevalidate&&[NSDate.date timeIntervalSinceDate:gLastRevalidate]<15)return;
+    if(gLastRevalidate&&[NSDate.date timeIntervalSinceDate:gLastRevalidate]<60)return;
     @try{RevalidateUpdatesAgainstInstalled(reason,NO);} @catch(NSException *e){LCUC_LOG(@"revalidate exception: %@",e);}
 }
 // 实时已安装版本（详情/菜单显示用，不读缓存旧值）；查不到回退缓存值
@@ -1079,8 +1131,7 @@ static NSString *LiveLocalVersion(LCUCUpdate *up){
     if(!up)return @"";
     for(NSDictionary *a in InstalledAppsImpl(NO)){
         NSString *bid=a[@"bundleId"],*cf=a[@"cfBundleId"];
-        if([bid isEqualToString:up.bundleId]||[cf isEqualToString:up.bundleId]
-           ||[up.bundleId hasPrefix:bid]||[bid hasPrefix:up.bundleId]){
+        if(BidMatches(bid,up.bundleId)||BidMatches(cf,up.bundleId)){
             if(a[@"version"])up.localVersion=a[@"version"];
             break;
         }
@@ -1105,7 +1156,9 @@ static void NotifyNewUpdates(NSDictionary *old,NSDictionary *found,BOOL manual){
     }
     NSArray *list=fresh.count?fresh:found.allValues;
     UNUserNotificationCenter *nc=UNUserNotificationCenter.currentNotificationCenter;
-    [nc requestAuthorizationWithOptions:UNAuthorizationOptionAlert|UNAuthorizationOptionBadge|UNAuthorizationOptionSound
+    [nc getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *st){
+      if(st.authorizationStatus==UNAuthorizationStatusDenied){LCUC_LOG(@"notify denied, skip");return;}
+      [nc requestAuthorizationWithOptions:UNAuthorizationOptionAlert|UNAuthorizationOptionBadge|UNAuthorizationOptionSound
         completionHandler:^(BOOL ok,NSError *e){
         LCUC_LOG(@"notify auth ok=%d err=%@",ok,e.localizedDescription?:@"-");
         if(!ok){LCUC_LOG(@"notify permission denied/not granted; guide user in settings page");return;}
@@ -1122,6 +1175,7 @@ static void NotifyNewUpdates(NSDictionary *old,NSDictionary *found,BOOL manual){
         [nc addNotificationRequest:[UNNotificationRequest requestWithIdentifier:ident content:c trigger:nil]
             withCompletionHandler:^(NSError *err){
                 LCUC_LOG(@"notify scheduled id=%@ err=%@",ident,err.localizedDescription?:@"-");}];
+      }];
     }];
 }
 
@@ -1158,6 +1212,16 @@ static void CheckUpdatesImpl(BOOL force,NSString *source,void(^done)(void)){
     if(LocalCheckOn()){ProgressAddTotal(1,@"本地检测");CheckLocalMode(apps,ignored,found);ProgressStep(@"本地检测");}
     NSDictionary *prev=gUpdates?:@{};
     dispatch_group_notify(group,dispatch_get_main_queue(),^{
+        // 写入前终过滤：重读忽略表（检测期间刚忽略的也算），源/GitHub/本地所有来源统一过滤，
+        // 保证红点/可更新列表/通知/闪烁都不出已忽略版本，直到更高版本出现。
+        NSDictionary *ignoredNow=IgnoredVersions();
+        for(NSString *bid in [found.allKeys copy]){
+            LCUCUpdate *up=found[bid];
+            if(IsIgnoredVersion(ignoredNow,bid,up.latestVersion)){
+                Diag(@"忽略过滤 %@ %@（已忽略此版本，不再提醒）",up.appName,up.latestVersion);
+                [found removeObjectForKey:bid];
+            }
+        }
         for(LCUCUpdate *up in found.allValues){
             NSString *sv=gSourceLatest[up.bundleId];
             if(sv&&CompareVersions(sv,up.latestVersion)==NSOrderedSame){
@@ -1286,8 +1350,10 @@ static NSString *DownloadPathForUpdate(LCUCUpdate *up){
     }
     NSString *ext=up.downloadURL.pathExtension.lowercaseString;
     if(![ext isEqualToString:@"ipa"]&&![ext isEqualToString:@"tipa"])ext=@"ipa";
-    NSString *safe=[up.appName stringByReplacingOccurrencesOfString:@"/" withString:@"-"]?:@"app";
-    return [inbox stringByAppendingPathComponent:[NSString stringWithFormat:@"LCUC-%@-%@.%@",safe,up.latestVersion?:@"new",ext]];
+    NSCharacterSet *bad=[NSCharacterSet characterSetWithCharactersInString:@"/\\:"];
+    NSString *safe=[[up.appName?:@"app" componentsSeparatedByCharactersInSet:bad] componentsJoinedByString:@"-"];
+    NSString *ver=[[up.latestVersion?:@"new" componentsSeparatedByCharactersInSet:bad] componentsJoinedByString:@"-"];
+    return [inbox stringByAppendingPathComponent:[NSString stringWithFormat:@"LCUC-%@-%@.%@",safe,ver,ext]];
 }
 @interface LCUCDownloadVC : UIViewController <NSURLSessionDownloadDelegate>
 @property LCUCUpdate *update; @property NSInteger attempt;
@@ -1340,10 +1406,17 @@ static NSString *DownloadPathForUpdate(LCUCUpdate *up){
         if(src&&[src isEqualToString:dst]){ // 同路径不能先删（旧版先删 dst 再 copy，源文件被自己删掉）
             [self finishWithFile:[NSURL fileURLWithPath:dst]]; return;
         }
-        [NSFileManager.defaultManager removeItemAtPath:dst error:nil];
-        if(src&&[NSFileManager.defaultManager copyItemAtPath:src toPath:dst error:&e]){
-            [self finishWithFile:[NSURL fileURLWithPath:dst]];
-        }else [self fail:e.localizedDescription?:@"本地文件复制失败"];
+        self.statusLabel.text=@"正在复制本地 IPA…";
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+            NSError *ce=nil;
+            [NSFileManager.defaultManager removeItemAtPath:dst error:nil];
+            BOOL ok=src&&[NSFileManager.defaultManager copyItemAtPath:src toPath:dst error:&ce];
+            dispatch_async(dispatch_get_main_queue(),^{
+                if(self.cancelled)return;
+                if(ok)[self finishWithFile:[NSURL fileURLWithPath:dst]];
+                else [self fail:ce.localizedDescription?:@"本地文件复制失败"];
+            });
+        });
         return;
     }
     NSURL *url=[NSURL URLWithString:dl];
@@ -1527,9 +1600,11 @@ static const void *kBadgeKey=&kBadgeKey, *kBadgeBidKey=&kBadgeBidKey, *kSliderRo
     }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"忽略此版本" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
         NSMutableDictionary *ig=[SafeDict([UD() objectForKey:kIgnored]) mutableCopy];
-        ig[bid]=up.latestVersion; [UD() setObject:ig forKey:kIgnored];
+        ig[bid]=up.latestVersion; [UD() setObject:ig forKey:kIgnored]; [UD() synchronize];
         [gUpdates removeObjectForKey:bid]; SaveCache(gUpdates);
+        UIApplication.sharedApplication.applicationIconBadgeNumber=NotifyOn()?(NSInteger)gUpdates.count:0;
         [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCUpdatesChanged" object:nil];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];
     }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [TopVC() presentViewController:ac animated:YES completion:nil];
@@ -1639,7 +1714,7 @@ static void RefreshBannerImpl(UIView *banner){
     if(bid&&!gUpdates[bid]){
         // label 可能是 patch 后 cfBundleId；用已安装映射/前缀互含找回原始 bid
         for(NSString *k in gUpdates)
-            if([bid hasPrefix:k]||[k hasPrefix:bid]||[bid containsString:k]||[k containsString:bid]){key=k;break;}
+            if(BidMatches(bid,k)){key=k;break;}
     }
     BadgeDiag([NSString stringWithFormat:@"banner-%@-%@",bid?:@"nil",key?:@"nil"],
         @"banner=%@ frame=%@ texts=%@ 解析bid=%@ 匹配key=%@ 有更新=%d icon=%@",
@@ -1707,7 +1782,7 @@ static void ScanForBadges(void){
             labels++;
             NSString *key=gUpdates[bid]?bid:nil;
             if(!key)for(NSString *k in gUpdates)
-                if([bid hasPrefix:k]||[k hasPrefix:bid]){key=k;break;}
+                if(BidMatches(bid,k)){key=k;break;}
             if(!key)continue;
             [seenBid addObject:bid];
             // 标签自带实际版本「1.3.4 - com.sngx.getipa」：已达最新版即时清缓存+藏角标
@@ -1786,11 +1861,17 @@ static void Swizzle(Class cls,SEL sel,IMP newImp,IMP *orig){
     }@catch(NSException *e){LCUC_LOG(@"Swizzle exception %@ %@: %@",NSStringFromClass(cls),NSStringFromSelector(sel),e);}
 }
 static IMP origBannerLayout, origBannerMove;
+static const void *kBannerPendingKey=&kBannerPendingKey;
 static void BannerLayout(id self,SEL _cmd){
     if(origBannerLayout)((void(*)(id,SEL))origBannerLayout)(self,_cmd);
-    // 不在 layoutSubviews 同步改 view 层级（会触发重入布局/递归），异步刷新
+    // 合并派发：layout 每帧都来，旧版每帧 dispatch+遍历子树，滚动/启动主队列被淹
+    if(!gUpdates.count&&!objc_getAssociatedObject(self,kBadgeKey))return;
+    if(objc_getAssociatedObject(self,kBannerPendingKey))return;
+    objc_setAssociatedObject(self,kBannerPendingKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     __weak UIView *v=(UIView*)self;
-    dispatch_async(dispatch_get_main_queue(),^{RefreshBanner(v);});
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,120*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        if(v)objc_setAssociatedObject(v,kBannerPendingKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        RefreshBanner(v);});
 }
 static void BannerMove(id self,SEL _cmd){
     if(origBannerMove)((void(*)(id,SEL))origBannerMove)(self,_cmd);
@@ -2369,8 +2450,13 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     NSDictionary *ig=SafeDict([UD() objectForKey:kIgnored]);
     NSMutableString *msg=[NSMutableString string];
     if(!ig.count)[msg appendString:@"（无忽略项）"];
-    for(NSString *bid in ig)[msg appendFormat:@"%@ 忽略 v%@\n",bid,ig[bid]];
+    for(NSString *bid in ig)[msg appendFormat:@"%@ 忽略 %@\n",bid,ig[bid]];
     UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"忽略列表" message:msg preferredStyle:UIAlertControllerStyleAlert];
+    for(NSString *bid in ig.allKeys)[ac addAction:[UIAlertAction
+        actionWithTitle:[NSString stringWithFormat:@"恢复提醒：%@",bid] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        NSMutableDictionary *m=[IgnoredVersions() mutableCopy]; [m removeObjectForKey:bid];
+        [UD() setObject:m forKey:kIgnored]; [UD() synchronize];
+        CheckUpdates(YES,@"手动",^{ [self reload]; });}]];
     if(ig.count)[ac addAction:[UIAlertAction actionWithTitle:@"全部恢复提醒" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
         [UD() removeObjectForKey:kIgnored];CheckUpdates(YES,@"手动",^{ [self reload]; });}]];
     [ac addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
@@ -2856,7 +2942,7 @@ static NSArray<UIImage*> *FloatAvatarFrames(NSInteger style,CGFloat size){
         // 全身卡通透明底：无背景圆/边框/裁剪，只显示卡通本身
         btn.backgroundColor=UIColor.clearColor;
         btn.clipsToBounds=NO;
-        NSArray<UIImage*> *frames=FloatAvatarFrames(FloatStyle(),sz*3);
+        NSArray<UIImage*> *frames=FloatAvatarFrames(FloatStyle(),sz);
         [btn setImage:frames.firstObject forState:UIControlStateNormal];
         btn.imageView.contentMode=UIViewContentModeScaleAspectFit;
         btn.imageView.animationImages=frames.count>1?frames:nil;
@@ -2980,7 +3066,7 @@ static NSArray<UIImage*> *FloatAvatarFrames(NSInteger style,CGFloat size){
         [self scheduleFloatDock]; // 延迟改动立即按新值计时
     }
     if(redraw){
-        NSArray<UIImage*> *frames=FloatAvatarFrames(FloatStyle(),sz*3);
+        NSArray<UIImage*> *frames=FloatAvatarFrames(FloatStyle(),sz);
         [btn setImage:frames.firstObject forState:UIControlStateNormal];
         btn.imageView.animationImages=frames.count>1?frames:nil;
         btn.imageView.animationDuration=4.8; btn.imageView.animationRepeatCount=0;
@@ -3083,7 +3169,7 @@ static void MotionEnded(id self,SEL _cmd,UIEventSubtype motion,UIEvent *event){
 
 __attribute__((constructor)) static void LCUCInit(void){
     // ctor 只排队，不做任何危险调用；延迟到主 runloop 且 LC 界面起来后初始化
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.0*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
       @try{
         // 启动保护：上次初始化未完成就崩了 -> 本次进安全模式（只保留手势，不 hook/不检测）
         if([UD() boolForKey:@"LCUC.starting"]){
@@ -3108,7 +3194,8 @@ __attribute__((constructor)) static void LCUCInit(void){
         @try{LoadSelfCache();}@catch(NSException *e){LCUC_LOG(@"LoadSelfCache exception: %@",e);}
         if(!gSafeMode){
             Swizzle(UIWindow.class,@selector(motionEnded:withEvent:),(IMP)MotionEnded,&origMotionEnded);
-            Class banner=NSClassFromString(@"LCAppBannerRootView")
+            Class banner=NSClassFromString(SafeString([UD() objectForKey:@"LCUC.bannerClass"])?:@"")
+                ?:NSClassFromString(@"LCAppBannerRootView")
                 ?:NSClassFromString(@"LiveContainerSwiftUI.LCAppBannerRootView")
                 ?:NSClassFromString(@"LiveContainer.LCAppBannerRootView");
             if(!banner){
@@ -3126,6 +3213,7 @@ __attribute__((constructor)) static void LCUCInit(void){
                     }
                 }
             }
+            if(banner)[UD() setObject:NSStringFromClass(banner) forKey:@"LCUC.bannerClass"]; // 缓存类名，下次启动免全类表扫描
             LCUC_LOG(@"banner class=%@",banner?NSStringFromClass(banner):@"NOT FOUND");
             if(banner&&[banner isSubclassOfClass:UIView.class]){
                 Swizzle(banner,@selector(layoutSubviews),(IMP)BannerLayout,&origBannerLayout);
@@ -3134,9 +3222,9 @@ __attribute__((constructor)) static void LCUCInit(void){
         }
         [NSNotificationCenter.defaultCenter addObserverForName:@"LCUCUpdatesChanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
             dispatch_async(dispatch_get_main_queue(),^{RefreshAllBanners();ScanForBadges();});}];
-        if(!gSafeMode){NSTimer *scanT=[NSTimer scheduledTimerWithTimeInterval:3.0 repeats:YES block:^(NSTimer *t){
+        if(!gSafeMode){NSTimer *scanT=[NSTimer scheduledTimerWithTimeInterval:5.0 repeats:YES block:^(NSTimer *t){
             if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive)ScanForBadges();}];
-            scanT.tolerance=1.0;} // 3 秒一扫（无更新/弹窗时 ScanForBadges 内部直接跳过）
+            scanT.tolerance=2.0;} // 3 秒一扫（无更新/弹窗时 ScanForBadges 内部直接跳过）
         [NSNotificationCenter.defaultCenter addObserverForName:@"LCUCTriggerChanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
             @try{[LCUCManager.shared installGesture];}@catch(NSException *e){LCUC_LOG(@"installGesture exception: %@",e);}}];
         [NSNotificationCenter.defaultCenter addObserverForName:@"LCUCFloatParamsChanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
@@ -3151,7 +3239,7 @@ __attribute__((constructor)) static void LCUCInit(void){
             @try{RevalidateUpdatesAgainstInstalled(@"回前台",YES);} @catch(NSException *e){LCUC_LOG(@"foreground revalidate exception: %@",e);}
             CheckUpdates(NO,@"回前台",nil);
         }];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(3*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(6*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
             @try{[LCUCManager.shared installGesture:NO];}@catch(NSException *e){LCUC_LOG(@"installGesture exception: %@",e);}
             CheckSelfUpdate(nil);
             CheckUpdates(NO,@"启动",nil);
