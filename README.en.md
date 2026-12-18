@@ -32,7 +32,8 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
   - **Installed source URLs**: reads the AltSource JSON files added in LiveContainer and matches versions by exact `bundleId`;
   - **Global GitHub**: searches GitHub Releases by app name and filters candidates strictly before matching repositories;
   - **Local IPA and local source JSON**: compares versions using local IPA files or local source JSON files.
-- **Enhanced detection (0.4.3)**:
+- **Card-style Settings UI**: light gray background with white rounded group cards; each section title and short description sit above its card. Settings are grouped into Quick, Updates, Detection, GitHub, Floating Cartoon, Notifications, and Diagnostics & About, with related items together; switches are right-aligned and detection scope / badge style use segmented controls.
+- **Enhanced detection**:
   - **Exact bundleId reverse lookup on GitHub**: searches repository descriptions with the real `bundleId` first, then falls back to progressively broader name queries, so apps with Chinese names can also be matched;
   - **Repository extraction from bundle metadata**: extracts `owner/repo` from link fields in `Info.plist` / `LCAppInfo.plist`; a clear in-bundle link is bound automatically as a high-confidence match;
   - **Five built-in source aggregation**: adds SideStore Community, AltGallery, CyPwn, Quantum Source++, and WuXu by default; can be disabled in Settings;
@@ -43,11 +44,8 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 - **Automatic checks**: intervals of 1 / 3 / 6 / 12 / 24 hours or manual only; checks run on launch, when returning to the foreground, and on scheduled wakeups (limited by iOS; no persistent background execution).
 - **Progress and result summary**: an immediate check shows live progress, then summarizes updatable apps, pending candidates, elapsed time, and errors.
 - **Result cache and invalidation**: detection results and candidates are cached locally; after overwriting an app with a newer version, the tweak validates the installed version, immediately clears stale update prompts and badges, and shows the live version in details.
-- **UI refinements (0.4.4)**: removed the floating-button parameter explanation row from Settings; switched Settings and GitHub Bindings to iOS inset grouped style; added a card-style version header to Update Details; centered the download page layout; added empty-state hints and disclosure indicators for tappable rows.
-- **Settings grouping (0.4.5)**: the Settings page is reordered into seven logical sections — Quick (Enable / Check Now), Updates, Detection, GitHub, Floating Cartoon, Notifications, and Diagnostics & About — with common actions placed at the top.
-- **Card-style Settings UI (0.4.6)**: Settings is redesigned after the reference: light gray background, white rounded group cards, a section title and short description above each card, related items grouped together; switches are right-aligned, detection scope and badge style use segmented controls, and decorative extras are removed.
 
-### Cache Invalidation Fixes (0.4.3)
+### Stale Prompts Clear Automatically
 
 - After installing a new version over an old one, launch, list refresh, and badge redraw validate the installed version; when the local version is ≥ the cached `latestVersion`, the update entry and red dot / badge are removed immediately.
 - Update details and the badge menu read the live local version instead of a stale cached version.
@@ -162,7 +160,7 @@ The token is stored only in the local Keychain and is used only for GitHub API r
 
 ### 5. GitHub Candidates and Bindings
 
-GitHub search can return apps with the same name. In 0.4.3 the tweak first performs an exact `bundleId` reverse lookup and extracts repository links from `Info.plist` / `LCAppInfo.plist`; candidates are ranked by confidence: high-confidence matches are auto-bound and checked in the same run, while low-confidence ones stay pending. The candidate list keeps only repositories that pass strict “name match + iOS signal + Release with an installable asset” filtering:
+GitHub search can return apps with the same name. The tweak first performs an exact `bundleId` reverse lookup and extracts repository links from `Info.plist` / `LCAppInfo.plist`; candidates are ranked by confidence: high-confidence matches are auto-bound and checked in the same run, while low-confidence ones stay pending. The candidate list keeps only repositories that pass strict “name match + iOS signal + Release with an installable asset” filtering:
 
 - Open Settings → “GitHub Bindings” and review candidates (repository name, stars, latest version, description). Tap the correct repository to bind it and re-check.
 - **Bind Best Candidates for All**: binds the best strictly filtered candidate for every pending app.
@@ -273,7 +271,7 @@ Open Settings → “GitHub Bindings”:
 
 ### Updates or a red badge still show after overwriting with a new version. What should I do?
 
-0.4.3 fixes cache invalidation: after installing a new version, the tweak validates the installed version and immediately clears stale update prompts and badges. If a brief stale item remains, restart LiveContainer or tap “Check Now”; if it still persists, check “Diagnostics” to see which local version was read.
+After installing a new version, the tweak validates the installed version and immediately clears stale update prompts and badges. If a brief stale item remains, restart LiveContainer or tap “Check Now”; if it still persists, check “Diagnostics” to see which local version was read.
 
 ### Why is the red badge / icon badge missing?
 
