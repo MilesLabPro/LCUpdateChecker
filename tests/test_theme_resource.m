@@ -1,0 +1,629 @@
+// test_theme_resource.m — 资源层与逐帧解码器离线单测（覆盖文档 2.5 & 3.1 步骤 3 验收条件）
+#import "LCUCThemeResource.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+static int gPass = 0, gFail = 0;
+#define CHECK(cond, msg, ...) do { \
+    if (cond) { gPass++; } \
+    else { gFail++; fprintf(stderr, "[FAIL] %s:%d: " msg "\n", __FILE__, __LINE__, ##__VA_ARGS__); } \
+} while(0)
+
+// 生成自制的多帧动态 PNG / WebP（使用 ImageIO / CoreGraphics，不引用任何真实版权素材）
+static NSData *MakeSyntheticPNG(int r, int g, int b, int a) {
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(NULL, 32, 32, 8, 0, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    CGContextSetRGBFillColor(ctx, r / 255.0, g / 255.0, b / 255.0, a / 255.0);
+    CGContextFillRect(ctx, CGRectMake(4, 4, 24, 24));
+    CGImageRef cg = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    NSMutableData *out = [NSMutableData data];
+    CGImageDestinationRef dst = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)out, CFSTR("public.png"), 1, NULL);
+    CGImageDestinationAddImage(dst, cg, NULL);
+    CGImageDestinationFinalize(dst);
+    CFRelease(dst);
+    CGImageRelease(cg);
+    return out;
+}
+
+// 生成带真实 RIFF....WEBP 头与最小 VP8L 无损 1x1 透明块的合成 WebP（供离线校验测试）
+static NSData *MakeSyntheticMinimalWebP(void) {
+    // 标准最小 1x1 RGBA WebP (VP8L)
+    static const uint8_t kMinWebP[] = {
+        'R','I','F','F', 0x1a,0x00,0x00,0x00, 'W','E','B','P',
+        'V','P','8','L', 0x0d,0x00,0x00,0x00,
+        0x2f, 0x00, 0x00, 0x00, 0x10, 0x07, 0x10, 0x11, 0x11, 0x88, 0x88, 0xfe, 0x07, 0x00
+    };
+    return [NSData dataWithBytes:kMinWebP length:sizeof(kMinWebP)];
+}
+
+// 生成自制 12 帧变长延时 APNG（测试逐帧延时保留、透明清除无残影、滚动窗口驻留上限）
+static NSData *MakeSyntheticMultiFrameAPNG(NSArray<NSNumber *> *delaysSec) {
+    NSMutableData *out = [NSMutableData data];
+    CGImageDestinationRef dst = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)out,
+                                                                 CFSTR("public.png"),
+                                                                 delaysSec.count, NULL);
+    NSDictionary *fileProps = @{(id)kCGImagePropertyPNGDictionary: @{@"LoopCount": @0}};
+    CGImageDestinationSetProperties(dst, (__bridge CFDictionaryRef)fileProps);
+    for (NSUInteger i = 0; i < delaysSec.count; i++) {
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGContextRef ctx = CGBitmapContextCreate(NULL, 64, 64, 8, 0, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(cs);
+        CGContextClearRect(ctx, CGRectMake(0, 0, 64, 64));
+        // 每帧只在不同象限画小方块，若帧合成清除错误则会留下上一帧残影
+        CGFloat x = (i % 4) * 16.0;
+        CGFloat y = ((i / 4) % 4) * 16.0;
+        CGContextSetRGBFillColor(ctx, 0.2, 0.6, 1.0, 1.0);
+        CGContextFillRect(ctx, CGRectMake(x + 2, y + 2, 12, 12));
+        CGImageRef cg = CGBitmapContextCreateImage(ctx);
+        CGContextRelease(ctx);
+        NSDictionary *fProps = @{(id)kCGImagePropertyPNGDictionary: @{
+            @"UnclampedDelayTime": delaysSec[i],
+            @"DelayTime": delaysSec[i]
+        }};
+        CGImageDestinationAddImage(dst, cg, (__bridge CFDictionaryRef)fProps);
+        CGImageRelease(cg);
+    }
+    CGImageDestinationFinalize(dst);
+    CFRelease(dst);
+    return out;
+}
+
+static void PumpMainLoopMs(int ms) {
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:ms / 1000.0];
+    while ([until timeIntervalSinceNow] > 0) {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true);
+    }
+}
+
+static void TestLegacyPreferences(void) {
+    NSString *prefix = [@"LCUCThemeTest." stringByAppendingString:NSUUID.UUID.UUIDString];
+    NSString *hostName = [prefix stringByAppendingString:@".host"];
+    NSString *sharedName = [prefix stringByAppendingString:@".shared"];
+    NSUserDefaults *host = [[NSUserDefaults alloc] initWithSuiteName:hostName];
+    NSUserDefaults *shared = [[NSUserDefaults alloc] initWithSuiteName:sharedName];
+    @try {
+        NSArray *excluded = @[@"LCUC.starting", @"LCUC.bannerClass", @"LCUC.lastDiag", @"LCUCother", @"unrelated"];
+        for (NSString *key in excluded) [host setObject:@"private" forKey:key];
+        [host setObject:@"pets/A" forKey:@"LCUC.folder"];
+        [host setBool:YES forKey:@"LCUC.enabled"];
+        [shared setBool:YES forKey:@"LCUC.hostMigration.v1"];
+        [shared setBool:NO forKey:@"LCUC.enabled"];
+        LCUCMigrateLegacyPreferences(host, shared);
+        NSDictionary *values = [shared persistentDomainForName:sharedName];
+        CHECK([values[@"LCUC.folder"] isEqual:@"pets/A"], "Migrate legacy preference into shared suite");
+        CHECK([values[@"LCUC.enabled"] isEqual:@NO], "Preserve explicit false in shared suite");
+        CHECK([values[@"LCUC.legacyMigration.v2"] isEqual:@YES], "Use the new legacy migration marker");
+        for (NSString *key in excluded)
+            CHECK(!values[key], "Skip nonportable key %s", key.UTF8String);
+
+        [shared removeObjectForKey:@"LCUC.folder"];
+        [host setObject:@"late" forKey:@"LCUC.newKey"];
+        NSUserDefaults *reopened = [[NSUserDefaults alloc] initWithSuiteName:sharedName];
+        LCUCMigrateLegacyPreferences(host, reopened);
+        CHECK(![reopened objectForKey:@"LCUC.folder"], "Never resurrect a removed shared preference");
+        CHECK(![reopened objectForKey:@"LCUC.newKey"], "Do not merge later legacy changes");
+    } @finally {
+        [host removePersistentDomainForName:hostName];
+        [shared removePersistentDomainForName:sharedName];
+    }
+}
+
+static void TestHostDocuments(NSString *documents, NSArray *expected) {
+    const char *original = getenv("LC_HOME_PATH");
+    NSString *saved = original ? [NSString stringWithUTF8String:original] : nil;
+    NSString *home = documents.stringByDeletingLastPathComponent;
+    @try {
+        CHECK(setenv("LC_HOME_PATH", home.fileSystemRepresentation, 1) == 0, "Set mock host home");
+        CHECK([LCUCDocuments() isEqual:documents], "Resolve host Documents");
+        LCUCThemeCacheStore *store = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:nil];
+        CHECK([store.animCacheRootDir isEqual:[documents stringByAppendingPathComponent:@"LCUCAnimCache"]],
+              "Use host animation cache by default");
+        CHECK([[[store scanThemeDirectory:@"pets"] valueForKey:@"folder"] isEqual:expected],
+              "Default store scans host pets");
+        CHECK(setenv("LC_HOME_PATH", documents.fileSystemRepresentation, 1) == 0, "Change mock host home");
+        CHECK([LCUCDocuments() isEqual:[documents stringByAppendingPathComponent:@"Documents"]],
+              "Recompute Documents when host home changes");
+    } @finally {
+        int result = saved ? setenv("LC_HOME_PATH", saved.UTF8String, 1) : unsetenv("LC_HOME_PATH");
+        CHECK(result == 0, "Restore original host home");
+    }
+}
+
+static void TestThemeDirectory(NSString *sandbox, NSData *webp) {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    CHECK(!LCUCThemeCachePath(sandbox, @"MyCache", NO), "Missing persisted folder signals fallback");
+    NSString *custom = LCUCThemeCachePath(sandbox, @"MyCache", YES);
+    CHECK([custom isEqual:[sandbox stringByAppendingPathComponent:@"MyCache"]], "Custom cache inside Documents");
+    CHECK([LCUCThemeCachePath(sandbox, @"MyCache", NO) isEqual:custom], "Reuse custom cache");
+    for (NSString *invalid in @[@"../Cache", @"a/b", @"LCUCThemesLocal", @".", @"LCUCWhaleCache"])
+        CHECK(!LCUCThemeCachePath(sandbox, invalid, YES), "Reject unsafe or reserved path");
+    [manager createSymbolicLinkAtPath:[sandbox stringByAppendingPathComponent:@"Alias"] withDestinationPath:custom error:NULL];
+    CHECK(!LCUCThemeCachePath(sandbox, @"Alias", NO), "Symlink cache root signals fallback");
+    NSString *theme = @"a";
+    NSString *zTheme = @"z";
+    __block int calls = 0;
+    LCUCThemeCacheStore *(^openStore)(NSString *) = ^(NSString *root) {
+        LCUCThemeCacheStore *store = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:root];
+        store.customFetcher = ^(NSURL *url, void (^finish)(NSData *, NSInteger, NSError *)) {
+            calls++;
+            finish(nil, 404, nil);
+        };
+        return store;
+    };
+    LCUCThemeCacheStore *store = openStore(custom);
+    CHECK(![store scanThemeDirectory:@"pets"].count, "Missing pets has no themes");
+    CHECK(![LCUCThemeCacheStore preferredEntry:nil inThemes:@[]], "No selection for empty list");
+
+    NSString *(^makeTheme)(NSString *, NSDictionary *) = ^(NSString *relative, NSDictionary *overrides) {
+        NSString *source = [sandbox stringByAppendingPathComponent:relative];
+        NSString *assets = [source stringByAppendingPathComponent:@"assets"];
+        NSString *extension = [overrides[@"assetExtension"] isKindOfClass:NSString.class] ? overrides[@"assetExtension"] : @"webp";
+        NSString *miniExtension = [overrides[@"miniExtension"] isKindOfClass:NSString.class] ? overrides[@"miniExtension"] : extension;
+        NSMutableDictionary *manifestOverrides = [overrides mutableCopy];
+        [manifestOverrides removeObjectForKey:@"assetExtension"];
+        [manifestOverrides removeObjectForKey:@"miniExtension"];
+        NSString *idleFile = [@"idle." stringByAppendingString:extension];
+        NSString *miniFile = [@"mini." stringByAppendingString:miniExtension];
+        NSString *pokeFile = [@"poke." stringByAppendingString:extension];
+        NSData *assetData = [extension isEqualToString:@"apng"] ? MakeSyntheticMultiFrameAPNG(@[@0.1, @0.1]) :
+                            ([extension isEqualToString:@"png"] ? MakeSyntheticPNG(255, 0, 0, 255) : webp);
+        NSData *miniData = [miniExtension isEqualToString:@"apng"] ? MakeSyntheticMultiFrameAPNG(@[@0.1, @0.1]) :
+                           ([miniExtension isEqualToString:@"png"] ? MakeSyntheticPNG(0, 255, 0, 255) : webp);
+        CHECK([manager createDirectoryAtPath:assets withIntermediateDirectories:YES attributes:nil error:NULL],
+              "Create theme fixture");
+        for (NSString *file in @[idleFile, pokeFile])
+            CHECK([assetData writeToFile:[assets stringByAppendingPathComponent:file] atomically:YES], "Write fixture asset");
+        CHECK([miniData writeToFile:[assets stringByAppendingPathComponent:miniFile] atomically:YES], "Write mini fixture asset");
+        CHECK([@"local license" writeToFile:[source stringByAppendingPathComponent:@"LICENSE"]
+                                  atomically:YES encoding:NSUTF8StringEncoding error:NULL], "Write license");
+        NSMutableDictionary *json = [@{
+            @"schemaVersion": @1, @"id": relative.lastPathComponent.lowercaseString,
+            @"name": @{@"en": @"鲸鱼", @"zh": @"鲸鱼娘"}, @"version": @"2.0",
+            @"author": @"rullerzhou", @"license": @"CC BY-NC-SA 4.0",
+            @"viewBox": @{@"x": @0, @"y": @0, @"width": @100, @"height": @100},
+            @"states": @{@"idle": @[idleFile]},
+            @"miniMode": @{@"supported": @YES, @"offsetRatio": @0.45,
+                           @"states": @{@"mini-idle": @[miniFile]}}
+        } mutableCopy];
+        [json addEntriesFromDictionary:manifestOverrides];
+        NSData *data = [NSJSONSerialization dataWithJSONObject:json options:0 error:NULL];
+        CHECK([data writeToFile:[source stringByAppendingPathComponent:@"theme.json"] atomically:YES], "Write manifest");
+        return source;
+    };
+    NSString *source = makeTheme(@"pets/Z", @{@"version": @"2.1"});
+    NSString *first = makeTheme(@"pets/A", @{});
+    makeTheme(@"pets/collection/sub/A", @{@"version": @"3.0"});
+    makeTheme(@"pets/hash-sage", @{@"assetExtension": @"apng", @"name": @"Hash Sage", @"license": @"All Rights Reserved"});
+    makeTheme(@"pets/NamedHash", @{@"name": @{@"en": @"A name", @"zh": @"另一个名字"}});
+    makeTheme(@"pets/Panda_42", @{@"assetExtension": @"png", @"miniExtension": @"webp",
+                                    @"name": @"Panda Theme"});
+    makeTheme(@"pets/Disguised", @{@"id": kLCUCThemeIdHash, @"license": NSNull.null});
+    makeTheme(@"pets/Unknown", @{});
+    makeTheme(@"pets/Restricted", @{@"id": kLCUCThemeIdWhale, @"license": @"All Rights Reserved"});
+    makeTheme(@"pets/Invalid", @{@"viewBox": @{}});
+    NSString *broken = makeTheme(@"pets/Broken", @{});
+    CHECK([@"{" writeToFile:[broken stringByAppendingPathComponent:@"theme.json"] atomically:YES
+                    encoding:NSUTF8StringEncoding error:NULL], "Break manifest");
+    NSString *corrupt = makeTheme(@"pets/Corrupt", @{});
+    CHECK([@"invalid" writeToFile:[corrupt stringByAppendingPathComponent:@"assets/idle.webp"] atomically:YES
+                          encoding:NSUTF8StringEncoding error:NULL], "Break required asset");
+    NSString *linked = makeTheme(@"pets/Linked", @{});
+    NSString *idle = [linked stringByAppendingPathComponent:@"assets/idle.webp"];
+    CHECK([manager removeItemAtPath:idle error:NULL] &&
+          [manager createSymbolicLinkAtPath:idle withDestinationPath:[first stringByAppendingPathComponent:@"assets/idle.webp"]
+                                      error:NULL], "Create linked core asset");
+    CHECK([manager createSymbolicLinkAtPath:[sandbox stringByAppendingPathComponent:@"pets/Shortcut"]
+                        withDestinationPath:first error:NULL], "Create linked theme folder");
+    CHECK([manager createSymbolicLinkAtPath:[sandbox stringByAppendingPathComponent:@"Shortcut"]
+                        withDestinationPath:first.stringByDeletingLastPathComponent error:NULL], "Create linked root");
+    for (NSString *root in @[@"Shortcut", @"pets/../pets"])
+        CHECK(![store scanThemeDirectory:root].count, "Reject unsafe root %s", root.UTF8String);
+    CHECK([store scanThemeDirectory:first.stringByDeletingLastPathComponent].count > 0,
+          "Allow an absolute readable theme root selected by the system picker");
+    for (NSString *relative in @[@"pets/Disguised", @"pets/Restricted", @"pets/Invalid",
+                                 @"pets/Broken", @"pets/Corrupt", @"pets/Linked", @"pets/Shortcut",
+                                 @"Shortcut/A", @"pets/../pets/A"])
+        CHECK(![store selectLocalFolder:relative], "Reject direct selection of %s", relative.UTF8String);
+
+    NSArray<NSDictionary *> *entries = [store scanThemeDirectory:@"pets"];
+    LCUCThemeCacheStore *external = openStore([sandbox stringByAppendingPathComponent:@"external/cache"]);
+    external.documentsDirectory = custom.stringByDeletingLastPathComponent;
+    CHECK(entries.count && [[[external scanThemeDirectory:@"pets"] valueForKey:@"folder"] isEqual:[entries valueForKey:@"folder"]],
+          "External cache does not relocate the default local theme directory");
+    NSArray *expected = @[@"pets/A", @"pets/NamedHash", @"pets/Panda_42", @"pets/Unknown",
+                          @"pets/Z", @"pets/hash-sage"];
+    CHECK([store selectLocalFolder:nil], "Reset selection before scanning");
+    TestHostDocuments(sandbox, expected);
+    CHECK([[entries valueForKey:@"folder"] isEqual:expected], "List every valid direct child with a theme manifest");
+    CHECK(![LCUCThemeCacheStore preferredEntry:nil inThemes:entries] && !store.localEntry,
+          "Scanning never selects a theme");
+    NSString *legacyHashRoot = [[custom stringByAppendingPathComponent:@"hash/themes"] stringByAppendingPathComponent:kLCUCThemeIdHash];
+    [manager createDirectoryAtPath:legacyHashRoot withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *legacyMarker = [legacyHashRoot stringByAppendingPathComponent:@"legacy-cache-marker"];
+    [@"preserve" writeToFile:legacyMarker atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    NSString *newHashRoot = [[custom stringByAppendingPathComponent:kLCUCThemeIdHash] stringByAppendingPathComponent:
+                            [@"themes/" stringByAppendingString:kLCUCThemeIdHash]];
+    CHECK([[store themesRootForThemeId:kLCUCThemeIdHash] isEqual:newHashRoot] &&
+          [[NSString stringWithContentsOfFile:[newHashRoot stringByAppendingPathComponent:@"legacy-cache-marker"]
+                                       encoding:NSUTF8StringEncoding error:NULL] isEqual:@"preserve"],
+          "Migrate legacy Hash cache into the direct themeId path without losing data");
+    NSDictionary *hashEntry = [LCUCThemeCacheStore preferredEntry:@"pets/hash-sage" inThemes:entries];
+    LCUCThemeSnapshot *hashSnapshot = hashEntry[@"snapshot"];
+    CHECK([store selectLocalFolder:hashEntry[@"folder"]] && hashEntry && [hashSnapshot.themeId isEqual:kLCUCThemeIdHash] &&
+          [hashSnapshot.displayName isEqual:@"Hash Sage"] &&
+          [hashSnapshot.license isEqual:@"All Rights Reserved"] &&
+          [store selectLocalFolder:hashEntry[@"folder"]] && [store hasLocalTheme:kLCUCThemeIdHash] &&
+          [[store activeVersionForThemeId:kLCUCThemeIdHash] isEqual:@"2.0"],
+          "Hash with All Rights Reserved is listed and can be activated locally");
+    NSDictionary *newEntry = [LCUCThemeCacheStore preferredEntry:@"pets/Panda_42" inThemes:entries];
+    LCUCThemeSnapshot *newSnapshot = newEntry[@"snapshot"];
+    CGImageRef newPreview = [store copyPreviewForSnapshot:newSnapshot folder:newEntry[@"folder"]];
+    CHECK([newSnapshot.themeId isEqual:@"panda_42"] && [newSnapshot.expectedExtension isEqual:@"png"] && newPreview,
+          "Arbitrary mixed-case directory is discovered and PNG preview decodes");
+    CHECK([[store themesRootForThemeId:newSnapshot.themeId] isEqual:
+          [[custom stringByAppendingPathComponent:@"panda_42/themes"] stringByAppendingPathComponent:@"panda_42"]],
+          "Arbitrary theme cache uses the direct themeId project key");
+    if (newPreview) CGImageRelease(newPreview);
+    NSString *newIdle = [[newEntry[@"folder"] stringByAppendingString:@"/assets/idle.png"] copy];
+    NSString *newIdlePath = [store directoryPath:newEntry[@"folder"]];
+    newIdlePath = [newIdlePath stringByAppendingPathComponent:@"assets/idle.png"];
+    CHECK([manager removeItemAtPath:newIdlePath error:NULL], "Hide PNG idle to exercise mixed-format mini preview");
+    newPreview = [store copyPreviewForSnapshot:newSnapshot folder:newEntry[@"folder"]];
+    CHECK(newPreview != NULL, "Preview infers the mini asset WebP extension independently");
+    if (newPreview) CGImageRelease(newPreview);
+    CHECK([MakeSyntheticPNG(255, 0, 0, 255) writeToFile:newIdlePath atomically:YES], "Restore PNG idle fixture");
+    CHECK([store selectLocalFolder:newEntry[@"folder"]] && [store hasLocalTheme:@"panda_42"],
+          "Arbitrary safe local theme can be enabled");
+    __block LCUCThemeSnapshot *newBootstrapped = nil;
+    [store bootstrapTheme:@"panda_42" progress:nil completion:^(LCUCThemeSnapshot *result, NSString *message) {
+        newBootstrapped = result;
+    }];
+    PumpMainLoopMs(30);
+    CHECK([newBootstrapped.themeId isEqual:@"panda_42"] && !calls,
+          "Arbitrary local theme activates without an approved download source");
+    CHECK([store selectLocalFolder:nil], "Deselect arbitrary local theme");
+    CHECK([store selectLocalFolder:hashEntry[@"folder"]], "Select Hash folder before local activation checks");
+    CHECK(![store hasLocalTheme:kLCUCThemeIdWhale] &&
+          ![store assetPathForFile:@"idle.webp" themeId:kLCUCThemeIdWhale version:@"2.0"],
+          "Selected Hash folder is not mistaken for a Whale local theme");
+    CGImageRef hashPreview = [store copyPreviewForSnapshot:hashSnapshot folder:hashEntry[@"folder"]];
+    CHECK(hashPreview != NULL, "Hash APNG preview decodes locally");
+    if (hashPreview) CGImageRelease(hashPreview);
+    __block LCUCThemeSnapshot *hashBootstrapped = nil;
+    [store bootstrapTheme:kLCUCThemeIdHash progress:nil completion:^(LCUCThemeSnapshot *result, NSString *message) {
+        hashBootstrapped = result;
+    }];
+    PumpMainLoopMs(30);
+    CHECK([hashBootstrapped.themeId isEqual:kLCUCThemeIdHash] &&
+          [hashBootstrapped.version isEqual:hashSnapshot.version] && !calls,
+          "Hash local activation never needs a download source");
+    CHECK([store selectLocalFolder:nil] && ![store hasLocalTheme:kLCUCThemeIdHash],
+          "Deselect local Hash theme");
+    NSDictionary *initial = entries.firstObject;
+    LCUCThemeSnapshot *listed = initial[@"snapshot"];
+    CGImageRef preview = [store copyPreviewForSnapshot:listed folder:initial[@"folder"]];
+    CHECK(preview && !store.localEntry && !calls, "Local preview never selects a theme or fetches assets");
+    if (preview) CGImageRelease(preview);
+    NSString *mini = [first stringByAppendingPathComponent:@"assets/mini.webp"];
+    CHECK([@"broken" writeToFile:mini atomically:YES encoding:NSUTF8StringEncoding error:NULL], "Invalidate mini preview");
+    preview = [store copyPreviewForSnapshot:listed folder:initial[@"folder"]];
+    CHECK(preview != NULL, "Unreadable mini-idle falls back to idle");
+    if (preview) CGImageRelease(preview);
+    CHECK([webp writeToFile:mini atomically:YES], "Restore mini fixture");
+    CHECK(![store copyPreviewForSnapshot:listed folder:@"../outside"], "Reject previews outside Documents");
+    CHECK([initial[@"folder"] isEqual:@"pets/A"] && [listed.themeId isEqual:theme] &&
+          [listed.displayName isEqual:@"鲸鱼娘"] && [listed.version isEqual:@"2.0"] &&
+          [listed.license isEqual:@"CC BY-NC-SA 4.0"], "First entry includes parsed snapshot metadata");
+    CHECK([store selectLocalFolder:initial[@"folder"]] && [[store activeVersionForThemeId:theme] isEqual:@"2.0"],
+          "Explicit selection activates the chosen theme");
+    NSDictionary *zEntry = [LCUCThemeCacheStore preferredEntry:@"pets/Z" inThemes:entries];
+    preview = [store copyPreviewForSnapshot:listed folder:zEntry[@"folder"]];
+    CHECK(preview && [store.localEntry[@"folder"] isEqual:initial[@"folder"]] && !calls, "Preview preserves active folder");
+    if (preview) CGImageRelease(preview);
+    NSArray *nested = [store scanThemeDirectory:@"pets/collection/sub"];
+    CHECK(nested.count == 1 && [nested.firstObject[@"folder"] isEqual:@"pets/collection/sub/A"] &&
+          [store selectLocalFolder:nested.firstObject[@"folder"]] && [[store activeVersionForThemeId:theme] isEqual:@"3.0"],
+          "Custom nested directory resolves relative to Documents");
+    NSString *saved = zEntry[@"folder"];
+    CHECK([store selectLocalFolder:saved] && [[store activeVersionForThemeId:zTheme] isEqual:@"2.1"],
+          "Switch between independently identified theme folders");
+    store = openStore([sandbox stringByAppendingPathComponent:@"OtherCache"]);
+    entries = [store scanThemeDirectory:@"pets"];
+    NSDictionary *restored = [LCUCThemeCacheStore preferredEntry:saved inThemes:entries];
+    CHECK([restored[@"folder"] isEqual:@"pets/Z"] && [store selectLocalFolder:restored[@"folder"]] &&
+          [store hasLocalTheme:zTheme] && [[store activeVersionForThemeId:zTheme] isEqual:@"2.1"],
+          "Restore saved relative folder after restart and cache change");
+    CHECK(![manager fileExistsAtPath:[sandbox stringByAppendingPathComponent:@"LCUCThemesLocal/whale-chan"]],
+          "No copy into legacy imports");
+    CHECK([[store licenseTextForThemeId:zTheme version:nil] isEqual:@"local license"], "Offline license");
+    [store _writeVersionIndex:@{@"active": @"1.0.2"} forThemeId:zTheme];
+    NSString *online = [[store versionDirForThemeId:zTheme version:@"1.0.2"] stringByAppendingPathComponent:@"assets"];
+    [manager createDirectoryAtPath:online withIntermediateDirectories:YES attributes:nil error:NULL];
+    CHECK([webp writeToFile:[online stringByAppendingPathComponent:@"absent.webp"] atomically:YES], "Seed online cache");
+    CHECK(![store isAssetReady:@"absent.webp" themeId:zTheme version:@"1.0.2"], "Never mix online assets into local theme");
+    __block LCUCThemeSnapshot *snapshot = nil;
+    [store bootstrapTheme:zTheme progress:nil completion:^(LCUCThemeSnapshot *result, NSString *message) {
+        snapshot = result;
+    }];
+    PumpMainLoopMs(30);
+    CHECK([snapshot.version isEqual:@"2.1"], "Local bootstrap takes precedence");
+    [store prefetchForSnapshot:snapshot onLeft:YES];
+    [store evictNonCoreAssetsForSnapshot:snapshot protectedFiles:nil];
+    [store clearThemeCache:zTheme];
+    CHECK(![manager fileExistsAtPath:online] && [[[store scanThemeDirectory:@"pets"] valueForKey:@"folder"] isEqual:expected],
+          "Clear downloads without removing source themes");
+    __block BOOL missing = NO, found = NO;
+    [store ensureAsset:@"absent.webp" snapshot:snapshot completion:^(BOOL ok, NSString *path) { missing = !ok && !path; }];
+    [store ensureAsset:@"poke.webp" snapshot:snapshot completion:^(BOOL ok, NSString *path) {
+        found = ok && [path isEqual:[source stringByAppendingPathComponent:@"assets/poke.webp"]] &&
+                [[NSData dataWithContentsOfFile:path] isEqual:webp];
+    }];
+    PumpMainLoopMs(30);
+    CHECK(found && missing && !calls, "Read original asset directly, never fetch missing files");
+    CHECK([store selectLocalFolder:nil] && ![store hasLocalTheme:zTheme], "Deselect local folder");
+    CHECK([manager removeItemAtPath:source error:NULL], "Remove saved folder");
+    NSDictionary *fallback = [LCUCThemeCacheStore preferredEntry:saved inThemes:[store scanThemeDirectory:@"pets"]];
+    CHECK(!fallback && !store.localEntry && !calls, "Missing selection never activates a different folder");
+}
+
+static void TestDownloadCacheCleanup(NSString *sandbox) {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSString *root = [sandbox stringByAppendingPathComponent:@"cache"];
+    void (^seed)(NSString *, NSString *) = ^(NSString *relative, NSString *contents) {
+        NSString *path = [root stringByAppendingPathComponent:relative];
+        [manager createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:NULL];
+        CHECK([contents writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL], "Seed cleanup fixture %s", relative.UTF8String);
+    };
+    seed(@"whale-chan/themes/whale-chan/1/assets/idle.webp", @"12345");
+    seed(@"second-theme/themes/second-theme/2/theme.json", @"1234567");
+    seed(@"whale/idle.mp4", @"123");
+    seed(@"hash/idle.apng", @"1234");
+    seed(@"hash/preview.webp", @"12");
+    seed(@"whale/notes.txt", @"keep unknown legacy neighbor");
+    seed(@"personal.txt", @"keep unknown root file");
+    seed(@"whale-chan/themes/notes.txt", @"keep unknown managed neighbor");
+    seed(@"whale-chan/themes/whale-chan/1/assets/notes.txt", @"keep unknown asset neighbor");
+    seed(@"unknown/assets/idle.webp", @"keep outside managed layout");
+    seed(@"pets/local/theme.json", @"{}");
+    seed(@"pets/local/assets/idle.webp", @"keep local source");
+    seed(@"my-local/theme.json", @"{}");
+    seed(@"my-local/assets/idle.webp", @"keep overlapping theme");
+    seed(@"my-local/themes/notes.txt", @"keep inside local theme");
+    seed(@"broken-local/theme.json", @"invalid json");
+    seed(@"broken-local/themes/broken-local/1/assets/idle.webp", @"keep unselected broken local theme");
+    seed(@"incomplete-local/assets/idle.webp", @"keep theme without manifest");
+    seed(@"incomplete-local/themes/incomplete-local/1/assets/idle.webp", @"keep incomplete local theme");
+    seed(@"second-theme/themes/selected-local/theme.json", @"{}");
+    seed(@"second-theme/themes/selected-local/assets/idle.webp", @"keep selected source");
+    NSString *outside = [sandbox stringByAppendingPathComponent:@"outside"];
+    [manager createDirectoryAtPath:outside withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *outsideFile = [outside stringByAppendingPathComponent:@"precious.webp"];
+    [@"keep symlink target" writeToFile:outsideFile atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    CHECK([manager createSymbolicLinkAtPath:[root stringByAppendingPathComponent:@"whale-chan/themes/link"] withDestinationPath:outside error:NULL],
+          "Seed symlink inside managed tree");
+    CHECK([manager createSymbolicLinkAtPath:[root stringByAppendingPathComponent:@"hash/linked.webp"] withDestinationPath:outsideFile error:NULL],
+          "Seed symlink legacy clip");
+    CHECK([manager createSymbolicLinkAtPath:[root stringByAppendingPathComponent:@"linked-project"] withDestinationPath:outside error:NULL],
+          "Seed symlink project");
+    LCUCThemeCacheStore *store = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:root];
+    store.localEntry = @{@"folder": [root stringByAppendingPathComponent:@"second-theme/themes/selected-local"]};
+    NSArray *protected = @[root, [root stringByAppendingPathComponent:@"pets"]];
+    CHECK([store downloadCacheBytesProtectingDirectories:protected] == 21,
+          "Count all managed downloads, excluding local sources, unknown files and symlinks (got %llu, local=%s)",
+          [store downloadCacheBytesProtectingDirectories:protected], [[store directoryPath:store.localEntry[@"folder"]] UTF8String]);
+    NSError *error = nil;
+    CHECK([store clearDownloadCacheProtectingDirectories:protected error:&error] && !error, "Clear managed downloads successfully");
+    CHECK([store downloadCacheBytesProtectingDirectories:protected] == 0, "Count and clear use identical inventory");
+    for (NSString *relative in @[@"whale-chan/themes/whale-chan/1/assets/idle.webp", @"second-theme/themes/second-theme/2/theme.json",
+                                @"whale/idle.mp4", @"hash/idle.apng", @"hash/preview.webp"])
+        CHECK(![manager fileExistsAtPath:[root stringByAppendingPathComponent:relative]], "Managed download removed %s", relative.UTF8String);
+    for (NSString *relative in @[@"whale/notes.txt", @"personal.txt", @"unknown/assets/idle.webp", @"pets/local/theme.json",
+                                @"whale-chan/themes/notes.txt", @"whale-chan/themes/whale-chan/1/assets/notes.txt",
+                                @"broken-local/themes/broken-local/1/assets/idle.webp",
+                                @"incomplete-local/themes/incomplete-local/1/assets/idle.webp",
+                                @"my-local/assets/idle.webp", @"my-local/themes/notes.txt", @"second-theme/themes/selected-local/assets/idle.webp"])
+        CHECK([manager fileExistsAtPath:[root stringByAppendingPathComponent:relative]], "Preserve local or unrelated file %s", relative.UTF8String);
+    CHECK([manager fileExistsAtPath:outsideFile], "Cache cleanup never follows symlinks");
+    LCUCThemeCacheStore *localRoot = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:[root stringByAppendingPathComponent:@"broken-local"]];
+    CHECK([localRoot downloadCacheBytesProtectingDirectories:nil] == 0 &&
+          [localRoot clearDownloadCacheProtectingDirectories:nil error:&error] && !error &&
+          [manager fileExistsAtPath:[root stringByAppendingPathComponent:@"broken-local/themes/broken-local/1/assets/idle.webp"]],
+          "Cache root that is itself an invalid local theme stays intact");
+    CHECK([store clearDownloadCacheProtectingDirectories:protected error:&error] && !error, "Empty cleanup is idempotent");
+    NSString *fileRoot = [sandbox stringByAppendingPathComponent:@"not-a-directory"];
+    [@"ordinary file" writeToFile:fileRoot atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    LCUCThemeCacheStore *invalid = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:fileRoot];
+    CHECK(![invalid clearDownloadCacheProtectingDirectories:nil error:&error] && error, "Invalid cache root reports failure without deletion");
+    CHECK([manager fileExistsAtPath:fileRoot], "Invalid root survives cleanup failure");
+    LCUCThemeCacheStore *missing = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:[sandbox stringByAppendingPathComponent:@"absent"]];
+    CHECK([missing downloadCacheBytesProtectingDirectories:nil] == 0 &&
+          [missing clearDownloadCacheProtectingDirectories:nil error:&error] && !error, "Missing cache is a successful no-op");
+}
+
+int main(void) {
+    @autoreleasepool {
+        NSString *sandbox = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                             [@"LCUCThemeTest-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+        [NSFileManager.defaultManager createDirectoryAtPath:sandbox withIntermediateDirectories:YES attributes:nil error:nil];
+
+        // 0. 模拟旧 AnimLRU 3 个单片文件在 Documents/LCUCAnimCache/whale/*.mp4
+        NSString *legacyWhaleDir = [sandbox stringByAppendingPathComponent:@"whale"];
+        [NSFileManager.defaultManager createDirectoryAtPath:legacyWhaleDir withIntermediateDirectories:YES attributes:nil error:nil];
+        NSArray *legacyClips = @[@"idle.mp4", @"working.mp4", @"done.mp4"];
+        for (NSString *lf in legacyClips) {
+            [@"legacy-mp4-data" writeToFile:[legacyWhaleDir stringByAppendingPathComponent:lf]
+                                 atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        }
+
+        // 1. 构造本地主题并验证在线单片缓存兼容性
+        // 这里检验损坏包、断网回退、连续轮换 > 3 个主题动作无反复下载、且旧 3 个单片不受影响
+        NSData *minWebP = MakeSyntheticMinimalWebP();
+        CHECK(LCUCThemeIsPermitted(@"new-local-theme_2"),
+              "Permit arbitrary safe local theme IDs");
+        CHECK(!LCUCThemeIsPermitted(@"../unsafe") && !LCUCThemeIsPermitted(@"Theme.Name") &&
+              !LCUCThemeIsPermitted(@"鲸鱼娘"),
+              "Reject unsafe or non-ASCII theme IDs");
+        TestLegacyPreferences();
+        TestThemeDirectory([sandbox stringByAppendingPathComponent:@"Documents"], minWebP);
+        TestDownloadCacheCleanup([sandbox stringByAppendingPathComponent:@"Cleanup"]);
+        CHECK(LCUCThemeValidateAssetData(minWebP, @"webp", NULL), "Minimal synthetic WebP decodes cleanly");
+        CHECK(!LCUCThemeValidateAssetData([@"<html>404 SPA</html>" dataUsingEncoding:NSUTF8StringEncoding], @"webp", NULL),
+              "Reject HTML fallback page disguised as webp");
+        CHECK(!LCUCThemeValidateAssetData(MakeSyntheticPNG(255, 0, 0, 255), @"webp", NULL),
+              "Reject PNG disguised with .webp extension");
+
+        // 3. 逐帧时间轴与透明清除残影验证 + 滚动预解码内存上限验证
+        NSArray<NSNumber *> *varDelays = @[@0.04, @0.08, @0.12, @0.05, @0.20, @0.04, @0.06, @0.10, @0.04, @0.15, @0.04, @0.08];
+        // 总时长 = 1.00 秒 = 1000 ms
+        NSData *apngData = MakeSyntheticMultiFrameAPNG(varDelays);
+        NSString *apngPath = [sandbox stringByAppendingPathComponent:@"synthetic_var.apng"];
+        [apngData writeToFile:apngPath atomically:YES];
+
+        LCUCThemeRollingClip *clip = [LCUCThemeRollingClip clipWithFilePath:apngPath maxPixelSize:128];
+        CHECK(clip != nil && clip.frameCount == 12, "RollingClip loaded 12 APNG frames");
+        CHECK(fabs(clip.totalDurationMs - 1000.0) < 15.0, "Total single-round duration matches sum of variable delays (%.1fms)", clip.totalDurationMs);
+
+        // 验证非均匀帧时间轴：t=30ms -> frame 0; t=60ms -> frame 1 (40..120); t=150ms -> frame 2 (120..240); t=350ms -> frame 4 (290..490)
+        BOOL fin = NO;
+        CHECK([clip frameIndexForElapsedMs:30.0 loop:NO didFinishOneShot:&fin] == 0 && !fin, "Elapsed 30ms -> frame 0");
+        CHECK([clip frameIndexForElapsedMs:60.0 loop:NO didFinishOneShot:&fin] == 1 && !fin, "Elapsed 60ms -> frame 1");
+        CHECK([clip frameIndexForElapsedMs:150.0 loop:NO didFinishOneShot:&fin] == 2 && !fin, "Elapsed 150ms -> frame 2");
+        CHECK([clip frameIndexForElapsedMs:350.0 loop:NO didFinishOneShot:&fin] == 4 && !fin, "Elapsed 350ms -> frame 4");
+        CHECK([clip frameIndexForElapsedMs:1050.0 loop:NO didFinishOneShot:&fin] == 11 && fin, "One-shot finishes at >=1000ms");
+
+        // 验证帧 1 的象限 0（第 0 帧绘制处 x=2..14, y=2..14）已透明无残影
+        CGImageRef f1 = [clip copyFrameCGImageAtIndex:1];
+        CHECK(f1 != NULL, "Decoded frame 1");
+        if (f1) {
+            size_t w = CGImageGetWidth(f1), h = CGImageGetHeight(f1);
+            uint8_t *px = calloc(w * h, 4);
+            CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+            CGContextRef c = CGBitmapContextCreate(px, w, h, 8, w * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+            CGColorSpaceRelease(cs);
+            CGContextDrawImage(c, CGRectMake(0, 0, w, h), f1);
+            CGContextRelease(c);
+            // CoreGraphics bitmap buffer 行 0 对应绘制顶边 (CG y = 64 - 8 = 56)，行 56 对应底边 (CG y = 8)
+            size_t rowBottom = h - 1 - (size_t)(h * 8 / 64);
+            size_t p0x = (size_t)(w * 8 / 64);
+            uint8_t prevAlpha = px[(rowBottom * w + p0x) * 4 + 3];
+            size_t p1x = (size_t)(w * 24 / 64);
+            uint8_t curAlpha = px[(rowBottom * w + p1x) * 4 + 3];
+            CHECK(prevAlpha == 0 && curAlpha > 200, "No transparent ghosting across APNG frames (prevA=%d, curA=%d)", prevAlpha, curAlpha);
+            free(px);
+            CGImageRelease(f1);
+        }
+
+        // 验证滚动预解码窗口限制：12 帧片段推进整轮，常驻帧数始终 <= window(3)+2 = 5，绝不把 12 帧全驻留
+        for (NSUInteger f = 0; f < 12; f++) {
+            [clip prefetchWindowFromIndex:f windowSize:3];
+            PumpMainLoopMs(15);
+            CHECK([clip residentFrameCount] <= 5, "Rolling window caps resident frames (got %lu)", (unsigned long)[clip residentFrameCount]);
+        }
+        // 内存警告淘汰非当前帧
+        [clip purgeNonCurrentFramesExceptIndex:4];
+        CHECK([clip residentFrameCount] <= 1, "Memory warning purges all non-current frames");
+
+        // 4. 验证连续轮换 7 个主题动作文件：不会像旧 AnimLRU 那样互相驱逐，无重复下载，且旧 3 个 mp4 完好无损
+        LCUCThemeCacheStore *store = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:sandbox];
+        NSString *whaleManifestPath = @"tests/fixtures/whale-chan/theme.json";
+        NSString *whaleLicPath = @"tests/fixtures/whale-chan/LICENSE";
+        NSData *realWhaleManifest = [NSData dataWithContentsOfFile:whaleManifestPath];
+        NSData *realWhaleLic = [NSData dataWithContentsOfFile:whaleLicPath];
+        CHECK(realWhaleManifest.length && realWhaleLic.length, "Pinned offline bootstrap fixtures are present");
+        if (realWhaleManifest.length && realWhaleLic.length) {
+            NSMutableDictionary<NSString *, NSNumber *> *dlCounts = [NSMutableDictionary dictionary];
+            __block BOOL simulateOffline = NO;
+            __block BOOL simulateCorrupt = NO;
+            store.customFetcher = ^(NSURL *url, void (^completion)(NSData *, NSInteger, NSError *)) {
+                if (simulateOffline) {
+                    completion(nil, 0, [NSError errorWithDomain:NSURLErrorDomain code:-1009 userInfo:@{NSLocalizedDescriptionKey: @"offline"}]);
+                    return;
+                }
+                NSString *last = url.lastPathComponent;
+                dlCounts[last] = @([dlCounts[last] intValue] + 1);
+                if ([last isEqualToString:@"theme.json"]) {
+                    completion(simulateCorrupt ? [@"bad" dataUsingEncoding:NSUTF8StringEncoding] : realWhaleManifest, 200, nil);
+                } else if ([last isEqualToString:@"LICENSE"]) {
+                    completion(realWhaleLic, 200, nil);
+                } else {
+                    completion(simulateCorrupt ? [@"corrupt" dataUsingEncoding:NSUTF8StringEncoding] : minWebP, 200, nil);
+                }
+            };
+
+            // 首批安装
+            __block LCUCThemeSnapshot *installedSnap = nil;
+            [store bootstrapTheme:kLCUCThemeIdWhale progress:nil completion:^(LCUCThemeSnapshot *s, NSString *e) {
+                installedSnap = s;
+            }];
+            PumpMainLoopMs(120);
+            CHECK(installedSnap != nil && [installedSnap.version isEqualToString:@"1.0.2"], "Whale 1.0.2 bootstrapped atomically");
+            [store prefetchForSnapshot:installedSnap onLeft:NO];
+            PumpMainLoopMs(30);
+            CHECK(dlCounts.count == installedSnap.coreBootstrapFiles.count + 2, "No optional action prefetched");
+
+            // 连续按需加载并轮换 7 个动作（超过旧 LRU=3 上限）
+            NSArray *sevenActions = @[
+                @"whale-chan-mini-idle.webp", @"whale-chan-mini-peek.webp", @"whale-chan-mini-peek-hold.webp",
+                @"whale-chan-mini-working.webp", @"whale-chan-mini-alert.webp", @"whale-chan-mini-happy.webp",
+                @"whale-chan-mini-sleep-idle.webp"
+            ];
+            for (int cycle = 0; cycle < 3; cycle++) {
+                for (NSString *fn in sevenActions) {
+                    __block BOOL ok = NO;
+                    [store ensureAsset:fn snapshot:installedSnap completion:^(BOOL r, NSString *p) { ok = r; }];
+                    PumpMainLoopMs(20);
+                    CHECK(ok, "Action %s ready in cycle %d", fn.UTF8String, cycle);
+                }
+            }
+            for (NSString *fn in sevenActions) {
+                CHECK([dlCounts[fn] intValue] == 1, "Action %s downloaded exactly once across 3 rotations (got %d)",
+                      fn.UTF8String, [dlCounts[fn] intValue]);
+            }
+
+            // 断网 / 损坏包 / 空间不足回退：已安装的活动版本不受破坏
+            simulateOffline = YES;
+            __block BOOL offlineFailHandled = NO;
+            [store ensureAsset:@"whale-chan-rain.webp" snapshot:installedSnap completion:^(BOOL r, NSString *p) {
+                offlineFailHandled = !r;
+            }];
+            PumpMainLoopMs(20);
+            CHECK(offlineFailHandled, "Offline missing optional asset fails gracefully");
+            CHECK([store loadInstalledSnapshotForThemeId:kLCUCThemeIdWhale error:nil] != nil,
+                  "Installed theme remains intact when offline");
+
+            simulateOffline = NO; simulateCorrupt = YES;
+            __block BOOL corruptRejected = NO;
+            [store ensureAsset:@"whale-chan-rain.webp" snapshot:installedSnap completion:^(BOOL r, NSString *p) {
+                corruptRejected = !r;
+            }];
+            PumpMainLoopMs(20);
+            CHECK(corruptRejected && ![store isAssetReady:@"whale-chan-rain.webp" themeId:kLCUCThemeIdWhale version:@"1.0.2"],
+                  "Corrupt asset rejected before touching cache");
+
+            // 空间紧张回收：只删非核心可再下载文件，核心 4 文件 + 当前播放文件保留
+            [store evictNonCoreAssetsForSnapshot:installedSnap
+                                  protectedFiles:[NSSet setWithObject:@"whale-chan-mini-happy.webp"]];
+            for (NSString *cf in [installedSnap coreBootstrapFiles]) {
+                CHECK([store isAssetReady:cf themeId:kLCUCThemeIdWhale version:@"1.0.2"],
+                      "Core asset %s protected during low-disk eviction", cf.UTF8String);
+            }
+            CHECK([store isAssetReady:@"whale-chan-mini-happy.webp" themeId:kLCUCThemeIdWhale version:@"1.0.2"],
+                  "Currently playing asset protected during eviction");
+            CHECK(![store isAssetReady:@"whale-chan-mini-working.webp" themeId:kLCUCThemeIdWhale version:@"1.0.2"],
+                  "Non-core asset evicted cleanly");
+        }
+
+        // 5. 核对旧 3 个单片文件完全不受主题下载/回收/清理影响
+        [store clearThemeCache:kLCUCThemeIdWhale];
+        for (NSString *lf in legacyClips) {
+            CHECK([NSFileManager.defaultManager fileExistsAtPath:[legacyWhaleDir stringByAppendingPathComponent:lf]],
+                  "Legacy 3-clip LRU file %s untouched", lf.UTF8String);
+        }
+
+        [NSFileManager.defaultManager removeItemAtPath:sandbox error:nil];
+        printf("ThemeResource unit tests finished: %d passed, %d failed\n", gPass, gFail);
+        return gFail == 0 ? 0 : 1;
+    }
+}

@@ -67,7 +67,9 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
 
 - **默认桌面宠物**：首次使用默认以桌面宠物触发，点按桌面宠物即可打开设置。
 - **形象选择**：哆啦A梦（默认，程序绘制多动作动态）、鲸鱼动画、哈希仙人动画，或填写透明图片直链使用自定义图片。
-- **在线动画**：鲸鱼动画 / 哈希仙人动画点开列表选择下载，按项目缓存原生动画（每项目最多 3 个，超了自动覆盖最旧），透明底循环播放，之后离线使用缓存。
+- **在线动画与完整贴边主题（miniMode）**：
+  - **完整贴边主题（miniMode）**：在样式 8 下可显式启用完整贴边主题（首批开放获许可的 `whale-chan` v1.0.2，素材按需下载缓存至 `Documents/LCUCAnimCache/whale/themes/`，不内嵌 `dylib`）。贴边后支持**按住探头、松开收回、短点展开**（默认关闭 5 秒轮询，提供独立开关），并按检测进行中（`mini-working`）、发现新更新（`mini-alert`）、成功无新更新（`mini-happy`）、检测异常（`mini-alert` + 错误提示）及空闲睡眠自动切换状态；关闭主题后无缝恢复原在线单片选择。
+  - **在线单片循环**：鲸鱼动画 / 哈希仙人动画点开列表选择下载，按项目缓存原生动画（每项目最多 3 个，超了自动覆盖最旧），透明底循环播放，之后离线使用缓存。
 - **桌面宠物交互**：拖拽跟手并带倾斜反馈，松手自动吸边；靠边后保留约 40% 可见宽度，并每隔约 5 秒探头滑出；支持大小、靠边透明度、靠边隐藏延迟滑块，实时生效。
 - **状态闪烁**：有 App 更新时桌面宠物黄色闪烁；本地 IPA / 本地源更新或本体更新时红色闪烁。
 - **其他触发方式**：多指点按（2 / 3 / 4 / 5 指）、多指长按、摇一摇，可在设置中切换。
@@ -311,7 +313,7 @@ IOS_SDK=/path/to/iPhoneOS.sdk ./build.sh
 
 ## 致谢
 
-- 鲸鱼动画来自 [whale.clawdondesk.com](https://whale.clawdondesk.com/)，作者 ZipZipPipe、上善无形、鹿鹿，授权 CC BY-NC-SA 4.0，点选后在线下载缓存。
+- 鲸鱼娘（Whale-chan）完整贴边主题与鲸鱼动画：动画、特效与整理文字由鹿鹿（[rullerzhou-afk](https://github.com/rullerzhou-afk)）在有权授权范围内按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 许可发布（仅限非商业使用，相同方式共享）；原始参考素材署名 [ZipZipPipe](https://space.bilibili.com/4168597)、[上善无形](https://space.bilibili.com/4456176)，上游项目 [Neko3000/deepseek-whalechan](https://github.com/Neko3000/deepseek-whalechan)，主题来源 `rullerzhou-afk/clawd-on-desk` & `rullerzhou-afk/clawd-themes`。本插件非商业按需下载缓存原始透明动画，未打包主题素材，与 DeepSeek 无关联且未获其背书。
 - 哈希仙人动画来自 [hash-sage-art.pages.dev/progress](https://hash-sage-art.pages.dev/progress/)，作者鹿鹿，点选后在线下载缓存。
 - 哆啦A梦为程序绘制的非商业同人致敬形象，角色 © 藤子·F·不二雄 / 藤子制作 / 小学馆，未打包官方素材。
 - [LiveContainer](https://github.com/LiveContainer/LiveContainer)：提供 Tweak 加载与 App 安装能力。
