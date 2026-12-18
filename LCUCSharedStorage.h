@@ -30,10 +30,10 @@ static inline NSUserDefaults *LCUCHostDefaults(void) {
     return NSUserDefaults.standardUserDefaults;
 }
 
-static inline void LCUCMigrateHostPreferences(NSUserDefaults *host, NSUserDefaults *shared) {
-    NSString *marker = @"LCUC.hostMigration.v1";
-    if (!host || !shared || host == shared || [shared boolForKey:marker]) return;
-    NSDictionary *values = host.dictionaryRepresentation;
+static inline void LCUCMigrateLegacyPreferences(NSUserDefaults *legacy, NSUserDefaults *shared) {
+    NSString *marker = @"LCUC.legacyMigration.v2";
+    if (!legacy || !shared || legacy == shared || [shared boolForKey:marker]) return;
+    NSDictionary *values = legacy.dictionaryRepresentation;
     for (NSString *key in values) {
         if (![key hasPrefix:@"LCUC."] || [key isEqual:@"LCUC.starting"] ||
             [key isEqual:@"LCUC.bannerClass"] || [key isEqual:@"LCUC.lastDiag"] ||
@@ -47,10 +47,10 @@ static inline NSUserDefaults *UD(void) {
     static NSUserDefaults *shared;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        NSUserDefaults *host = LCUCHostDefaults();
+        NSUserDefaults *legacy = NSUserDefaults.standardUserDefaults;
         if ([NSUserDefaults respondsToSelector:@selector(lcSharedDefaults)]) shared = NSUserDefaults.lcSharedDefaults;
-        if (!shared) shared = host;
-        LCUCMigrateHostPreferences(host, shared);
+        if (!shared) shared = LCUCHostDefaults();
+        LCUCMigrateLegacyPreferences(legacy, shared);
     });
     return shared;
 }

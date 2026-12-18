@@ -10,10 +10,6 @@
         if (outError) *outError = @"主题不在白名单中";
         return nil;
     }
-    if (!LCUCThemeIsPermitted(themeId)) {
-        if (outError) *outError = @"该主题未获跨项目使用许可，已门控拦截";
-        return nil;
-    }
     if (!data.length) {
         if (outError) *outError = @"主题清单为空";
         return nil;
@@ -28,16 +24,16 @@
 }
 
 + (instancetype)localSnapshotWithData:(NSData *)data folderName:(NSString *)folderName {
-    if (!data.length || [folderName.lowercaseString isEqual:kLCUCThemeIdHash]) return nil;
+    if (!data.length) return nil;
     NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-    if (![root isKindOfClass:NSDictionary.class] || ![root[@"license"] isEqual:@"CC BY-NC-SA 4.0"]) return nil;
+    if (![root isKindOfClass:NSDictionary.class]) return nil;
     id name = root[@"name"];
     if ([name isKindOfClass:NSDictionary.class]) name = name[@"en"] ?: name[@"zh"];
     id identifier = root[@"id"] ?: root[@"themeId"] ?: name ?: folderName;
     if ([identifier isEqual:@"鲸鱼娘"]) identifier = kLCUCThemeIdWhale;
     if (![identifier isKindOfClass:NSString.class]) return nil;
     NSString *themeId = [identifier lowercaseString];
-    if (![themeId isEqual:kLCUCThemeIdWhale] || !LCUCThemeIsPermitted(themeId)) return nil;
+    if (!LCUCThemeIsWhitelisted(themeId)) return nil;
     return [self _snapshotWithThemeId:themeId manifest:root error:NULL];
 }
 
@@ -50,8 +46,8 @@
     NSString *ver = [root[@"version"] isKindOfClass:NSString.class] ? root[@"version"] : nil;
     NSString *author = [root[@"author"] isKindOfClass:NSString.class] ? root[@"author"] : nil;
     NSString *license = [root[@"license"] isKindOfClass:NSString.class] ? root[@"license"] : nil;
-    if (!ver.length || !author.length || !license.length) {
-        if (outError) *outError = @"缺少 version / author / license";
+    if (!ver.length || !author.length) {
+        if (outError) *outError = @"缺少 version / author";
         return nil;
     }
     NSString *dispName = themeId;
@@ -340,7 +336,7 @@
     snap->_version = [ver copy];
     snap->_displayName = [dispName copy];
     snap->_author = [author copy];
-    snap->_license = [license copy];
+    snap->_license = [license copy] ?: @"";
     snap->_expectedExtension = [ext copy];
     snap->_viewBox = rootVB;
     snap->_miniViewBox = miniVB;

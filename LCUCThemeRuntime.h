@@ -5,7 +5,7 @@
 #import "LCUCThemeResource.h"
 
 static NSString *const kLCUCStyle8Mode      = @"LCUC.style8Mode";      // @"clip" (默认，兼容既有在线单片) | @"theme" (完整 miniMode 主题)
-static NSString *const kLCUCSelectedThemeId = @"LCUC.selectedThemeId"; // @"whale-chan" | @"hash-sage"(门控)
+static NSString *const kLCUCSelectedThemeId = @"LCUC.selectedThemeId"; // @"whale-chan" | @"hash-sage"
 static NSString *const kLCUCThemeAutoPeek   = @"LCUC.themeAutoPeek";   // 独立周期探头开关，默认 NO
 
 static inline double LCUCNowMs(void) {
@@ -71,7 +71,7 @@ static LCUCThemeCacheStore *LCUCSharedThemeStore(void) {
     }
 }
 
-// 仅当样式为 8、显式选择了完整主题模式、主题通过许可门控、且本地核心缓存已就绪时，主题控制器才接管悬浮按钮；
+// 仅当样式为 8、显式选择了完整主题模式、主题受支持且本地核心缓存已就绪时，主题控制器才接管悬浮按钮；
 // 首次离线或尚未下载完成时返回 nil，由旧分支（在线单片 / 哆啦A梦）无缝显示，关闭主题后原单片配置丝毫不丢。
 static inline NSString *LCUCSelectedPermittedThemeId(void) {
     NSUserDefaults *ud = UD();

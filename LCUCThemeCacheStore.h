@@ -128,7 +128,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
 
 - (NSDictionary *)entryForFolder:(NSString *)folder {
     NSString *name = folder.lastPathComponent;
-    if (!name.length || [name.lowercaseString isEqual:kLCUCThemeIdHash]) return nil;
+    if (!name.length) return nil;
     NSString *path = [self directoryPath:folder];
     if (!path) return nil;
     NSData *manifest = LCUCReadThemeFile([path stringByAppendingPathComponent:@"theme.json"], 1024 * 1024);
@@ -188,9 +188,13 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
 }
 
 - (NSString *)_localDirectory:(NSString *)themeId {
-    if (![themeId isEqualToString:kLCUCThemeIdWhale] || !LCUCThemeIsPermitted(themeId)) return nil;
-    NSString *folder = self.localEntry[@"folder"];
-    if (folder) return [self directoryPath:folder];
+    if (!LCUCThemeIsPermitted(themeId)) return nil;
+    LCUCThemeSnapshot *snapshot = self.localEntry[@"snapshot"];
+    if (snapshot) {
+        if (![snapshot.themeId isEqualToString:themeId]) return nil;
+        NSString *folder = self.localEntry[@"folder"];
+        return folder ? [self directoryPath:folder] : nil;
+    }
     NSString *root = [_animCacheRootDir.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"LCUCThemesLocal"];
     return [root stringByAppendingPathComponent:themeId];
 }
@@ -203,7 +207,10 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
 - (NSString *)_installedDirectory:(NSString *)themeId version:(NSString *)version {
     NSString *online = [self versionDirForThemeId:themeId version:version];
     LCUCThemeSnapshot *direct = self.localEntry[@"snapshot"];
-    if (direct) return [direct.version isEqual:version] ? [self _localDirectory:themeId] : nil;
+    if (direct) {
+        if (![direct.themeId isEqualToString:themeId] || ![direct.version isEqual:version]) return nil;
+        return [self _localDirectory:themeId];
+    }
     return online && [self hasLocalTheme:themeId] ? [self _localDirectory:themeId] : online;
 }
 
@@ -212,7 +219,6 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
 }
 
 - (NSString *)themesRootForThemeId:(NSString *)themeId {
-    // 许可门控拦截：在访问任何磁盘路径之前阻断未授权主题
     if (!LCUCThemeIsPermitted(themeId)) return nil;
     return [[[_animCacheRootDir stringByAppendingPathComponent:[self _projectKeyForThemeId:themeId]]
              stringByAppendingPathComponent:@"themes"]
@@ -327,9 +333,8 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
 }
 
 - (LCUCThemeSnapshot *)loadInstalledSnapshotForThemeId:(NSString *)themeId error:(NSString **)outError {
-    // 许可门控拦截：严禁在未获授权前读任何已有本地缓存
     if (!LCUCThemeIsPermitted(themeId)) {
-        if (outError) *outError = @"主题未获授权，禁止读取缓存";
+        if (outError) *outError = @"暂不支持该主题";
         return nil;
     }
     LCUCThemeSnapshot *direct = self.localEntry[@"snapshot"];

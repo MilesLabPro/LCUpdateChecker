@@ -304,19 +304,18 @@ static void TestActivities(LCUCThemeSnapshot *whale) {
 
 int main(void) {
     @autoreleasepool {
-        // 1. 许可门控基线：默认关闭 Hash，拦截快照加载与下载源查询
-        CHECK(!gLCUCHashThemeLicenseGranted, "Hash license gate must be OFF by default");
-        CHECK(LCUCThemeIsPermitted(kLCUCThemeIdWhale), "Whale must be permitted");
-        CHECK(!LCUCThemeIsPermitted(kLCUCThemeIdHash), "Hash must NOT be permitted when gate is off");
+        // 1. 两套本地主题均可用；Hash 在线源尚未配置
+        CHECK(LCUCThemeIsPermitted(kLCUCThemeIdWhale), "Whale must be supported");
+        CHECK(LCUCThemeIsPermitted(kLCUCThemeIdHash), "Hash must be supported");
         LCUCThemeApprovedSource src = {0};
-        CHECK(LCUCThemeGetApprovedSource(kLCUCThemeIdWhale, &src), "Whale approved source exists");
-        CHECK(!LCUCThemeGetApprovedSource(kLCUCThemeIdHash, &src), "Hash approved source blocked when gate is off");
+        CHECK(LCUCThemeGetApprovedSource(kLCUCThemeIdWhale, &src), "Whale download source exists");
+        CHECK(!LCUCThemeGetApprovedSource(kLCUCThemeIdHash, &src), "Hash online source is not configured yet");
 
         NSString *err = nil;
-        LCUCThemeSnapshot *blockedHash = [LCUCThemeSnapshot snapshotWithThemeId:kLCUCThemeIdHash
-                                                                       jsonData:SyntheticHashJSON()
-                                                                          error:&err];
-        CHECK(blockedHash == nil && err.length > 0, "Hash snapshot must be rejected before license granted");
+        LCUCThemeSnapshot *hash = [LCUCThemeSnapshot snapshotWithThemeId:kLCUCThemeIdHash
+                                                                jsonData:SyntheticHashJSON()
+                                                                   error:&err];
+        CHECK(hash != nil, "Hash snapshot parses without a license gate: %s", err.UTF8String ?: "");
 
         // 2. 清单解析与非法输入拒绝（步骤 2）
         err = nil;
@@ -330,14 +329,7 @@ int main(void) {
         CHECK([whale.mirroredFiles[@"whale-chan-mini-sleep-idle.webp"] isEqualToString:@"whale-chan-mini-sleep-left.webp"],
               "Whale non-suffix sleep mirror mapping preserved");
 
-        // 临时在合成测试中开启 Hash 门控验证 9 状态与缺省不继承鲸鱼
-        gLCUCHashThemeLicenseGranted = YES;
-        err = nil;
-        LCUCThemeSnapshot *hash = [LCUCThemeSnapshot snapshotWithThemeId:kLCUCThemeIdHash
-                                                                jsonData:SyntheticHashJSON()
-                                                                   error:&err];
-        gLCUCHashThemeLicenseGranted = NO; // 立即复位门控
-        CHECK(hash != nil, "Hash synthetic snapshot parse failed: %s", err.UTF8String ?: "");
+        // Hash 的 9 状态结构与缺省不继承鲸鱼
         CHECK(hash.miniStates.count == 9, "Hash must have 9 mini states");
         CHECK(!hash.peekSpec.hasOffsetRatio && !hash.peekSpec.hasDelayMs && !hash.peekSpec.hasDurationMs,
               "Hash missing peek fields must stay unset, not inheriting Whale");

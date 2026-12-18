@@ -95,10 +95,9 @@
 - (void)bootstrapTheme:(NSString *)themeId
               progress:(void (^)(NSString *stage, NSInteger doneCount, NSInteger totalCount))progress
             completion:(void (^)(LCUCThemeSnapshot *snapshot, NSString *errorMsg))completion {
-    // 门控第一道关：未授权前禁止任何网络请求和磁盘读取
     if (!LCUCThemeIsPermitted(themeId)) {
         if (completion) dispatch_async(dispatch_get_main_queue(), ^{
-            completion(nil, @"该主题未获跨项目书面授权，已拦截");
+            completion(nil, @"暂不支持该主题");
         });
         return;
     }

@@ -9,18 +9,11 @@
 static NSString *const kLCUCThemeIdWhale = @"whale-chan";
 static NSString *const kLCUCThemeIdHash  = @"hash-sage";
 
-// ---------- 许可门控 ----------
-// hash-sage LICENSE 为 All Rights Reserved（限定于原样分发的 Clawd on Desk 应用个人使用），
-// 未获书面授权不得在 LCUpdateChecker 启用真实素材：默认关闭，关闭时无设置入口、禁网络请求、禁读磁盘缓存。
-// 单元测试仅在合成测试沙盒内显式临时置位验证 9 状态结构与 25pt/0ms/200ms 缺省回退。
-static BOOL gLCUCHashThemeLicenseGranted = NO;
 static inline BOOL LCUCThemeIsWhitelisted(NSString *themeId) {
     return [themeId isEqualToString:kLCUCThemeIdWhale] || [themeId isEqualToString:kLCUCThemeIdHash];
 }
 static inline BOOL LCUCThemeIsPermitted(NSString *themeId) {
-    if ([themeId isEqualToString:kLCUCThemeIdWhale]) return YES;
-    if ([themeId isEqualToString:kLCUCThemeIdHash]) return gLCUCHashThemeLicenseGranted;
-    return NO;
+    return LCUCThemeIsWhitelisted(themeId);
 }
 static inline NSInteger LCUCThemeProjectIndex(NSString *themeId) {
     return [themeId isEqualToString:kLCUCThemeIdHash] ? 1 : 0;
