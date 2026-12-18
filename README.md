@@ -15,6 +15,8 @@
 
 </div>
 
+<p align="center"><b>简体中文</b> · <a href="./README.en.md">English</a></p>
+
 > **English Introduction**  
 > LCUpdateChecker is a tweak for LiveContainer that detects updates for installed apps from AltSources, GitHub Releases, or local IPA/source files. It adds iOS-style icon badges, downloads IPAs inside the tweak and hands them to LiveContainer for installation, provides a draggable animated cartoon floating button with multi-finger triggers, and can update itself from this repository's latest GitHub Release.
 
