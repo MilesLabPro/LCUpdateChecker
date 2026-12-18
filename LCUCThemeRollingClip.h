@@ -45,32 +45,41 @@ static inline NSArray<NSNumber *> *LCUCThemeParseAPNGDelaysSec(NSData *data) {
 }
 
 // 魔数与首帧可解码性校验（防 SPA HTML 兜底页、损坏包、错误格式混入缓存）
-static inline BOOL LCUCThemeValidateAssetData(NSData *data, NSString *expectedExt, size_t *outFrameCount) {
-    if (!data || data.length < 24 || data.length > 48 * 1024 * 1024) return NO;
+static inline CGImageRef LCUCThemeCopyFirstFrame(NSData *data, NSString *expectedExt, size_t pixels, size_t *outFrameCount) {
+    if (!data || data.length < 24 || data.length > 48 * 1024 * 1024) return NULL;
     const uint8_t *b = data.bytes;
     NSString *ext = expectedExt.lowercaseString;
     if ([ext isEqualToString:@"webp"]) {
-        if (memcmp(b, "RIFF", 4) != 0 || memcmp(b + 8, "WEBP", 4) != 0) return NO;
+        if (memcmp(b, "RIFF", 4) != 0 || memcmp(b + 8, "WEBP", 4) != 0) return NULL;
     } else if ([ext isEqualToString:@"apng"] || [ext isEqualToString:@"png"]) {
-        if (memcmp(b, "\x89PNG\r\n\x1a\n", 8) != 0) return NO;
+        if (memcmp(b, "\x89PNG\r\n\x1a\n", 8) != 0) return NULL;
     } else {
-        return NO;
+        return NULL;
     }
     CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
-    if (!src) return NO;
+    if (!src) return NULL;
     size_t cnt = CGImageSourceGetCount(src);
-    if (cnt < 1) { CFRelease(src); return NO; }
+    if (cnt < 1) { CFRelease(src); return NULL; }
     NSDictionary *opts = @{(id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
-                           (id)kCGImageSourceThumbnailMaxPixelSize: @64,
+                           (id)kCGImageSourceThumbnailMaxPixelSize: @(pixels),
+                           (id)kCGImageSourceShouldCacheImmediately: @YES,
                            (id)kCGImageSourceCreateThumbnailWithTransform: @YES};
     CGImageRef first = CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)opts);
     if (!first) first = CGImageSourceCreateImageAtIndex(src, 0, NULL);
     CFRelease(src);
-    if (!first) return NO;
-    size_t w = CGImageGetWidth(first), h = CGImageGetHeight(first);
-    CGImageRelease(first);
-    if (w < 1 || h < 1) return NO;
+    if (!first) return NULL;
+    if (!CGImageGetWidth(first) || !CGImageGetHeight(first)) {
+        CGImageRelease(first);
+        return NULL;
+    }
     if (outFrameCount) *outFrameCount = cnt;
+    return first;
+}
+
+static inline BOOL LCUCThemeValidateAssetData(NSData *data, NSString *expectedExt, size_t *outFrameCount) {
+    CGImageRef first = LCUCThemeCopyFirstFrame(data, expectedExt, 64, outFrameCount);
+    if (!first) return NO;
+    CGImageRelease(first);
     return YES;
 }
 

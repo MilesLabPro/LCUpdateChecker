@@ -155,13 +155,28 @@ static void TestThemeDirectory(NSString *sandbox, NSData *webp) {
     NSArray<NSDictionary *> *entries = [store scanThemeDirectory:@"pets"];
     NSArray *expected = @[@"pets/A", @"pets/Z"];
     CHECK([[entries valueForKey:@"folder"] isEqual:expected], "Only valid direct children, sorted by folder");
-    NSDictionary *initial = [LCUCThemeCacheStore preferredEntry:nil inThemes:entries];
+    CHECK(![LCUCThemeCacheStore preferredEntry:nil inThemes:entries] && !store.localEntry,
+          "Scanning never selects a theme");
+    NSDictionary *initial = entries.firstObject;
     LCUCThemeSnapshot *listed = initial[@"snapshot"];
+    CGImageRef preview = [store copyPreviewForSnapshot:listed folder:initial[@"folder"]];
+    CHECK(preview && !store.localEntry && !calls, "Local preview never selects a theme or fetches assets");
+    if (preview) CGImageRelease(preview);
+    NSString *mini = [first stringByAppendingPathComponent:@"assets/mini.webp"];
+    CHECK([@"broken" writeToFile:mini atomically:YES encoding:NSUTF8StringEncoding error:NULL], "Invalidate mini preview");
+    preview = [store copyPreviewForSnapshot:listed folder:initial[@"folder"]];
+    CHECK(preview != NULL, "Unreadable mini-idle falls back to idle");
+    if (preview) CGImageRelease(preview);
+    CHECK([webp writeToFile:mini atomically:YES], "Restore mini fixture");
+    CHECK(![store copyPreviewForSnapshot:listed folder:@"../outside"], "Reject previews outside Documents");
     CHECK([initial[@"folder"] isEqual:@"pets/A"] && [listed.themeId isEqual:theme] &&
           [listed.displayName isEqual:@"Whale-chan"] && [listed.version isEqual:@"2.0"] &&
           [listed.license isEqual:@"CC BY-NC-SA 4.0"], "First entry includes parsed snapshot metadata");
     CHECK([store selectLocalFolder:initial[@"folder"]] && [[store activeVersionForThemeId:theme] isEqual:@"2.0"],
-          "Activate first theme");
+          "Explicit selection activates the chosen theme");
+    preview = [store copyPreviewForSnapshot:listed folder:entries.lastObject[@"folder"]];
+    CHECK(preview && [store.localEntry[@"folder"] isEqual:initial[@"folder"]] && !calls, "Preview preserves active folder");
+    if (preview) CGImageRelease(preview);
     NSArray *nested = [store scanThemeDirectory:@"pets/collection/sub"];
     CHECK(nested.count == 1 && [nested.firstObject[@"folder"] isEqual:@"pets/collection/sub/A"] &&
           [store selectLocalFolder:nested.firstObject[@"folder"]] && [[store activeVersionForThemeId:theme] isEqual:@"3.0"],
@@ -205,8 +220,7 @@ static void TestThemeDirectory(NSString *sandbox, NSData *webp) {
     CHECK([store selectLocalFolder:nil] && ![store hasLocalTheme:theme], "Deselect local folder");
     CHECK([manager removeItemAtPath:source error:NULL], "Remove saved folder");
     NSDictionary *fallback = [LCUCThemeCacheStore preferredEntry:saved inThemes:[store scanThemeDirectory:@"pets"]];
-    CHECK([fallback[@"folder"] isEqual:@"pets/A"] && [store selectLocalFolder:fallback[@"folder"]] &&
-          [[store activeVersionForThemeId:theme] isEqual:@"2.0"] && calls == 0, "Missing selection falls back offline");
+    CHECK(!fallback && !store.localEntry && !calls, "Missing selection never activates a different folder");
 }
 
 int main(void) {

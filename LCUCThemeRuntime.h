@@ -14,7 +14,7 @@ static inline double LCUCNowMs(void) {
 
 static NSString *const kLCUCThemeCacheFolder = @"LCUC.theme.cacheFolder";
 static NSString *const kLCUCThemeDirectory = @"LCUC.theme.directory";
-static NSString *const kLCUCThemeFolder = @"LCUC.theme.selectedFolder";
+static NSString *const kLCUCThemeFolder = @"LCUC.theme.manualFolder";
 static NSString *const kLCUCActivityFrequencyKey = @"LCUC.theme.activityFrequency";
 static LCUCThemeCacheStore *LCUCThemeStore;
 static void LCUCNotifyThemeCacheFallback(void);
@@ -74,6 +74,10 @@ static inline NSString *LCUCSelectedPermittedThemeId(void) {
     if (![mode isKindOfClass:NSString.class] || ![mode isEqualToString:@"theme"]) return nil;
     NSString *tid = [ud stringForKey:kLCUCSelectedThemeId];
     if (![tid isKindOfClass:NSString.class] || !LCUCThemeIsPermitted(tid)) return nil;
+    NSString *folder = [ud stringForKey:kLCUCThemeFolder];
+    if (!folder && [ud stringForKey:@"LCUC.theme.selectedFolder"].length) return nil;
+    if (folder.length && (![folder.stringByDeletingLastPathComponent isEqual:LCUCThemeDirectory()] ||
+                          ![folder isEqual:LCUCSharedThemeStore().localEntry[@"folder"]])) return nil;
     return tid;
 }
 

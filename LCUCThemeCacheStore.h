@@ -48,6 +48,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
 - (NSString *)directoryPath:(NSString *)relative;
 - (NSArray<NSString *> *)subdirectories:(NSString *)relative;
 - (NSDictionary *)entryForFolder:(NSString *)folder;
+- (CGImageRef)copyPreviewForSnapshot:(LCUCThemeSnapshot *)snapshot folder:(NSString *)folder CF_RETURNS_RETAINED;
 - (NSArray<NSDictionary *> *)scanThemeDirectory:(NSString *)relative;
 - (BOOL)selectLocalFolder:(NSString *)relative;
 + (NSDictionary *)preferredEntry:(NSString *)savedFolder inThemes:(NSArray<NSDictionary *> *)entries;
@@ -155,10 +156,27 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
 }
 
 + (NSDictionary *)preferredEntry:(NSString *)savedFolder inThemes:(NSArray<NSDictionary *> *)entries {
+    if (!savedFolder.length) return nil;
     for (NSDictionary *entry in entries) {
         if ([entry[@"folder"] isEqual:savedFolder]) return entry;
     }
-    return entries.firstObject;
+    return nil;
+}
+
+- (CGImageRef)copyPreviewForSnapshot:(LCUCThemeSnapshot *)snapshot folder:(NSString *)folder {
+    if (!LCUCThemeIsPermitted(snapshot.themeId)) return NULL;
+    NSString *directory = folder ? [self directoryPath:folder] :
+        [self _installedDirectory:snapshot.themeId version:snapshot.version];
+    NSString *assets = [directory stringByAppendingPathComponent:@"assets"];
+    if (!LCUCThemeIsDirectory(assets)) return NULL;
+    for (NSString *state in @[@"mini-idle", @"idle"]) {
+        NSString *file = [snapshot primaryFileForState:state mini:[state isEqual:@"mini-idle"]];
+        if (!LCUCThemeIsSafeAssetFileName(file, snapshot.expectedExtension)) continue;
+        NSData *data = LCUCReadThemeFile([assets stringByAppendingPathComponent:file], 48 * 1024 * 1024);
+        CGImageRef image = LCUCThemeCopyFirstFrame(data, snapshot.expectedExtension, 144, NULL);
+        if (image) return image;
+    }
+    return NULL;
 }
 
 - (BOOL)selectLocalFolder:(NSString *)relative {

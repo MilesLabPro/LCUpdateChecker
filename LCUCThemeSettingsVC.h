@@ -115,26 +115,17 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
                 return;
             }
             self->_entries = entries;
-            [self _setProgress:nil];
             NSString *saved = [UD() stringForKey:kLCUCThemeFolder];
             NSDictionary *entry = [LCUCThemeCacheStore preferredEntry:saved inThemes:entries];
-            if (!entry) {
-                if (store.localEntry) {
-                    [store selectLocalFolder:nil];
-                    [self _refreshTheme];
-                }
-                return;
-            }
-            BOOL first = !saved.length;
-            BOOL changed = ![store.localEntry[@"folder"] isEqual:entry[@"folder"]] ||
-                           ![store.localEntry[@"manifest"] isEqual:entry[@"manifest"]];
-            BOOL enabled = [UD() integerForKey:@"LCUC.floatStyle"] == 8 && LCUCSelectedPermittedThemeId().length;
-            if (first || changed) {
+            NSDictionary *current = store.localEntry;
+            BOOL changed = current != entry && (![current[@"folder"] isEqual:entry[@"folder"]] ||
+                                                ![current[@"manifest"] isEqual:entry[@"manifest"]]);
+            if (changed) {
                 store.localEntry = entry;
-                [UD() setObject:entry[@"folder"] forKey:kLCUCThemeFolder];
-                if (first || enabled) [self _enableTheme:[entry[@"snapshot"] themeId]];
-                else [self.tableView reloadData];
+                if ([UD() integerForKey:@"LCUC.floatStyle"] == 8 && [[UD() stringForKey:kLCUCStyle8Mode] isEqual:@"theme"])
+                    [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
             }
+            [self _setProgress:nil];
         });
     });
 }
@@ -153,8 +144,7 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
                 return;
             }
             store.localEntry = validated;
-            [UD() setObject:folder forKey:kLCUCThemeFolder];
-            [self _enableTheme:[store.localEntry[@"snapshot"] themeId]];
+            [self _enableTheme:[validated[@"snapshot"] themeId]];
         });
     });
 }
@@ -172,6 +162,26 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
     return 2;
 }
 
+- (void)_configureThemeCell:(UITableViewCell *)cell snapshot:(LCUCThemeSnapshot *)snapshot folder:(NSString *)folder {
+    UIListContentConfiguration *content = cell.defaultContentConfiguration;
+    content.text = [NSString stringWithFormat:@"%@ v%@", snapshot.displayName, snapshot.version];
+    content.imageProperties.reservedLayoutSize = CGSizeMake(48, 48);
+    content.imageProperties.maximumSize = CGSizeMake(48, 48);
+    cell.contentConfiguration = content;
+    LCUCThemeCacheStore *store = LCUCSharedThemeStore();
+    __weak UITableViewCell *target = cell;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        CGImageRef frame = [store copyPreviewForSnapshot:snapshot folder:folder];
+        if (!frame) return;
+        UIImage *preview = [UIImage imageWithCGImage:frame];
+        CGImageRelease(frame);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            content.image = preview;
+            target.contentConfiguration = content;
+        });
+    });
+}
+
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCellStyle style = ip.section == 1 ? UITableViewCellStyleSubtitle : UITableViewCellStyleValue1;
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:style reuseIdentifier:nil];
@@ -181,7 +191,7 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
     if (ip.section == 0) {
         cell.textLabel.text = ip.row == 0 ? @"贴边主题" : @"单片循环";
         if (ip.row == 1) cell.detailTextLabel.text = [UD() stringForKey:@"LCUC.animSelectedTitle"];
-        if (style8 && (ip.row == 0 ? selected != nil : selected == nil)) {
+        if (style8 && (ip.row == 0 ? selected != nil : [[UD() stringForKey:kLCUCStyle8Mode] isEqual:@"clip"])) {
             cell.accessoryType = UITableViewCellAccessoryCheckmark;
         }
     } else if (ip.section == 1) {
@@ -196,8 +206,7 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
             if (!_progressStage) {
                 LCUCThemeSnapshot *fallback = [store loadInstalledSnapshotForThemeId:kLCUCThemeIdWhale error:NULL];
                 if (fallback) {
-                    cell.textLabel.text = [NSString stringWithFormat:@"%@ v%@", fallback.displayName, fallback.version];
-                    cell.detailTextLabel.text = @"已缓存";
+                    [self _configureThemeCell:cell snapshot:fallback folder:nil];
                     if ([selected isEqual:fallback.themeId]) cell.accessoryType = UITableViewCellAccessoryCheckmark;
                 } else cell.detailTextLabel.text = @"点击下载鲸鱼娘";
             }
@@ -205,8 +214,7 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
         }
         NSDictionary *entry = _entries[ip.row];
         LCUCThemeSnapshot *snapshot = entry[@"snapshot"];
-        cell.textLabel.text = [NSString stringWithFormat:@"%@ v%@", snapshot.displayName, snapshot.version];
-        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@", [entry[@"folder"] lastPathComponent], snapshot.license];
+        [self _configureThemeCell:cell snapshot:snapshot folder:entry[@"folder"]];
         if ([selected isEqual:snapshot.themeId] && [entry[@"folder"] isEqual:store.localEntry[@"folder"]])
             cell.accessoryType = UITableViewCellAccessoryCheckmark;
     } else if (ip.section == 2) {
@@ -258,9 +266,8 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
     if (_progressStage && ip.section != 2) return;
     if (ip.section == 0) {
         if (ip.row == 0) {
-            NSDictionary *entry = [LCUCThemeCacheStore preferredEntry:[UD() stringForKey:kLCUCThemeFolder] inThemes:_entries];
-            if (entry) [self _selectEntry:entry];
-            else [self _activateOrDownloadThemeId:kLCUCThemeIdWhale];
+            [tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]
+                             atScrollPosition:UITableViewScrollPositionMiddle animated:YES];
         } else {
             [UD() setObject:@"clip" forKey:kLCUCStyle8Mode];
             if ([UD() stringForKey:@"LCUC.animSelected"].length) [UD() setInteger:8 forKey:@"LCUC.floatStyle"];
@@ -288,6 +295,8 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
 
 - (void)_enableTheme:(NSString *)themeId {
     if (!LCUCThemeIsPermitted(themeId)) return;
+    [UD() setObject:LCUCSharedThemeStore().localEntry[@"folder"] ?: @"" forKey:kLCUCThemeFolder];
+    [UD() removeObjectForKey:@"LCUC.theme.selectedFolder"];
     [UD() setObject:themeId forKey:kLCUCSelectedThemeId];
     [UD() setObject:@"theme" forKey:kLCUCStyle8Mode];
     [UD() setInteger:8 forKey:@"LCUC.floatStyle"];
