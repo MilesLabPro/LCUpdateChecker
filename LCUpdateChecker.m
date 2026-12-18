@@ -1,0 +1,2667 @@
+// LCUpdateChecker 0.4.1 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
+// 三指按压打开设置；读 LCAltStoreSourceURLs 源，bundleId 匹配版本；图标红点，按压弹菜单。
+#import <UIKit/UIKit.h>
+#import <Security/Security.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import <UserNotifications/UserNotifications.h>
+#import <compression.h>
+#import <ImageIO/ImageIO.h>
+
+#define LCUC_VERSION @"0.4.1"
+static NSString *const kLCUCRepo=@"githubdulong/LCUpdateChecker";
+
+static BOOL gSafeMode=NO;
+static void LCUCFileLog(NSString *line){
+    @try{
+        NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+        if(!docs)return;
+        NSString *path=[docs stringByAppendingPathComponent:@"LCUC.log"];
+        NSDictionary *attrs=[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+        if([attrs[NSFileSize] unsignedLongLongValue]>256*1024)
+            [NSFileManager.defaultManager removeItemAtPath:path error:nil]; // 日志轮转上限 256KB
+        NSString *entry=[NSString stringWithFormat:@"%@ %@\n",NSDate.date,line];
+        @synchronized(NSString.class){
+        NSFileHandle *fh=[NSFileHandle fileHandleForWritingAtPath:path];
+        if(!fh){[entry writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];return;}
+        [fh seekToEndOfFile];[fh writeData:[entry dataUsingEncoding:NSUTF8StringEncoding]];[fh closeFile];
+        }
+    }@catch(NSException *e){}
+}
+#define LCUC_LOG(fmt,...) do{NSString *_l=[NSString stringWithFormat:fmt,##__VA_ARGS__];NSLog(@"[LCUpdateChecker] %@",_l);LCUCFileLog(_l);}while(0)
+static NSString *const kEnabled=@"LCUC.enabled", *const kInterval=@"LCUC.intervalHours",
+ *const kScope=@"LCUC.scope", *const kLastCheck=@"LCUC.lastCheck", *const kIgnored=@"LCUC.ignoredVersions",
+ *const kBindings=@"LCUC.githubBindings", *const kCandidates=@"LCUC.githubCandidates", *const kExtraSources=@"LCUC.extraSources", *const kDiag=@"LCUC.lastDiag",
+ *const kTriggerType=@"LCUC.triggerType", *const kTriggerFingers=@"LCUC.triggerFingers", *const kBadgeStyle=@"LCUC.badgeStyle",
+ *const kNotify=@"LCUC.notify", *const kLocalCheck=@"LCUC.localCheck", *const kDisabledSources=@"LCUC.disabledSources",
+ *const kCachedUpdates=@"LCUC.cachedUpdates", *const kTokenInfo=@"LCUC.tokenInfo", *const kFloatPos=@"LCUC.floatPos",
+ *const kLastAutoCheck=@"LCUC.lastAutoCheck", *const kLastSummary=@"LCUC.lastSummary", *const kLastTrigger=@"LCUC.lastTrigger",
+ *const kFloatStyle=@"LCUC.floatStyle", *const kFloatCustomURL=@"LCUC.floatCustomURL", *const kFloatSize=@"LCUC.floatSize",
+ *const kFloatAlpha=@"LCUC.floatAlpha", *const kFloatDockDelay=@"LCUC.floatDockDelay",
+ *const kSelfLatest=@"LCUC.selfLatestVersion", *const kSelfDL=@"LCUC.selfDownloadURL", *const kSelfRelease=@"LCUC.selfReleaseURL",
+ *const kSelfNotes=@"LCUC.selfNotes", *const kSelfChecked=@"LCUC.selfChecked";
+static NSString *const kKeychainService=@"com.mutu.lcupdatechecker";
+
+// ---------- 工具 ----------
+static NSUserDefaults *UD(void){return NSUserDefaults.standardUserDefaults;}
+// JSON null 防护：GitHub/源 JSON 字段常为 null，NSNull 非 nil，?: 兜不住，必须类型校验
+static NSString *SafeString(id v){return [v isKindOfClass:NSString.class]?v:([v isKindOfClass:NSNumber.class]?[v stringValue]:nil);}
+static NSString *SafeStringOr(id v,NSString *def){return SafeString(v)?:def;}
+static NSArray *SafeArray(id v){return [v isKindOfClass:NSArray.class]?v:@[];}
+static NSDictionary *SafeDict(id v){return [v isKindOfClass:NSDictionary.class]?v:@{};}
+static BOOL SafeBool(id v){return [v isKindOfClass:NSNumber.class]?[v boolValue]:NO;}
+static BOOL BoolOr(id v,BOOL def){return [v isKindOfClass:NSNumber.class]?[v boolValue]:def;}
+static NSInteger IntOr(id v,NSInteger def){return [v isKindOfClass:NSNumber.class]?[v integerValue]:def;}
+static BOOL Enabled(void){return BoolOr([UD() objectForKey:kEnabled],YES);}
+static NSInteger IntervalHours(void){return MAX(0,MIN(168,IntOr([UD() objectForKey:kInterval],6)));}
+static NSInteger Scope(void){return MAX(0,MIN(2,IntOr([UD() objectForKey:kScope],0)));} //0源 1全网GitHub 2双开
+static NSInteger TriggerType(void){return MAX(0,MIN(3,IntOr([UD() objectForKey:kTriggerType],3)));} //0多指点按 1长按 2摇一摇 3悬浮按钮（默认，未设置时；已设置不覆盖）
+static NSInteger TriggerFingers(void){return MAX(2,MIN(5,IntOr([UD() objectForKey:kTriggerFingers],3)));}
+static NSInteger BadgeStyle(void){return MAX(0,MIN(1,IntOr([UD() objectForKey:kBadgeStyle],0)));} //0红点 1版本号
+static BOOL NotifyOn(void){return BoolOr([UD() objectForKey:kNotify],YES);}
+static BOOL LocalCheckOn(void){return BoolOr([UD() objectForKey:kLocalCheck],YES);}
+// 悬浮按钮参数：形象 0哆啦A梦 1熊猫 2橘猫 3机器人 4小黄鸭 5自定义图片地址
+static NSInteger FloatStyle(void){return MAX(0,MIN(5,IntOr([UD() objectForKey:kFloatStyle],0)));}
+static CGFloat FloatSize(void){id v=[UD() objectForKey:kFloatSize];return [v isKindOfClass:NSNumber.class]?MAX(36,MIN(84,[v doubleValue])):56;}
+static CGFloat FloatDockAlpha(void){id v=[UD() objectForKey:kFloatAlpha];return [v isKindOfClass:NSNumber.class]?MAX(0.1,MIN(0.9,[v doubleValue]/100.0)):0.35;}
+static NSTimeInterval FloatDockDelay(void){id v=[UD() objectForKey:kFloatDockDelay];if(![v isKindOfClass:NSNumber.class])return 3;double d=[v doubleValue];return d<0.25?0:MIN(15,d);}
+static NSString *FloatStyleName(NSInteger st){return @[@"哆啦A梦",@"熊猫",@"橘猫",@"机器人",@"小黄鸭",@"自定义图片"][MAX(0,MIN(5,st))];}
+static NSString *FloatCustomCachePath(void);
+static UIImage *FloatCustomImage(void);
+static void DownloadFloatCustomImage(NSString *urlStr,void(^done)(BOOL ok,NSString *msg));
+static NSArray<NSNumber*> *VersionParts(NSString *s){
+    s=SafeString(s); if(!s)return @[]; s=[s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if([s hasPrefix:@"v"]||[s hasPrefix:@"V"])s=[s substringFromIndex:1];
+    NSMutableArray *out=[NSMutableArray array];
+    for(NSString *p in [s componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@".-_+"]]){
+        if(!p.length)continue;
+        NSScanner *sc=[NSScanner scannerWithString:p]; NSInteger n;
+        if([sc scanInteger:&n]&&sc.atEnd)[out addObject:@(n)]; else break;
+    } return out;
+}
+static NSComparisonResult CompareVersions(NSString *a,NSString *b){ // a vs b
+    NSArray *x=VersionParts(a),*y=VersionParts(b);
+    if(!x.count||!y.count)return [SafeStringOr(a,@"") compare:SafeStringOr(b,@"")];
+    for(NSUInteger i=0;i<MAX(x.count,y.count);i++){
+        NSInteger xv=i<x.count?[x[i] integerValue]:0, yv=i<y.count?[y[i] integerValue]:0;
+        if(xv>yv)return NSOrderedDescending; if(xv<yv)return NSOrderedAscending;
+    } return NSOrderedSame;
+}
+static UIWindow *KeyWindow(void){
+    for(UIWindowScene *sc in UIApplication.sharedApplication.connectedScenes)
+        if(sc.activationState==UISceneActivationStateForegroundActive)
+            for(UIWindow *w in sc.windows) if(w.isKeyWindow) return w;
+    return UIApplication.sharedApplication.windows.firstObject;
+}
+static UIViewController *TopVC(void){
+    UIViewController *vc=KeyWindow().rootViewController;
+    while(vc.presentedViewController)vc=vc.presentedViewController;
+    return vc;
+}
+
+// ---------- Keychain ----------
+static void KeychainSet(NSString *account,NSString *value){
+    NSDictionary *q=@{(id)kSecClass:(id)kSecClassGenericPassword,(id)kSecAttrService:kKeychainService,(id)kSecAttrAccount:account};
+    SecItemDelete((__bridge CFDictionaryRef)q);
+    if(!value.length)return;
+    NSMutableDictionary *add=[q mutableCopy];
+    add[(id)kSecValueData]=[value dataUsingEncoding:NSUTF8StringEncoding];
+    add[(id)kSecAttrAccessible]=(id)kSecAttrAccessibleAfterFirstUnlock;
+    SecItemAdd((__bridge CFDictionaryRef)add,NULL);
+}
+static NSString *KeychainGet(NSString *account){
+    NSDictionary *q=@{(id)kSecClass:(id)kSecClassGenericPassword,(id)kSecAttrService:kKeychainService,
+        (id)kSecAttrAccount:account,(id)kSecReturnData:@YES,(id)kSecMatchLimit:(id)kSecMatchLimitOne};
+    CFTypeRef r=NULL;
+    if(SecItemCopyMatching((__bridge CFDictionaryRef)q,&r)!=errSecSuccess||!r)return nil;
+    return [[NSString alloc] initWithData:(__bridge_transfer NSData*)r encoding:NSUTF8StringEncoding];
+}
+
+// ---------- 数据 ----------
+@interface LCUCUpdate : NSObject
+@property NSString *bundleId,*appName,*localVersion,*latestVersion,*sourceName,*sourceURL,*downloadURL,*notes;
+@property BOOL crossValidated; // 源内版本与 GitHub 一致，已交叉验证
+@property NSInteger origin; //0源/GitHub（黄闪） 1本地IPA/本地源（红闪）
+@end
+@implementation LCUCUpdate @end
+
+static NSMutableDictionary<NSString*,LCUCUpdate*> *gUpdates; // bundleId->update
+static NSString *gSelfLatestVersion,*gSelfDownloadURL,*gSelfReleaseURL,*gSelfNotes;
+static BOOL gSelfChecked=NO,gSelfChecking=NO;
+static BOOL SelfUpdateAvailable(void){
+    return gSelfLatestVersion.length&&CompareVersions(gSelfLatestVersion,LCUC_VERSION)==NSOrderedDescending;
+}
+static NSMutableDictionary<NSString*,NSString*> *gSourceLatest; // 本轮源内最新版本 bid->version，交叉验证用
+static NSDate *gLastResult;
+static NSMutableArray<NSString*> *gDiagLines;
+static void Diag(NSString *fmt,...){
+    va_list ap; va_start(ap,fmt);
+    NSString *line=[[NSString alloc] initWithFormat:fmt arguments:ap]; va_end(ap);
+    LCUC_LOG(@"%@",line);
+    @synchronized(NSNumber.class){
+    if(!gDiagLines)gDiagLines=[NSMutableArray array];
+    [gDiagLines addObject:line];
+    if(gDiagLines.count>150)[gDiagLines removeObjectsInRange:NSMakeRange(0,gDiagLines.count-150)];
+    }
+}
+
+// 检测进度（设置页「立即检测」行实时显示）
+static NSString *gProgressText;
+static NSInteger gProgDone=0, gProgTotal=0;
+static NSDate *gCheckStart;
+static void SetProgress(NSString *text){
+    @synchronized(NSNumber.class){ gProgressText=[text copy]; }
+    dispatch_async(dispatch_get_main_queue(),^{
+        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCProgressChanged" object:nil];});
+}
+static NSString *ProgressText(void){ @synchronized(NSNumber.class){ return gProgressText; } }
+static void ProgressReset(void){ @synchronized(NSNumber.class){ gProgDone=0; gProgTotal=0; } }
+static void ProgressAddTotal(NSInteger n,NSString *stage){
+    NSInteger d,t; @synchronized(NSNumber.class){ gProgTotal+=n; d=gProgDone; t=gProgTotal; }
+    SetProgress([NSString stringWithFormat:@"%@ · 已完成 %ld/%ld 项",stage,(long)d,(long)t]);
+}
+static void ProgressStep(NSString *stage){
+    NSInteger d,t; @synchronized(NSNumber.class){ gProgDone++; d=gProgDone; t=gProgTotal; }
+    SetProgress([NSString stringWithFormat:@"%@ · 已完成 %ld/%ld 项",stage,(long)d,(long)MAX(t,d)]);
+}
+static NSArray<NSDictionary*> *InstalledApps(void){
+    NSMutableArray *apps=[NSMutableArray array];
+    NSMutableArray *dirs=[NSMutableArray array];
+    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    if(docs)[dirs addObject:[docs stringByAppendingPathComponent:@"Applications"]];
+    NSString *groupBase=[NSHomeDirectory() stringByAppendingPathComponent:@"../Shared/AppGroup"];
+    for(NSString *g in [NSFileManager.defaultManager contentsOfDirectoryAtPath:groupBase error:nil]?:@[])
+        [dirs addObject:[[groupBase stringByAppendingPathComponent:g] stringByAppendingPathComponent:@"LiveContainer/Applications"]];
+    NSMutableSet *seen=[NSMutableSet set];
+    for(NSString *dir in dirs){
+        NSArray *names=[NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil];
+        if(names)Diag(@"扫描目录 %@ : %lu 项",dir,(unsigned long)names.count);
+        for(NSString *name in names?:@[]){
+            if(![name hasSuffix:@".app"])continue;
+            NSString *appPath=[dir stringByAppendingPathComponent:name];
+            NSDictionary *info=[NSDictionary dictionaryWithContentsOfFile:[appPath stringByAppendingPathComponent:@"Info.plist"]];
+            NSDictionary *lcInfo=[NSDictionary dictionaryWithContentsOfFile:[appPath stringByAppendingPathComponent:@"LCAppInfo.plist"]];
+            if(!info)continue;
+            // 原始 bundleId 在 LCAppInfo.plist（LC 迁移后），Info.plist 里可能是 patch 过的
+            NSString *bid=SafeString(lcInfo[@"LCOrignalBundleIdentifier"])?:SafeString(info[@"LCOrignalBundleIdentifier"])?:SafeString(info[@"CFBundleIdentifier"]);
+            NSString *cfBid=SafeString(info[@"CFBundleIdentifier"]);
+            NSString *ver=SafeString(info[@"CFBundleShortVersionString"])?:SafeString(info[@"CFBundleVersion"]);
+            NSString *disp=SafeString(info[@"CFBundleDisplayName"])?:SafeString(info[@"CFBundleName"])?:[name stringByDeletingPathExtension];
+            if(bid&&ver&&![seen containsObject:bid]){
+                [seen addObject:bid];
+                [apps addObject:@{@"bundleId":bid,@"cfBundleId":cfBid?:bid,@"version":ver,@"name":disp}];
+            }
+        }
+    }
+    Diag(@"已安装 app: %lu 个",(unsigned long)apps.count);
+    for(NSDictionary *a in apps)Diag(@"  %@ %@ v%@",a[@"name"],a[@"bundleId"],a[@"version"]);
+    return apps;
+}
+
+static NSArray<NSString*> *AllSourceURLs(void){
+    NSMutableArray *out=[NSMutableArray array];
+    id stored=[UD() objectForKey:@"LCAltStoreSourceURLs"];
+    Diag(@"LCAltStoreSourceURLs 原始类型: %@",stored?NSStringFromClass([stored class]):@"(空，未在LC添加源)");
+    if([stored isKindOfClass:NSArray.class])
+        for(id u in stored) if([u isKindOfClass:NSString.class]&&[u length]&&![out containsObject:u])[out addObject:u];
+    for(id u in SafeArray([UD() objectForKey:kExtraSources]))
+        if([u isKindOfClass:NSString.class]&&![out containsObject:u])[out addObject:u];
+    NSArray *disabled=SafeArray([UD() objectForKey:kDisabledSources]);
+    [out removeObjectsInArray:disabled];
+    if(disabled.count)Diag(@"已停用源 %lu 个（源管理里可恢复）",(unsigned long)disabled.count);
+    Diag(@"源地址共 %lu 个:",(unsigned long)out.count);
+    for(NSString *u in out)Diag(@"  %@",u);
+    return out;
+}
+
+static NSDictionary *LatestVersionEntry(NSArray *vers,NSDictionary *app){
+    NSDictionary *best=nil; NSString *bestVer=nil;
+    for(id v0 in vers){ if(![v0 isKindOfClass:NSDictionary.class])continue;
+        NSString *ver=SafeString(((NSDictionary*)v0)[@"version"]);
+        if(ver&&(!bestVer||CompareVersions(ver,bestVer)==NSOrderedDescending)){best=v0;bestVer=ver;} }
+    if(best)return best;
+    return SafeString(app[@"version"])?app:nil;
+}
+static void CheckSourceMode(NSArray *apps,NSDictionary *ignored,NSMutableDictionary *found,dispatch_group_t group){
+    NSMutableDictionary *byBid=[NSMutableDictionary dictionary];
+    for(NSDictionary *a in apps){byBid[a[@"bundleId"]]=a; byBid[a[@"cfBundleId"]]=a;}
+    NSArray *sourceURLs=AllSourceURLs();
+    ProgressAddTotal(sourceURLs.count,@"源检测");
+    if(!sourceURLs.count)Diag(@"⚠️ 没有任何源地址：请在 LC 源页面添加源，或在插件设置里添加源地址");
+    for(NSString *urlStr in sourceURLs){
+        NSURL *url=[NSURL URLWithString:urlStr]; if(!url){Diag(@"源URL无效: %@",urlStr);ProgressStep(@"源检测");continue;}
+        dispatch_group_enter(group);
+        [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
+            NSInteger code=[resp isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)resp).statusCode:0;
+            if(data&&!err&&code<400){
+                NSError *jerr=nil;
+                NSDictionary *json=[NSJSONSerialization JSONObjectWithData:data options:0 error:&jerr];
+                if(![json isKindOfClass:NSDictionary.class]){Diag(@"源 %@ 解析失败 HTTP%ld %@",urlStr,(long)code,jerr.localizedDescription?:@"非JSON");ProgressStep(@"源检测");dispatch_group_leave(group);return;}
+                NSString *srcName=SafeString(json[@"name"])?:url.host;
+                NSArray *srcApps=SafeArray(json[@"apps"]);
+                Diag(@"源「%@」HTTP%ld，含 %lu 个 app",srcName,(long)code,(unsigned long)srcApps.count);
+                NSInteger matched=0;
+                for(NSDictionary *app in srcApps){
+                    if(![app isKindOfClass:NSDictionary.class])continue;
+                    NSString *bid=SafeString(app[@"bundleIdentifier"]); NSDictionary *local=bid?byBid[bid]:nil;
+                    if(!local)continue;
+                    matched++;
+                    NSDictionary *latest=LatestVersionEntry(SafeArray(app[@"versions"]),app);
+                    NSString *newVer=SafeString(latest[@"version"])?:SafeString(app[@"version"]);
+                    Diag(@"  匹配 %@ 本地%@ 源内%@",local[@"name"],local[@"version"],newVer?:@"(无版本)");
+                    if(!newVer)continue;
+                    @synchronized(found){ if(!gSourceLatest)gSourceLatest=[NSMutableDictionary dictionary];
+                        NSString *old=gSourceLatest[local[@"bundleId"]];
+                        if(!old||CompareVersions(newVer,old)==NSOrderedDescending)gSourceLatest[local[@"bundleId"]]=newVer; }
+                    if(CompareVersions(newVer,local[@"version"])!=NSOrderedDescending)continue;
+                    if([SafeString(ignored[local[@"bundleId"]]) isEqualToString:newVer])continue;
+                    LCUCUpdate *up=[LCUCUpdate new];
+                    up.bundleId=local[@"bundleId"]; up.appName=local[@"name"]; up.localVersion=local[@"version"];
+                    up.latestVersion=newVer; up.sourceName=srcName; up.sourceURL=urlStr;
+                    up.downloadURL=SafeString(latest[@"downloadURL"])?:SafeString(app[@"downloadURL"]);
+                    up.notes=SafeString(latest[@"localizedDescription"])?:SafeString(app[@"localizedDescription"])?:SafeString(app[@"versionDescription"]);
+                    @synchronized(found){ LCUCUpdate *old=found[up.bundleId];
+                        if(!old||CompareVersions(newVer,old.latestVersion)==NSOrderedDescending)found[up.bundleId]=up; }
+                }
+                Diag(@"源「%@」匹配已安装 %ld 个",srcName,(long)matched);
+            } else Diag(@"源拉取失败 %@ HTTP%ld %@",urlStr,(long)code,err.localizedDescription?:@"");
+            ProgressStep(@"源检测");
+            dispatch_group_leave(group);
+        }] resume];
+    }
+}
+
+static NSString *SanitizeRepo(NSString *repo){
+    repo=[SafeStringOr(repo,@"") stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    for(NSString *pre in @[@"https://github.com/",@"http://github.com/",@"github.com/"])
+        if([repo.lowercaseString hasPrefix:pre])repo=[repo substringFromIndex:pre.length];
+    if([repo hasSuffix:@".git"])repo=[repo substringToIndex:repo.length-4];
+    while([repo hasSuffix:@"/"])repo=[repo substringToIndex:repo.length-1];
+    NSArray *parts=[repo componentsSeparatedByString:@"/"];
+    if(parts.count!=2||![parts[0] length]||![parts[1] length])return nil;
+    NSCharacterSet *bad=[NSCharacterSet characterSetWithCharactersInString:@" \t\n?#"];
+    if([repo rangeOfCharacterFromSet:bad].location!=NSNotFound)return nil;
+    return repo;
+}
+static NSMutableURLRequest *GitHubRequest(NSString *urlStr){
+    NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr]];
+    req.timeoutInterval=25;
+    [req setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
+    [req setValue:@"LCUpdateChecker" forHTTPHeaderField:@"User-Agent"];
+    NSString *token=KeychainGet(@"github-token");
+    if(token.length)[req setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
+    return req;
+}
+static NSString *URLEscape(NSString *s){
+    return [SafeStringOr(s,@"") stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet];
+}
+
+
+static NSString *NormName(NSString *s){
+    s=SafeStringOr(s,@"");
+    NSMutableString *o=[NSMutableString string];
+    for(NSUInteger i=0;i<s.length;i++){unichar c=[s characterAtIndex:i];
+        if(isalnum(c))[o appendFormat:@"%c",tolower(c)];}
+    return o;
+}
+static BOOL VersionJumpSuspicious(NSString *local,NSString *latest){
+    NSArray *a=VersionParts(local),*b=VersionParts(latest);
+    if(a.count&&b.count){
+        if([b[0] integerValue]-[a[0] integerValue]>=2)return YES;
+        if(a.count>1&&b.count>1&&[b[1] integerValue]-[a[1] integerValue]>20)return YES;
+    } return NO;
+}
+static id FetchJSONSync(NSString *urlStr,NSInteger *codeOut){
+    dispatch_semaphore_t sem=dispatch_semaphore_create(0);
+    __block id json=nil; __block NSInteger code=0;
+    [[NSURLSession.sharedSession dataTaskWithRequest:GitHubRequest(urlStr) completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
+        code=[resp isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)resp).statusCode:0;
+        if(data&&!err)json=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        dispatch_semaphore_signal(sem);
+    }] resume];
+    if(dispatch_semaphore_wait(sem,dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_SEC))!=0){
+        if(codeOut)*codeOut=0; return nil; // 超时放弃，避免回调后写 __block 与读取竞态
+    }
+    if(codeOut)*codeOut=code;
+    return json;
+}
+
+// ---------- 本体自检（GitHub Release） ----------
+static void LoadSelfCache(void){
+    gSelfLatestVersion=SafeString([UD() objectForKey:kSelfLatest]);
+    gSelfDownloadURL=SafeString([UD() objectForKey:kSelfDL]);
+    gSelfReleaseURL=SafeString([UD() objectForKey:kSelfRelease]);
+    gSelfNotes=SafeString([UD() objectForKey:kSelfNotes]);
+    gSelfChecked=BoolOr([UD() objectForKey:kSelfChecked],NO);
+}
+static void CheckSelfUpdate(void(^done)(void)){
+    if(gSafeMode){if(done)done();return;}
+    if(gSelfChecking){if(done)done();return;}
+    gSelfChecking=YES;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT,0),^{
+        NSInteger code=0;
+        NSDictionary *rel=SafeDict(FetchJSONSync([NSString stringWithFormat:@"https://api.github.com/repos/%@/releases/latest",kLCUCRepo],&code));
+        NSString *newVer=nil,*dl=nil,*html=nil,*notes=nil;
+        if(code==200&&!SafeBool(rel[@"draft"])&&!SafeBool(rel[@"prerelease"])){
+            NSString *tag=SafeString(rel[@"tag_name"]);
+            if(tag.length){
+                newVer=[tag hasPrefix:@"v"]||[tag hasPrefix:@"V"]?[tag substringFromIndex:1]:tag;
+                html=SafeString(rel[@"html_url"]); notes=SafeString(rel[@"body"]);
+                for(id a0 in SafeArray(rel[@"assets"])){
+                    NSDictionary *a=SafeDict(a0); NSString *name=SafeString(a[@"name"]);
+                    if([name.lowercaseString hasSuffix:@".dylib"]){dl=SafeString(a[@"browser_download_url"]);break;}
+                }
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(),^{
+            gSelfChecking=NO;
+            if(newVer.length){
+                gSelfLatestVersion=newVer; gSelfDownloadURL=dl; gSelfReleaseURL=html; gSelfNotes=notes; gSelfChecked=YES;
+                [UD() setObject:newVer forKey:kSelfLatest];
+                if(dl.length)[UD() setObject:dl forKey:kSelfDL];else[UD() removeObjectForKey:kSelfDL];
+                if(html.length)[UD() setObject:html forKey:kSelfRelease];
+                if(notes.length)[UD() setObject:notes forKey:kSelfNotes];
+                [UD() setBool:YES forKey:kSelfChecked];
+                LCUC_LOG(@"self update check: current %@ latest %@ %@%@",LCUC_VERSION,newVer,
+                    SelfUpdateAvailable()?@"有更新":@"已是最新",
+                    (SelfUpdateAvailable()&&!dl.length)?@"（Release 无 .dylib 资产）":@"");
+            }else{
+                LCUC_LOG(@"self update check failed or no release (http %ld)",(long)code);
+            }
+            [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];
+            [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCUpdatesChanged" object:nil];
+            if(done)done();
+        });
+    });
+}
+static void DownloadSelfUpdate(void){
+    NSString *urlStr=SafeString(gSelfDownloadURL);
+    if(!urlStr.length){
+        UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"没有 dylib 下载地址"
+            message:@"最新 Release 里没有 .dylib 资产，请到 GitHub Releases 页面手动下载。"
+            preferredStyle:UIAlertControllerStyleAlert];
+        if(gSelfReleaseURL.length)[ac addAction:[UIAlertAction actionWithTitle:@"打开 Release" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+            [UIApplication.sharedApplication openURL:[NSURL URLWithString:gSelfReleaseURL] options:@{} completionHandler:nil];}]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+        [TopVC() presentViewController:ac animated:YES completion:nil];
+        return;
+    }
+    NSURL *url=[NSURL URLWithString:urlStr];
+    if(!url||![@[@"http",@"https"] containsObject:url.scheme.lowercaseString?:@""]){
+        UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"下载地址无效" message:urlStr preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+        [TopVC() presentViewController:ac animated:YES completion:nil]; return;
+    }
+    NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:url];
+    req.timeoutInterval=60;
+    [req setValue:@"LCUpdateChecker" forHTTPHeaderField:@"User-Agent"];
+    [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
+        BOOL ok=NO; NSString *saved=nil,*msg=nil;
+        NSInteger code=[resp isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)resp).statusCode:0;
+        if(err)msg=err.localizedDescription;
+        else if(code>=400)msg=[NSString stringWithFormat:@"下载失败 HTTP %ld",(long)code];
+        else if(data.length<8192)msg=@"下载内容过小，不是有效 dylib";
+        else{
+            const unsigned char *b=data.bytes;
+            BOOL macho=(b[0]==0xcf&&b[1]==0xfa&&b[2]==0xed&&b[3]==0xfe)
+                ||(b[0]==0xce&&b[1]==0xfa&&b[2]==0xed&&b[3]==0xfe)
+                ||(b[0]==0xca&&b[1]==0xfe&&b[2]==0xba&&b[3]==0xbe);
+            if(!macho)msg=@"下载内容不是 Mach-O 动态库";
+            else{
+                NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+                NSString *name=[NSString stringWithFormat:@"LCUpdateChecker-%@.dylib",gSelfLatestVersion?:@"new"];
+                saved=docs?[docs stringByAppendingPathComponent:name]:nil;
+                NSError *we=nil;
+                ok=saved&&[data writeToFile:saved options:NSDataWritingAtomic error:&we];
+                if(!ok)msg=we.localizedDescription?:@"写入失败";
+                else{if(msg)msg=nil;}
+            }
+        }
+        LCUC_LOG(@"self update download ok=%d %@",ok,saved?:msg?:@"-");
+        dispatch_async(dispatch_get_main_queue(),^{
+            if(ok){
+                UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"新版本已下载"
+                    message:[NSString stringWithFormat:@"已保存为 %@（LiveContainer 的 Documents 目录）。\n\n请用「文件」App 把它替换 Tweaks 文件夹里的 LCUpdateChecker.dylib，然后重启 LiveContainer。",saved.lastPathComponent]
+                    preferredStyle:UIAlertControllerStyleAlert];
+                [ac addAction:[UIAlertAction actionWithTitle:@"复制路径" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+                    UIPasteboard.generalPasteboard.string=saved;}]];
+                [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                [TopVC() presentViewController:ac animated:YES completion:nil];
+            }else{
+                UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"本体下载失败" message:msg?:@"未知错误" preferredStyle:UIAlertControllerStyleAlert];
+                if(gSelfReleaseURL.length)[ac addAction:[UIAlertAction actionWithTitle:@"打开 Release" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+                    [UIApplication.sharedApplication openURL:[NSURL URLWithString:gSelfReleaseURL] options:@{} completionHandler:nil];}]];
+                [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                [TopVC() presentViewController:ac animated:YES completion:nil];
+            }
+        });
+    }] resume];
+}
+// 候选评分：名字精确+语言+topics+描述，低分直接淘汰（防同名无关仓库）
+static NSInteger CandidateScore(NSDictionary *repo,NSString *appName,NSString *bid){
+    NSString *rn=NormName(SafeStringOr(repo[@"name"],@"")), *an=NormName(appName);
+    if(rn.length<2||an.length<2)return -1;
+    NSInteger score=0;
+    if([rn isEqualToString:an])score+=50;
+    else if([rn hasPrefix:an]||[an hasPrefix:rn])score+=25;
+    else if([rn containsString:an]||[an containsString:rn])score+=15;
+    else return -1;
+    NSString *lang=SafeStringOr(repo[@"language"],@"");
+    if([lang isEqualToString:@"Swift"]||[lang isEqualToString:@"Objective-C"]||[lang isEqualToString:@"Objective-C++"])score+=25;
+    NSArray *topics=SafeArray(repo[@"topics"]);
+    for(id t0 in topics){NSString *t=SafeString(t0); if(!t)continue;
+        if([@[@"ios",@"ipa",@"tweak",@"sideload",@"livecontainer",@"altstore",@"sidestore"] containsObject:t.lowercaseString])score+=15;}
+    NSString *desc=[SafeStringOr(repo[@"description"],@"") lowercaseString];
+    if([desc containsString:@"ios"]||[desc containsString:@"ipa"]||[desc containsString:@"iphone"]||[desc containsString:@"sideload"])score+=15;
+    if(SafeString(bid).length&&[desc containsString:bid.lowercaseString])score+=30;
+    if(SafeBool(repo[@"archived"]))score-=20;
+    return score;
+}
+
+static void CheckGitHubMode(NSArray *apps,NSDictionary *ignored,NSMutableDictionary *found,dispatch_group_t group,BOOL force){
+    NSString *token=KeychainGet(@"github-token");
+    Diag(@"GitHub 模式，token: %@",token.length?@"已填写":@"⚠️未填写（60次/小时，搜索易限流，请在设置填写）");
+    ProgressAddTotal(apps.count,@"GitHub 检测");
+    NSDictionary *bindings=SafeDict([UD() objectForKey:kBindings]);
+    NSMutableDictionary *candidates=[SafeDict([UD() objectForKey:kCandidates]) mutableCopy];
+    // 搜索接口单独限额（已填 token 30次/分钟，未填 10次/分钟），与核心 API 额度无关。
+    // 串行队列 + 请求间隔节流 + 本轮限额后剩余 app 直接跳过，避免并行打爆。
+    static dispatch_queue_t searchQueue; static dispatch_once_t sqOnce;
+    dispatch_once(&sqOnce,^{searchQueue=dispatch_queue_create("LCUC.githubSearch",DISPATCH_QUEUE_SERIAL);});
+    __block BOOL searchRateLimited=NO;
+    __block NSTimeInterval lastSearchAt=0;
+    NSTimeInterval searchInterval=token.length?2.1:6.1;
+    for(NSDictionary *local in apps){
+        NSString *bid=local[@"bundleId"];
+        NSString *repo=SanitizeRepo(SafeString(bindings[bid]));
+        if(repo.length){
+            dispatch_group_enter(group);
+            NSString *u=[NSString stringWithFormat:@"https://api.github.com/repos/%@/releases?per_page=10",repo];
+            [[NSURLSession.sharedSession dataTaskWithRequest:GitHubRequest(u) completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
+                NSInteger code=[resp isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)resp).statusCode:0;
+                NSString *remain=[(NSHTTPURLResponse*)resp valueForHTTPHeaderField:@"x-ratelimit-remaining"];
+                if(data&&!err){
+                    id json=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                    if(code==403||code==429)Diag(@"GitHub 限流 %@ HTTP%ld 剩余%@",repo,(long)code,remain?:@"?");
+                    else if(![json isKindOfClass:NSArray.class])Diag(@"GitHub %@ 响应异常 HTTP%ld",repo,(long)code);
+                    else{
+                        NSDictionary *rel=nil;
+                        for(id r0 in (NSArray*)json){NSDictionary *r=SafeDict(r0);
+                            if(SafeBool(r[@"draft"])||SafeBool(r[@"prerelease"]))continue;
+                            NSString *t=SafeString(r[@"tag_name"]);
+                            if(t&&(!rel||CompareVersions(t,SafeString(rel[@"tag_name"]))==NSOrderedDescending))rel=r;}
+                        if(!rel)for(id r0 in (NSArray*)json){NSDictionary *r=SafeDict(r0);
+                            if(SafeBool(r[@"draft"]))continue;
+                            NSString *t=SafeString(r[@"tag_name"]);
+                            if(t&&(!rel||CompareVersions(t,SafeString(rel[@"tag_name"]))==NSOrderedDescending))rel=r;}
+                        NSString *tag=SafeString(rel[@"tag_name"]);
+                        BOOL crossOK=tag&&CompareVersions(gSourceLatest[bid]?:@"",tag)==NSOrderedSame;
+                        Diag(@"GitHub %@(%@) 本地%@ 最新%@%@ 剩余额度%@",local[@"name"],repo,local[@"version"],tag?:@"(无Release)",
+                            crossOK?@"（源+GitHub一致，已交叉验证）":(VersionJumpSuspicious(local[@"version"],tag)?@" ⚠️版本跨度异常疑似误匹配":@""),remain?:@"?");
+                        if(tag&&CompareVersions(tag,local[@"version"])==NSOrderedDescending
+                           &&![SafeString(ignored[bid]) isEqualToString:tag]){
+                            LCUCUpdate *up=[LCUCUpdate new];
+                            up.bundleId=bid; up.appName=local[@"name"]; up.localVersion=local[@"version"];
+                            up.latestVersion=tag; up.sourceName=[@"GitHub " stringByAppendingString:repo];
+                            up.sourceURL=SafeString(rel[@"html_url"])?:[@"https://github.com/" stringByAppendingString:repo];
+                            NSMutableArray *assetNames=[NSMutableArray array]; NSInteger bestAssetScore=-1;
+                            for(id asset0 in SafeArray(rel[@"assets"])){NSDictionary *asset=SafeDict(asset0);
+                                NSString *an2=SafeString(asset[@"name"]); if(an2)[assetNames addObject:an2];
+                                NSString *low=an2.lowercaseString;
+                                if([low hasSuffix:@".ipa"]||[low hasSuffix:@".tipa"]){
+                                    NSInteger as=0;
+                                    if([NormName(an2) containsString:NormName(local[@"name"])])as+=2;
+                                    if([low containsString:@"simulator"])as-=3;
+                                    if(as>bestAssetScore){bestAssetScore=as;up.downloadURL=SafeString(asset[@"browser_download_url"]);}}}
+                            if(!up.downloadURL)Diag(@"GitHub %@ Release 无 IPA/TIPA 直装资产（资产:%@），只能看版本，更新需手动处理",local[@"name"],assetNames.count?[assetNames componentsJoinedByString:@","]:@"无");
+                            up.notes=SafeString(rel[@"body"]);
+                            @synchronized(found){ LCUCUpdate *old=found[bid];
+                                if(!old||CompareVersions(tag,old.latestVersion)==NSOrderedDescending)found[bid]=up; }
+                        }
+                    }
+                } else Diag(@"GitHub 请求失败 %@ %@",repo,err.localizedDescription?:@"");
+                ProgressStep(@"GitHub 检测");
+                dispatch_group_leave(group);
+            }] resume];
+        }else if(![candidates[bid] isKindOfClass:NSDictionary.class]
+                 || (!SafeArray(SafeDict(candidates[bid])[@"items"]).count
+                     && NSDate.date.timeIntervalSince1970-[SafeDict(candidates[bid])[@"ts"] doubleValue]>(force?3600:24*3600))){
+            // 未绑定才搜索；有候选永不重搜；空候选降频重搜（手动1小时/自动24小时），防打爆搜索限额
+            dispatch_group_enter(group);
+            dispatch_async(searchQueue,^{
+                if(searchRateLimited){
+                    Diag(@"GitHub %@ 跳过搜索（本轮已达搜索限额，1小时后手动检测再试）",local[@"name"]);
+                    @synchronized(candidates){
+                        if(!SafeArray(SafeDict(candidates[bid])[@"items"]).count){
+                            candidates[bid]=@{@"appName":local[@"name"],@"localVersion":local[@"version"],@"items":@[],
+                                              @"ts":@(NSDate.date.timeIntervalSince1970)};
+                            [UD() setObject:candidates forKey:kCandidates];
+                        }
+                    }
+                    ProgressStep(@"GitHub 检测"); dispatch_group_leave(group); return;
+                }
+                if(NormName(local[@"name"]).length<2){
+                    // 中文名/无英文名 app 搜 GitHub 基本无结果且浪费搜索限额，跳过，可手动绑定
+                    Diag(@"GitHub %@ 跳过搜索（中文名/无英文名，明显非 GitHub 项目，可手动绑定 owner/repo）",local[@"name"]);
+                    ProgressStep(@"GitHub 检测"); dispatch_group_leave(group); return;
+                }
+                NSMutableDictionary *pool=[NSMutableDictionary dictionary];
+                // 查询逐级放宽，有结果就停：多数 app 只花 1 次搜索请求
+                NSArray *queries=@[[NSString stringWithFormat:@"%@ ios in:name,description",local[@"name"]],
+                                   bid,
+                                   [NSString stringWithFormat:@"%@ in:name",local[@"name"]]];
+                BOOL rateLimited=NO;
+                for(NSUInteger qi=0;qi<queries.count;qi++){
+                    if(qi>0&&pool.count)break;
+                    NSString *qq=queries[qi];
+                    // 节流：与上次搜索请求间隔足够久（搜索限额按分钟计）
+                    NSTimeInterval wait=searchInterval-(NSDate.date.timeIntervalSince1970-lastSearchAt);
+                    if(lastSearchAt>0&&wait>0)[NSThread sleepForTimeInterval:wait];
+                    lastSearchAt=NSDate.date.timeIntervalSince1970;
+                    NSInteger code=0;
+                    NSString *u=[NSString stringWithFormat:@"https://api.github.com/search/repositories?q=%@&sort=stars&order=desc&per_page=10",URLEscape(qq)];
+                    NSDictionary *json=FetchJSONSync(u,&code);
+                    if(code==403||code==429){
+                        rateLimited=YES; searchRateLimited=YES;
+                        Diag(@"GitHub %@ 搜索限额 HTTP%ld（搜索接口单独限额：%@；已串行节流，本轮剩余 app 跳过搜索，候选缓存1小时后可重试）",
+                            local[@"name"],(long)code,token.length?@"已填 token 为 30次/分钟":@"未填 token 为 10次/分钟，填 token 可提高到 30次/分钟");
+                        break;
+                    }
+                    for(id item0 in SafeArray(SafeDict(json)[@"items"])){NSDictionary *item=SafeDict(item0);
+                        NSString *fn=SafeString(item[@"full_name"]); if(fn)pool[fn]=item;}
+                }
+                NSMutableArray *scored=[NSMutableArray array];
+                for(NSDictionary *item in pool.allValues){
+                    NSInteger sc=CandidateScore(item,local[@"name"],bid);
+                    NSString *lang=SafeStringOr(item[@"language"],@"");
+                    NSString *desc=[SafeStringOr(item[@"description"],@"") lowercaseString];
+                    BOOL iosSignal=[lang isEqualToString:@"Swift"]||[lang isEqualToString:@"Objective-C"]||[lang isEqualToString:@"Objective-C++"]
+                        ||[desc containsString:@"ios"]||[desc containsString:@"ipa"]||[desc containsString:@"iphone"]||[desc containsString:@"sideload"]
+                        ||(SafeString(bid).length&&[desc containsString:bid.lowercaseString]);
+                    if(!iosSignal)for(id t0 in SafeArray(item[@"topics"])){NSString *t=SafeString(t0); if(!t)continue;
+                        if([@[@"ios",@"ipa",@"tweak",@"sideload",@"livecontainer",@"altstore",@"sidestore"] containsObject:t.lowercaseString])iosSignal=YES;}
+                    if(sc>=50&&iosSignal)[scored addObject:@{@"item":item,@"score":@(sc)}];
+                    else Diag(@"GitHub 淘汰候选 %@ -> %@（评分%ld %@，同名无关/非iOS）",local[@"name"],SafeString(item[@"full_name"]),(long)sc,iosSignal?@"有iOS信号":@"无iOS信号");
+                }
+                [scored sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){
+                    return [b[@"score"] compare:a[@"score"]];}];
+                NSMutableArray *verified=[NSMutableArray array];
+                for(NSDictionary *entry in [scored subarrayWithRange:NSMakeRange(0,MIN(scored.count,5U))]){
+                    NSDictionary *item=SafeDict(entry[@"item"]);
+                    NSInteger code=0;
+                    NSArray *rels=FetchJSONSync([NSString stringWithFormat:@"https://api.github.com/repos/%@/releases?per_page=5",SafeStringOr(item[@"full_name"],@"")],&code);
+                    NSDictionary *rel=nil; NSString *assetKind=nil; NSMutableArray *assetNames=[NSMutableArray array];
+                    if([rels isKindOfClass:NSArray.class])
+                        for(id r0 in rels){NSDictionary *r=SafeDict(r0);
+                            if(SafeBool(r[@"draft"]))continue;
+                            NSString *kind=nil;
+                            for(id asset0 in SafeArray(r[@"assets"])){NSDictionary *asset=SafeDict(asset0);
+                                NSString *an2=SafeString(asset[@"name"]); if(an2&&assetNames.count<8)[assetNames addObject:an2];
+                                NSString *low=an2.lowercaseString;
+                                if([low hasSuffix:@".ipa"]||[low hasSuffix:@".tipa"])kind=@"IPA直装";
+                                else if(!kind&&([low hasSuffix:@".zip"]||[low hasSuffix:@".deb"]||[low hasSuffix:@".dmg"]))kind=@"压缩包/插件包";}
+                            if(kind){rel=r;assetKind=kind;break;}
+                        }
+                    if(!assetKind){Diag(@"GitHub 淘汰候选 %@ -> %@（Release 无可安装资产，资产:%@；确认是它可手动绑定）",
+                        local[@"name"],SafeString(item[@"full_name"]),assetNames.count?[assetNames componentsJoinedByString:@","]:@"无");continue;}
+                    [verified addObject:@{@"repo":SafeStringOr(item[@"full_name"],@""),@"stars":[item[@"stargazers_count"] isKindOfClass:NSNumber.class]?item[@"stargazers_count"]:@0,
+                        @"desc":SafeStringOr(item[@"description"],@""),@"language":SafeStringOr(item[@"language"],@""),
+                        @"latestTag":SafeStringOr(rel[@"tag_name"],@""),@"score":entry[@"score"]?:@0,@"assetKind":assetKind?:@""}];
+                    Diag(@"GitHub 候选 %@ -> %@ ★%@ %@ %@（待逐个确认）",local[@"name"],SafeString(item[@"full_name"]),item[@"stargazers_count"],SafeString(rel[@"tag_name"]),assetKind);
+                }
+                if(rateLimited&&!verified.count)Diag(@"GitHub %@ 本次搜索限额，空候选缓存1小时（手动检测1小时后重搜）",local[@"name"]);
+                @synchronized(candidates){
+                    candidates[bid]=@{@"appName":local[@"name"],@"localVersion":local[@"version"],@"items":verified,
+                                      @"ts":@(NSDate.date.timeIntervalSince1970)};
+                    [UD() setObject:candidates forKey:kCandidates];
+                    [UD() synchronize];
+                }
+                if(!verified.count)Diag(@"GitHub %@ 无合格候选（可手动绑定 owner/repo）",local[@"name"]);
+                ProgressStep(@"GitHub 检测");
+                dispatch_group_leave(group);
+            });
+        }else{
+            if(SafeArray(SafeDict(candidates[bid])[@"items"]).count)
+                Diag(@"GitHub %@ 有待确认候选，去设置「GitHub 绑定」逐个确认",local[@"name"]);
+            else{
+                NSTimeInterval age=NSDate.date.timeIntervalSince1970-[SafeDict(candidates[bid])[@"ts"] doubleValue];
+                Diag(@"GitHub %@ 无合格候选已缓存，%.1f 小时后可重搜（可手动绑定）",local[@"name"],MAX(0,(force?3600:24*3600)-age)/3600.0);
+            }
+            ProgressStep(@"GitHub 检测");
+        }
+    }
+}
+
+// ---------- 本地检测：本地 IPA / 本地源 JSON ----------
+static NSData *InflateRaw(NSData *in,NSUInteger outSize){
+    if(outSize>16*1024*1024)return nil; // Info.plist 不可能这么大，防恶意/损坏 IPA 撑爆内存
+    if(!outSize)outSize=MIN(in.length*4+65536,16*1024*1024);
+    NSMutableData *out=[NSMutableData dataWithLength:outSize];
+    size_t n=compression_decode_buffer(out.mutableBytes,outSize,in.bytes,in.length,NULL,COMPRESSION_ZLIB);
+    if(!n)return nil; out.length=n; return out;
+}
+// 最小 ZIP 读取：找 Payload/*.app/Info.plist 并解出（stored/deflate）
+static NSDictionary *IPAInfo(NSString *path){
+    NSFileHandle *fh=[NSFileHandle fileHandleForReadingAtPath:path]; if(!fh)return nil;
+    unsigned long long size=[fh seekToEndOfFile];
+    NSUInteger tailLen=(NSUInteger)MIN(size,65557ULL);
+    [fh seekToFileOffset:size-tailLen];
+    NSData *tail=[fh readDataOfLength:tailLen];
+    const uint8_t *b=tail.bytes; NSInteger eocd=-1;
+    for(NSInteger i=(NSInteger)tailLen-22;i>=0;i--)
+        if(b[i]==0x50&&b[i+1]==0x4B&&b[i+2]==0x05&&b[i+3]==0x06){eocd=i;break;}
+    if(eocd<0){[fh closeFile];return nil;}
+    uint16_t count=b[eocd+10]|(b[eocd+11]<<8);
+    uint32_t cdSize=b[eocd+12]|(b[eocd+13]<<8)|(b[eocd+14]<<16)|((uint32_t)b[eocd+15]<<24);
+    uint32_t cdOff=b[eocd+16]|(b[eocd+17]<<8)|(b[eocd+18]<<16)|((uint32_t)b[eocd+19]<<24);
+    if(cdOff>=size||cdOff+cdSize>size){[fh closeFile];return nil;} // EOCD 校验，防注释里假签名
+    [fh seekToFileOffset:cdOff];
+    NSData *cd=[fh readDataToEndOfFile]; const uint8_t *c=cd.bytes;
+    NSDictionary *result=nil;
+    for(NSUInteger i=0,off=0;i<count&&off+46<=cd.length;i++){ // off 必须宽类型：中央目录常超64KB，uint16 会溢出解析错条目
+        if(!(c[off]==0x50&&c[off+1]==0x4B&&c[off+2]==0x01&&c[off+3]==0x02))break;
+        uint16_t method=c[off+10]|(c[off+11]<<8);
+        uint32_t compSize=c[off+20]|(c[off+21]<<8)|(c[off+22]<<16)|((uint32_t)c[off+23]<<24);
+        uint32_t rawSize=c[off+24]|(c[off+25]<<8)|(c[off+26]<<16)|((uint32_t)c[off+27]<<24);
+        uint16_t nameLen=c[off+28]|(c[off+29]<<8), extraLen=c[off+30]|(c[off+31]<<8), commentLen=c[off+32]|(c[off+33]<<8);
+        uint32_t localOff=c[off+42]|(c[off+43]<<8)|(c[off+44]<<16)|((uint32_t)c[off+45]<<24);
+        if(off+46+nameLen+extraLen+commentLen>cd.length)break;
+        NSString *name=[[NSString alloc] initWithBytes:c+off+46 length:nameLen encoding:NSUTF8StringEncoding];
+        if(!name){off+=46+nameLen+extraLen+commentLen;continue;}
+        NSArray *parts=[name componentsSeparatedByString:@"/"];
+        if(parts.count==3&&[parts[0] isEqualToString:@"Payload"]&&[parts[1] hasSuffix:@".app"]&&[parts[2] isEqualToString:@"Info.plist"]){
+            if(localOff+30>size)break;
+            [fh seekToFileOffset:localOff];
+            NSData *lh=[fh readDataOfLength:30]; const uint8_t *l=lh.bytes;
+            if(lh.length==30&&l[0]==0x50&&l[1]==0x4B&&(method==0||method==8)){
+                uint16_t ln=l[26]|(l[27]<<8), le=l[28]|(l[29]<<8);
+                unsigned long long dataOff=(unsigned long long)localOff+30+ln+le;
+                if(dataOff+compSize>size||compSize>32*1024*1024)break;
+                [fh seekToFileOffset:dataOff];
+                NSData *comp=[fh readDataOfLength:compSize];
+                NSData *raw=method==0?comp:InflateRaw(comp,rawSize);
+                if(raw)result=[NSPropertyListSerialization propertyListWithData:raw options:0 format:nil error:nil];
+            }
+            break;
+        }
+        off+=46+nameLen+extraLen+commentLen;
+    }
+    [fh closeFile];
+    return [result isKindOfClass:NSDictionary.class]?result:nil;
+}
+static void ConsiderUpdate(NSMutableDictionary *found,NSDictionary *ignored,NSDictionary *local,NSString *newVer,
+                           NSString *srcName,NSString *srcURL,NSString *dl,NSString *notes){
+    newVer=SafeString(newVer); dl=SafeString(dl); notes=SafeString(notes); srcName=SafeString(srcName); srcURL=SafeString(srcURL);
+    if(!newVer||CompareVersions(newVer,local[@"version"])!=NSOrderedDescending)return;
+    if([SafeString(ignored[local[@"bundleId"]]) isEqualToString:newVer])return;
+    LCUCUpdate *up=[LCUCUpdate new];
+    up.bundleId=local[@"bundleId"]; up.appName=local[@"name"]; up.localVersion=local[@"version"];
+    up.latestVersion=newVer; up.sourceName=srcName; up.sourceURL=srcURL; up.downloadURL=dl; up.notes=notes;
+    up.origin=1; // 本地 IPA/本地源
+    @synchronized(found){ LCUCUpdate *old=found[up.bundleId];
+        NSComparisonResult cmp=old?CompareVersions(newVer,old.latestVersion):NSOrderedDescending;
+        if(!old||cmp==NSOrderedDescending||(cmp==NSOrderedSame&&old.origin!=1))found[up.bundleId]=up; }
+}
+static void CheckLocalMode(NSArray *apps,NSDictionary *ignored,NSMutableDictionary *found){
+    NSMutableDictionary *byBid=[NSMutableDictionary dictionary];
+    for(NSDictionary *a in apps){byBid[a[@"bundleId"]]=a; byBid[a[@"cfBundleId"]]=a;}
+    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    if(!docs){Diag(@"本地检测：Documents 不可用");return;}
+    NSDirectoryEnumerator *en=[NSFileManager.defaultManager enumeratorAtPath:docs];
+    NSInteger ipaCount=0,jsonCount=0;
+    for(NSString *rel in en){
+        if([rel hasPrefix:@"Applications/"]||[rel hasPrefix:@"LCUCDownloads/"]){[en skipDescendants];continue;}
+        if([rel.pathExtension.lowercaseString isEqualToString:@"app"]){[en skipDescendants];continue;}
+        NSString *ext=rel.pathExtension.lowercaseString;
+        NSString *full=[docs stringByAppendingPathComponent:rel];
+        if([ext isEqualToString:@"ipa"]||[ext isEqualToString:@"tipa"]){
+            ipaCount++;
+            NSDictionary *info=IPAInfo(full);
+            NSString *bid=SafeString(info[@"CFBundleIdentifier"]);
+            NSString *shortVer=SafeString(info[@"CFBundleShortVersionString"]);
+            NSString *buildVer=SafeString(info[@"CFBundleVersion"]);
+            NSString *ver=shortVer?:buildVer;
+            NSDictionary *local=bid?byBid[bid]:nil;
+            Diag(@"本地IPA %@ %@ Info.plist版本 %@（build %@）%@",rel.lastPathComponent,bid?:@"(解析失败)",ver?:@"?",buildVer?:@"?",local?@" 已安装":@" 未安装");
+            // 文件名带版本号时与 Info.plist 对照：不一致多为 Release tag 与 App 版本号不同，以 Info.plist 为准
+            NSString *fn=rel.lastPathComponent.stringByDeletingPathExtension;
+            NSRegularExpression *re=[NSRegularExpression regularExpressionWithPattern:@"(\\d+\\.\\d+(?:\\.\\d+)*)$" options:0 error:nil];
+            NSTextCheckingResult *m=[re firstMatchInString:fn options:0 range:NSMakeRange(0,fn.length)];
+            if(m&&ver){
+                NSString *fnVer=[fn substringWithRange:[m rangeAtIndex:1]];
+                if(CompareVersions(fnVer,ver)!=NSOrderedSame)
+                    Diag(@"本地IPA %@ 文件名版本 %@ 与 Info.plist %@ 不一致，以 Info.plist 为准（多为 Release tag 与 App 版本号不同，非解析错误）",
+                        rel.lastPathComponent,fnVer,ver);
+            }
+            if(local&&ver)ConsiderUpdate(found,ignored,local,ver,@"本地 IPA",full,full,
+                [NSString stringWithFormat:@"本地文件 %@ 里有更新版本，点「更新」直接调用 LC 安装（覆盖/新建由 LC 提示）。",rel.lastPathComponent]);
+        }else if([ext isEqualToString:@"json"]){
+            NSData *data=[NSData dataWithContentsOfFile:full];
+            if(!data||data.length>5*1024*1024)continue;
+            NSDictionary *json=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            if(![json isKindOfClass:NSDictionary.class]||![json[@"apps"] isKindOfClass:NSArray.class])continue;
+            jsonCount++;
+            NSString *srcName=SafeString(json[@"name"])?:rel.lastPathComponent;
+            Diag(@"本地源文件「%@」%@ 含 %lu 个 app",srcName,rel,(unsigned long)[json[@"apps"] count]);
+            for(id app0 in SafeArray(json[@"apps"])){
+                if(![app0 isKindOfClass:NSDictionary.class])continue;
+                NSDictionary *app=app0;
+                NSString *abid=SafeString(app[@"bundleIdentifier"]);
+                NSDictionary *local=abid?byBid[abid]:nil;
+                if(!local)continue;
+                NSDictionary *latest=LatestVersionEntry(SafeArray(app[@"versions"]),app);
+                ConsiderUpdate(found,ignored,local,SafeString(latest[@"version"])?:SafeString(app[@"version"]),
+                    [@"本地源 " stringByAppendingString:srcName],full,SafeString(latest[@"downloadURL"])?:SafeString(app[@"downloadURL"]),
+                    SafeString(latest[@"localizedDescription"])?:SafeString(app[@"localizedDescription"]));
+            }
+        }
+    }
+    Diag(@"本地检测：IPA %ld 个，本地源 JSON %ld 个",(long)ipaCount,(long)jsonCount);
+}
+// ---------- 结果缓存 + 通知 ----------
+static void SaveCache(NSDictionary<NSString*,LCUCUpdate*> *updates){
+    NSMutableArray *arr=[NSMutableArray array];
+    for(LCUCUpdate *u in updates.allValues)
+        [arr addObject:@{@"bundleId":u.bundleId?:@"",@"appName":u.appName?:@"",@"localVersion":u.localVersion?:@"",
+            @"latestVersion":u.latestVersion?:@"",@"sourceName":u.sourceName?:@"",@"sourceURL":u.sourceURL?:@"",
+            @"downloadURL":u.downloadURL?:@"",@"notes":(u.notes.length>4000?[u.notes substringToIndex:4000]:(u.notes?:@"")),
+            @"crossValidated":@(u.crossValidated),@"origin":@(u.origin)}];
+    [UD() setObject:arr forKey:kCachedUpdates];
+}
+static void LoadCache(void){
+    NSMutableDictionary *m=[NSMutableDictionary dictionary];
+    id _cache=[UD() objectForKey:kCachedUpdates];
+    for(NSDictionary *d in [_cache isKindOfClass:NSArray.class]?_cache:@[]){
+        if(![d isKindOfClass:NSDictionary.class])continue;
+        LCUCUpdate *u=[LCUCUpdate new];
+        u.bundleId=SafeString(d[@"bundleId"]);u.appName=SafeString(d[@"appName"]);u.localVersion=SafeString(d[@"localVersion"]);
+        u.latestVersion=SafeString(d[@"latestVersion"]);u.sourceName=SafeString(d[@"sourceName"]);
+        u.sourceURL=[d[@"sourceURL"] isKindOfClass:NSString.class]&&[d[@"sourceURL"] length]?d[@"sourceURL"]:nil;
+        u.downloadURL=[d[@"downloadURL"] isKindOfClass:NSString.class]&&[d[@"downloadURL"] length]?d[@"downloadURL"]:nil;
+        u.notes=[d[@"notes"] isKindOfClass:NSString.class]?d[@"notes"]:@""; u.crossValidated=SafeBool(d[@"crossValidated"]);
+        u.origin=[d[@"origin"] isKindOfClass:NSNumber.class]?[d[@"origin"] integerValue]
+            :([SafeString(u.sourceName) hasPrefix:@"本地"]?1:0);
+        if(u.bundleId.length)m[u.bundleId]=u;
+    }
+    if(m.count){gUpdates=m;LCUC_LOG(@"loaded %lu cached updates",(unsigned long)m.count);}
+}
+static void NotifyNewUpdates(NSDictionary *old,NSDictionary *found,BOOL manual){
+    // 角标同步（LC 图标右上角数字）；无角标权限时系统自动忽略
+    dispatch_async(dispatch_get_main_queue(),^{
+        UIApplication.sharedApplication.applicationIconBadgeNumber=NotifyOn()?(NSInteger)found.count:0;});
+    if(!NotifyOn()){LCUC_LOG(@"notify off, skip notification");return;}
+    NSMutableArray *fresh=[NSMutableArray array];
+    for(NSString *bid in found){
+        LCUCUpdate *u=found[bid],*o=old[bid];
+        if(!o||![SafeString(o.latestVersion) isEqualToString:SafeString(u.latestVersion)])[fresh addObject:u];
+    }
+    // 新发现必发；手动检测只要有可更新也发（旧版只发新发现，前台手动检测又不弹横幅，
+    // 用户开了通知却什么都看不到）。自动检测已知更新不重复打扰。
+    if(!fresh.count&&!(manual&&found.count)){
+        LCUC_LOG(@"notify: no fresh updates (found=%lu manual=%d), skip",(unsigned long)found.count,manual);
+        return;
+    }
+    NSArray *list=fresh.count?fresh:found.allValues;
+    UNUserNotificationCenter *nc=UNUserNotificationCenter.currentNotificationCenter;
+    [nc requestAuthorizationWithOptions:UNAuthorizationOptionAlert|UNAuthorizationOptionBadge|UNAuthorizationOptionSound
+        completionHandler:^(BOOL ok,NSError *e){
+        LCUC_LOG(@"notify auth ok=%d err=%@",ok,e.localizedDescription?:@"-");
+        if(!ok){LCUC_LOG(@"notify permission denied/not granted; guide user in settings page");return;}
+        UNMutableNotificationContent *c=[UNMutableNotificationContent new];
+        c.title=@"LCUpdateChecker 有更新";
+        NSMutableArray *names=[NSMutableArray array];
+        for(LCUCUpdate *u in list)[names addObject:[NSString stringWithFormat:@"%@ %@→%@",u.appName,u.localVersion,u.latestVersion]];
+        c.body=[names componentsJoinedByString:@"\n"];
+        c.badge=@(found.count);
+        c.sound=UNNotificationSound.defaultSound;
+        // 唯一 identifier，避免同 ID 请求互相替换；前台时 iOS 不弹横幅，
+        // 通知会进通知中心，切后台/锁屏可见（设置页有测试通知可验证）
+        NSString *ident=[@"LCUC.update." stringByAppendingString:NSUUID.UUID.UUIDString];
+        [nc addNotificationRequest:[UNNotificationRequest requestWithIdentifier:ident content:c trigger:nil]
+            withCompletionHandler:^(NSError *err){
+                LCUC_LOG(@"notify scheduled id=%@ err=%@",ident,err.localizedDescription?:@"-");}];
+    }];
+}
+
+static BOOL gForceGitHubOnce=NO;
+static BOOL gChecking=NO, gPendingForce=NO;
+static void CheckUpdatesImpl(BOOL force,NSString *source,void(^done)(void)){
+    if(!Enabled()){Diag(@"检测未启用");SetProgress(@"未启用更新检测");if(done)done();return;}
+    NSTimeInterval last=[UD() doubleForKey:kLastCheck];
+    if(!force){
+        // 自动检测：间隔=0 表示手动，绝不自动跑（旧版条件写反，手动时反而每次回前台都检）
+        if(IntervalHours()<=0){LCUC_LOG(@"auto check skipped (%@): interval=manual",source);if(done)done();return;}
+        NSTimeInterval remain=IntervalHours()*3600-(NSDate.date.timeIntervalSince1970-last);
+        if(last>0&&remain>0){
+            LCUC_LOG(@"auto check skipped (%@): next in %.0f min",source,remain/60);
+            if(done)done();return;
+        }
+        [UD() setDouble:NSDate.date.timeIntervalSince1970 forKey:kLastAutoCheck];
+    }
+    [UD() setObject:source?:@"" forKey:kLastTrigger];
+    dispatch_async(dispatch_get_main_queue(),^{
+        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];});
+    gCheckStart=NSDate.date; ProgressReset(); SetProgress(@"扫描已安装 App…");
+    gDiagLines=[NSMutableArray array]; gSourceLatest=[NSMutableDictionary dictionary];
+    CheckSelfUpdate(nil); // 同时检查本体 GitHub Release（不阻塞主检测）
+    Diag(@"开始检测 %@ 触发:%@ 范围:%@",[NSDateFormatter localizedStringFromDate:NSDate.date dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterMediumStyle],
+         source,@[@"已安装的源地址",@"全网 GitHub",@"源+GitHub 双开"][MIN(Scope(),2)]);
+    NSArray *apps=InstalledApps();
+    NSDictionary *ignored=SafeDict([UD() objectForKey:kIgnored]);
+    dispatch_group_t group=dispatch_group_create();
+    NSMutableDictionary *found=[NSMutableDictionary dictionary];
+    if(Scope()==0||Scope()==2)CheckSourceMode(apps,ignored,found,group);
+    if(Scope()==1||Scope()==2||gForceGitHubOnce)CheckGitHubMode(apps,ignored,found,group,force);
+    gForceGitHubOnce=NO;
+    if(LocalCheckOn()){ProgressAddTotal(1,@"本地检测");CheckLocalMode(apps,ignored,found);ProgressStep(@"本地检测");}
+    NSDictionary *prev=gUpdates?:@{};
+    dispatch_group_notify(group,dispatch_get_main_queue(),^{
+        for(LCUCUpdate *up in found.allValues){
+            NSString *sv=gSourceLatest[up.bundleId];
+            if(sv&&CompareVersions(sv,up.latestVersion)==NSOrderedSame){
+                up.crossValidated=YES;
+                Diag(@"交叉验证 %@ 源内%@ 与最新%@ 一致，不标疑似误匹配",up.appName,sv,up.latestVersion);
+            }
+        }
+        gUpdates=found; gLastResult=NSDate.date;
+        SaveCache(found); NotifyNewUpdates(prev,found,[source isEqualToString:@"手动"]);
+        [UD() setDouble:NSDate.date.timeIntervalSince1970 forKey:kLastCheck];
+        // 结果汇总：可更新 / 待确认候选 / 耗时 / 错误数
+        NSDictionary *cdAll=SafeDict([UD() objectForKey:kCandidates]);
+        NSDictionary *bdAll=SafeDict([UD() objectForKey:kBindings]);
+        NSInteger pending=0;
+        for(NSString *bid in cdAll)
+            if(SafeArray(SafeDict(cdAll[bid])[@"items"]).count&&!SafeString(bdAll[bid]).length)pending++;
+        NSInteger errCount=0; BOOL rateLimited=NO;
+        @synchronized(NSNumber.class){
+            for(NSString *l in gDiagLines){
+                if([l containsString:@"搜索限额"]||[l containsString:@"跳过搜索"])rateLimited=YES;
+                else if([l containsString:@"失败"]||[l containsString:@"解析失败"]||[l containsString:@"⚠️"])errCount++;
+            }
+        }
+        NSTimeInterval dur=gCheckStart?[NSDate.date timeIntervalSinceDate:gCheckStart]:0;
+        NSString *summary=[NSString stringWithFormat:@"可更新 %lu · 待确认 %ld · %.1f秒%@%@",
+            (unsigned long)found.count,(long)pending,dur,
+            errCount?[NSString stringWithFormat:@" · %ld 项异常(看诊断)",(long)errCount]:@"",
+            rateLimited?@" · GitHub搜索限额(已节流缓存)":@""];
+        [UD() setObject:summary forKey:kLastSummary];
+        SetProgress([@"完成：" stringByAppendingString:summary]);
+        Diag(@"检测完成（%@）：%@",source,summary);
+        for(LCUCUpdate *up in found.allValues)Diag(@"  🔴 %@ %@→%@",up.appName,up.localVersion,up.latestVersion);
+        [UD() setObject:[gDiagLines componentsJoinedByString:@"\n"] forKey:kDiag];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCUpdatesChanged" object:nil];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];
+        if(done)done();
+    });
+}
+
+static void CheckUpdates(BOOL force,NSString *source,void(^done)(void)){
+    if(gSafeMode){LCUC_LOG(@"safe mode: skip check");SetProgress(@"安全模式：检测已禁用");if(done)done();return;}
+    if(gChecking){ if(force)gPendingForce=YES; LCUC_LOG(@"check already running, queued force=%d",force);
+        SetProgress(ProgressText()?:@"检测进行中…"); if(done)done(); return; }
+    gChecking=YES;
+    dispatch_async(dispatch_get_main_queue(),^{
+        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];});
+    @try{CheckUpdatesImpl(force,source,^{ gChecking=NO;
+        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];
+        if(done)done();
+        if(gPendingForce){gPendingForce=NO; CheckUpdates(YES,@"手动",nil);} });}
+    @catch(NSException *e){gChecking=NO;LCUC_LOG(@"CheckUpdates exception: %@",e);SetProgress(@"检测异常，看诊断");if(done)done();}
+}
+// ---------- 内嵌详情 + 直接下载安装（不跳 Web） ----------
+// 交给 LC 安装：下载到 Documents/LCUCDownloads 后 openURL livecontainer://install?url=file://…
+// 注意不能用 Documents/Inbox：那是系统投递目录，App 只能读/删、不能新建文件，
+// moveItem 进去必然失败（报错文案误导成「tmp 不存在或 Inbox 文件夹不存在」）。
+// LC 的 installFromUrl -> installIpaFile 会弹「覆盖已有 / 安装新的」。
+// openURL 失败时兜底发 LC 内部通知 InstallAppNotification（object=@{url:fileURL}）。
+static void HandToLCInstall(NSURL *fileURL){
+    if(!fileURL)return;
+    UIViewController *root=KeyWindow().rootViewController;
+    void (^go)(void)=^{
+        NSURLComponents *c=[NSURLComponents componentsWithString:@"livecontainer://install"];
+        c.queryItems=@[[NSURLQueryItem queryItemWithName:@"url" value:fileURL.absoluteString]];
+        LCUC_LOG(@"hand to LC install: %@",fileURL.path);
+        [UIApplication.sharedApplication openURL:c.URL options:@{} completionHandler:^(BOOL ok){
+            if(!ok){
+                LCUC_LOG(@"livecontainer://install openURL failed, fallback notification");
+                [NSNotificationCenter.defaultCenter postNotificationName:@"InstallAppNotification" object:@{@"url":fileURL}];
+            }
+        }];
+        // 15 分钟后清理插件下载件（LC 可能已删，删不存在的文件无害）
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,15*60*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+            if([NSFileManager.defaultManager fileExistsAtPath:fileURL.path])
+                [NSFileManager.defaultManager removeItemAtURL:fileURL error:nil];
+        });
+    };
+    if(root.presentedViewController)[root dismissViewControllerAnimated:YES completion:^{ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,400*NSEC_PER_MSEC),dispatch_get_main_queue(),go); }];
+    else go();
+}
+static NSString *DownloadPathForUpdate(LCUCUpdate *up){
+    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    NSString *inbox=[docs stringByAppendingPathComponent:@"LCUCDownloads"];
+    NSError *derr=nil;
+    if(![NSFileManager.defaultManager createDirectoryAtPath:inbox withIntermediateDirectories:YES attributes:nil error:&derr])
+        LCUC_LOG(@"create LCUCDownloads failed: %@",derr);
+    // 目录建不出来就退回临时目录，保证下载落盘不丢
+    BOOL isDir=NO;
+    if(![NSFileManager.defaultManager fileExistsAtPath:inbox isDirectory:&isDir]||!isDir)
+        inbox=NSTemporaryDirectory();
+    // 清理 1 天前的插件下载残留
+    for(NSString *f in [NSFileManager.defaultManager contentsOfDirectoryAtPath:inbox error:nil]?:@[]){
+        if(![f hasPrefix:@"LCUC-"])continue;
+        NSString *fp=[inbox stringByAppendingPathComponent:f];
+        NSDate *mod=[NSFileManager.defaultManager attributesOfItemAtPath:fp error:nil][NSFileModificationDate];
+        if(mod&&[NSDate.date timeIntervalSinceDate:mod]>86400)[NSFileManager.defaultManager removeItemAtPath:fp error:nil];
+    }
+    NSString *ext=up.downloadURL.pathExtension.lowercaseString;
+    if(![ext isEqualToString:@"ipa"]&&![ext isEqualToString:@"tipa"])ext=@"ipa";
+    NSString *safe=[up.appName stringByReplacingOccurrencesOfString:@"/" withString:@"-"]?:@"app";
+    return [inbox stringByAppendingPathComponent:[NSString stringWithFormat:@"LCUC-%@-%@.%@",safe,up.latestVersion?:@"new",ext]];
+}
+@interface LCUCDownloadVC : UIViewController <NSURLSessionDownloadDelegate>
+@property LCUCUpdate *update; @property NSInteger attempt;
+@property UILabel *statusLabel; @property UIProgressView *progress;
+@property NSURLSession *session; @property NSURLSessionDownloadTask *task; @property BOOL handled; @property BOOL cancelled;
+@end
+@implementation LCUCDownloadVC
+- (void)viewDidLoad{
+    [super viewDidLoad];
+    self.view.backgroundColor=UIColor.systemBackgroundColor;
+    self.title=[NSString stringWithFormat:@"更新 %@",self.update.appName];
+    self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"取消" style:UIBarButtonItemStylePlain target:self action:@selector(cancel)];
+    self.statusLabel=[[UILabel alloc] initWithFrame:CGRectMake(24,140,self.view.bounds.size.width-48,80)];
+    self.statusLabel.numberOfLines=0; self.statusLabel.textAlignment=NSTextAlignmentCenter;
+    self.statusLabel.autoresizingMask=UIViewAutoresizingFlexibleWidth;
+    [self.view addSubview:self.statusLabel];
+    self.progress=[[UIProgressView alloc] initWithFrame:CGRectMake(24,240,self.view.bounds.size.width-48,4)];
+    self.progress.autoresizingMask=UIViewAutoresizingFlexibleWidth;
+    [self.view addSubview:self.progress];
+    [self start];
+}
+- (void)cancel{ self.cancelled=YES; self.handled=YES; [self.task cancel]; [self.session invalidateAndCancel]; [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)start{
+    if(self.cancelled)return;
+    self.handled=NO;
+    self.attempt++;
+    NSString *dl=self.update.downloadURL;
+    if(!dl.length){[self fail:@"下载地址为空"];return;}
+    self.statusLabel.text=[NSString stringWithFormat:@"正在下载 %@ %@%@…",self.update.appName,self.update.latestVersion,
+        self.attempt>1?[NSString stringWithFormat:@"（第 %ld 次尝试）",(long)self.attempt]:@""];
+    self.progress.progress=0;
+    // 本地 IPA：直接复制到下载目录交 LC
+    if([dl hasPrefix:@"/"]||[dl hasPrefix:@"file://"]){
+        NSString *src=[dl hasPrefix:@"file://"]?[NSURL URLWithString:dl].path:dl;
+        NSString *dst=DownloadPathForUpdate(self.update);
+        NSError *e=nil;
+        if(src&&[src isEqualToString:dst]){ // 同路径不能先删（旧版先删 dst 再 copy，源文件被自己删掉）
+            [self finishWithFile:[NSURL fileURLWithPath:dst]]; return;
+        }
+        [NSFileManager.defaultManager removeItemAtPath:dst error:nil];
+        if(src&&[NSFileManager.defaultManager copyItemAtPath:src toPath:dst error:&e]){
+            [self finishWithFile:[NSURL fileURLWithPath:dst]];
+        }else [self fail:e.localizedDescription?:@"本地文件复制失败"];
+        return;
+    }
+    NSURL *url=[NSURL URLWithString:dl];
+    if(!url||![@[@"http",@"https"] containsObject:url.scheme.lowercaseString?:@""]){[self fail:@"下载地址无效"];return;}
+    NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:url];
+    [req setValue:@"LCUpdateChecker" forHTTPHeaderField:@"User-Agent"];
+    self.session=[NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.defaultSessionConfiguration delegate:self delegateQueue:NSOperationQueue.mainQueue];
+    self.task=[self.session downloadTaskWithRequest:req];
+    [self.task resume];
+}
+- (void)URLSession:(NSURLSession*)s downloadTask:(NSURLSessionDownloadTask*)t didWriteData:(int64_t)w totalBytesWritten:(int64_t)total totalBytesExpectedToWrite:(int64_t)exp{
+    if(exp>0){
+        self.progress.progress=(float)total/exp;
+        self.statusLabel.text=[NSString stringWithFormat:@"正在下载 %@ %@\n%.1f / %.1f MB（%d%%）",self.update.appName,self.update.latestVersion,
+            total/1048576.0,exp/1048576.0,(int)(100.0*total/exp)];
+    }else self.statusLabel.text=[NSString stringWithFormat:@"正在下载 %@ %@\n已下载 %.1f MB",self.update.appName,self.update.latestVersion,total/1048576.0];
+}
+- (void)URLSession:(NSURLSession*)s downloadTask:(NSURLSessionDownloadTask*)t didFinishDownloadingToURL:(NSURL*)loc{
+    // tmp 文件在回调返回后即被系统删除：必须在回调内同步落盘，第一件事就 move，
+    // 校验/报错都放到落盘之后，绝不能先做耗时或可能 return 的事。
+    self.handled=YES;
+    NSInteger code=[t.response isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)t.response).statusCode:0;
+    NSString *dst=DownloadPathForUpdate(self.update); // 内部确保目录存在（建不出退临时目录）
+    NSFileManager *fm=NSFileManager.defaultManager;
+    [fm removeItemAtPath:dst error:nil]; // 目标已存在先删
+    NSError *e=nil;
+    BOOL ok=[fm moveItemAtPath:loc.path toPath:dst error:&e];
+    if(!ok){ // move 失败 fallback copy（仍在回调内，tmp 还在）
+        LCUC_LOG(@"move download failed (%@), fallback copy",e);
+        [fm removeItemAtPath:dst error:nil];
+        NSError *ce=nil;
+        ok=[fm copyItemAtPath:loc.path toPath:dst error:&ce];
+        if(!ok)e=ce;
+    }
+    if(!ok){
+        LCUC_LOG(@"save download failed src=%@ dst=%@ err=%@",loc.path,dst,e);
+        [self fail:[NSString stringWithFormat:@"保存下载文件失败：%@",e.localizedDescription?:@"未知错误"]];
+        return;
+    }
+    if(code>=400){
+        [fm removeItemAtPath:dst error:nil];
+        [self fail:[NSString stringWithFormat:@"下载失败 HTTP %ld",(long)code]];
+        return;
+    }
+    // 校验 ZIP 头，防止下到网页/错误页（落盘后校验，失败删文件）
+    NSFileHandle *fh=[NSFileHandle fileHandleForReadingAtPath:dst];
+    NSData *head=[fh readDataOfLength:2]; [fh closeFile];
+    unsigned long long size=[[fm attributesOfItemAtPath:dst error:nil][NSFileSize] unsignedLongLongValue];
+    if(head.length<2||memcmp(head.bytes,"PK",2)!=0||size<10240){
+        [fm removeItemAtPath:dst error:nil];
+        [self fail:@"下载内容不是有效的 IPA（可能源已失效）"];
+        return;
+    }
+    LCUC_LOG(@"download saved %@ (%llu bytes)",dst,size);
+    [self finishWithFile:[NSURL fileURLWithPath:dst]];
+}
+- (void)URLSession:(NSURLSession*)s task:(NSURLSessionTask*)t didCompleteWithError:(NSError*)err{
+    if(self.handled)return; // didFinish 已处理（成功/失败/重试），防重复 fail 叠加重试
+    if(err&&err.code!=NSURLErrorCancelled){self.handled=YES;[self fail:err.localizedDescription];}
+}
+- (void)finishWithFile:(NSURL*)fileURL{
+    self.statusLabel.text=@"下载完成，正在交给 LiveContainer 安装…";
+    self.progress.progress=1;
+    [self.session finishTasksAndInvalidate];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{ HandToLCInstall(fileURL); });
+}
+- (void)fail:(NSString*)msg{
+    [self.session invalidateAndCancel];
+    if(self.attempt<3){ // 自动重试 2 次
+        self.statusLabel.text=[NSString stringWithFormat:@"%@\n正在自动重试…",msg];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{ if(!self.cancelled)[self start]; });
+        return;
+    }
+    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"下载失败" message:msg preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"重试" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ self.attempt=0; [self start]; }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a){
+        [self dismissViewControllerAnimated:YES completion:nil]; }]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+@end
+static void StartUpdateDownload(LCUCUpdate *up){
+    NSString *ext=up.downloadURL.pathExtension.lowercaseString;
+    if(up.downloadURL.length&&ext.length&&![@[@"ipa",@"tipa"] containsObject:ext]
+       &&![up.downloadURL hasPrefix:@"/"]&&![up.downloadURL hasPrefix:@"file://"]){
+        UIAlertController *ac=[UIAlertController alertControllerWithTitle:up.appName
+            message:[NSString stringWithFormat:@"这个更新的资产是 .%@ 压缩包/插件包，不是 IPA，LC 不能直接安装，请手动处理。",ext]
+            preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+        [TopVC() presentViewController:ac animated:YES completion:nil];
+        return;
+    }
+    if(!up.downloadURL.length){
+        UIAlertController *ac=[UIAlertController alertControllerWithTitle:up.appName
+            message:@"这个更新没有直接下载地址（源未提供 downloadURL / Release 无 IPA 资产），无法直接下载安装。"
+            preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+        [TopVC() presentViewController:ac animated:YES completion:nil];
+        return;
+    }
+    LCUCDownloadVC *vc=[LCUCDownloadVC new]; vc.update=up;
+    UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:vc];
+    nav.modalPresentationStyle=UIModalPresentationPageSheet;
+    [TopVC() presentViewController:nav animated:YES completion:nil];
+}
+@interface LCUCDetailVC : UIViewController
+@property LCUCUpdate *update;
+@end
+@implementation LCUCDetailVC
+- (void)viewDidLoad{
+    [super viewDidLoad];
+    self.view.backgroundColor=UIColor.systemBackgroundColor;
+    self.title=self.update.appName;
+    self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"关闭" style:UIBarButtonItemStylePlain target:self action:@selector(close)];
+    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"更新" style:UIBarButtonItemStyleDone target:self action:@selector(doUpdate)];
+    UILabel *head=[[UILabel alloc] initWithFrame:CGRectMake(20,100,self.view.bounds.size.width-40,60)];
+    head.numberOfLines=0; head.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleBottomMargin;
+    head.font=[UIFont systemFontOfSize:15];
+    head.text=[NSString stringWithFormat:@"当前 %@ → 新版本 %@\n来源：%@",self.update.localVersion,self.update.latestVersion,self.update.sourceName?:@""];
+    [self.view addSubview:head];
+    UITextView *tv=[[UITextView alloc] initWithFrame:CGRectMake(16,170,self.view.bounds.size.width-32,self.view.bounds.size.height-190)];
+    tv.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    tv.editable=NO; tv.font=[UIFont systemFontOfSize:15];
+    tv.text=self.update.notes.length?self.update.notes:@"（源 / Release 未提供更新说明）";
+    [self.view addSubview:tv];
+}
+- (void)close{ [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)doUpdate{ [self dismissViewControllerAnimated:YES completion:^{ StartUpdateDownload(self.update); }]; }
+@end
+static void ShowUpdateDetail(LCUCUpdate *up){
+    LCUCDetailVC *vc=[LCUCDetailVC new]; vc.update=up;
+    UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:vc];
+    nav.modalPresentationStyle=UIModalPresentationPageSheet;
+    [TopVC() presentViewController:nav animated:YES completion:nil];
+}
+
+// ---------- 红点 ----------
+static const void *kBadgeKey=&kBadgeKey, *kBadgeBidKey=&kBadgeBidKey, *kSliderRowKey=&kSliderRowKey;
+@interface LCUCBadgeHandler : NSObject
++ (instancetype)shared;
+- (void)showMenuForBid:(NSString*)bid;
+@end
+@implementation LCUCBadgeHandler
++ (instancetype)shared{static id s;static dispatch_once_t t;dispatch_once(&t,^{s=[self new];});return s;}
+- (void)showMenuForBid:(NSString*)bid{
+    if(!bid)return;
+    LCUCUpdate *up=gUpdates[bid]; if(!up)return;
+    NSString *warn=(VersionJumpSuspicious(up.localVersion,up.latestVersion)&&!up.crossValidated)?@"\n⚠️ 版本跨度异常，可能误匹配，请核对来源":(up.crossValidated?@"\n源与 GitHub 版本一致，已交叉验证":@"");
+    UIAlertController *ac=[UIAlertController alertControllerWithTitle:up.appName
+        message:[NSString stringWithFormat:@"%@ → %@\n来源：%@%@",up.localVersion,up.latestVersion,up.sourceName?:@"",warn]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"更新" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        StartUpdateDownload(up); // 插件内下载 -> 交 LC 安装（覆盖/新建由 LC 弹），不跳 Web
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"查看更新详情" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        ShowUpdateDetail(up); // 插件内展示 Release notes / 源说明，不跳浏览器
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"忽略此版本" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
+        NSMutableDictionary *ig=[SafeDict([UD() objectForKey:kIgnored]) mutableCopy];
+        ig[bid]=up.latestVersion; [UD() setObject:ig forKey:kIgnored];
+        [gUpdates removeObjectForKey:bid]; SaveCache(gUpdates);
+        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCUpdatesChanged" object:nil];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [TopVC() presentViewController:ac animated:YES completion:nil];
+}
+- (void)badgeTapped:(UITapGestureRecognizer*)gr{
+    [self showMenuForBid:objc_getAssociatedObject(gr.view,kBadgeBidKey)];
+}
+@end
+
+static NSHashTable *gBanners;
+static NSMutableSet *gBadgeDiagSeen;
+static void BadgeDiag(NSString *key,NSString *fmt,...){
+    if(!gBadgeDiagSeen)gBadgeDiagSeen=[NSMutableSet set];
+    if([gBadgeDiagSeen containsObject:key])return;
+    [gBadgeDiagSeen addObject:key];
+    va_list ap;va_start(ap,fmt);NSString *line=[[NSString alloc] initWithFormat:fmt arguments:ap];va_end(ap);
+    LCUC_LOG(@"badge %@",line);
+}
+static void AttachBadge(UIView *host,CGRect iconFrame,NSString *bid){
+    UIView *badge=objc_getAssociatedObject(host,kBadgeKey);
+    LCUCUpdate *up=bid?gUpdates[bid]:nil;
+    if(!up){badge.hidden=YES;return;}
+    BOOL pill=BadgeStyle()==1;
+    // iOS 更新角标：红色圆，约图标 1/3 大（图标~72pt -> 角标~24pt），白边，白色感叹号
+    CGFloat d=pill?26:MIN(28,MAX(22,iconFrame.size.width*0.34));
+    CGFloat bw=pill?60:d+12, bh=pill?26:d+12; // 容器比角标大一圈，点按热区够大
+    if(!badge||badge.tag!=(pill?2:1)||fabs(badge.bounds.size.width-bw)>1||fabs(badge.bounds.size.height-bh)>1){
+        [badge removeFromSuperview];
+        badge=[[UIView alloc] initWithFrame:CGRectMake(0,0,bw,bh)];
+        badge.tag=pill?2:1;
+        if(pill){
+            UILabel *lab=[[UILabel alloc] initWithFrame:CGRectMake(0,0,bw,bh)];
+            lab.tag=99; lab.font=[UIFont boldSystemFontOfSize:11]; lab.textColor=UIColor.whiteColor;
+            lab.textAlignment=NSTextAlignmentCenter; lab.backgroundColor=UIColor.systemRedColor;
+            lab.layer.cornerRadius=bh/2; lab.clipsToBounds=YES;
+            lab.layer.borderWidth=2; lab.layer.borderColor=UIColor.whiteColor.CGColor;
+            badge.layer.shadowColor=UIColor.blackColor.CGColor; badge.layer.shadowOpacity=0.25;
+            badge.layer.shadowRadius=2; badge.layer.shadowOffset=CGSizeMake(0,1);
+            badge.layer.shadowPath=[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0,0,bw,bh) cornerRadius:bh/2].CGPath;
+            [badge addSubview:lab];
+        }else{
+            UILabel *dot=[[UILabel alloc] initWithFrame:CGRectMake(6,6,d,d)];
+            dot.tag=99; dot.text=@"!"; dot.font=[UIFont boldSystemFontOfSize:d*0.62];
+            dot.textColor=UIColor.whiteColor; dot.textAlignment=NSTextAlignmentCenter;
+            dot.backgroundColor=UIColor.systemRedColor; dot.layer.cornerRadius=d/2; dot.clipsToBounds=YES;
+            dot.layer.borderWidth=2.5; dot.layer.borderColor=UIColor.whiteColor.CGColor;
+            badge.layer.shadowColor=UIColor.blackColor.CGColor; badge.layer.shadowOpacity=0.3;
+            badge.layer.shadowRadius=2.5; badge.layer.shadowOffset=CGSizeMake(0,1);
+            badge.layer.shadowPath=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(6,6,d,d)].CGPath;
+            [badge addSubview:dot];
+        }
+        [badge addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:LCUCBadgeHandler.shared action:@selector(badgeTapped:)]];
+        objc_setAssociatedObject(host,kBadgeKey,badge,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [host addSubview:badge];
+    }
+    if(badge.superview!=host)[host addSubview:badge]; // SwiftUI 重渲染可能摘掉标记，扫描时重新挂回
+    if(pill)((UILabel*)[badge viewWithTag:99]).text=[@"v" stringByAppendingString:up.latestVersion?:@""];
+    objc_setAssociatedObject(badge,kBadgeBidKey,bid,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // 角标位置（iOS 式）：容器 bw=d+12、红圆在容器内 (6,6,d,d)，
+    // 容器 frame 原点 = 图标右上角 - (bw,bh)/2，故红圆中心恰压图标右上角点。
+    // pill 右上角对齐略探出。
+    if(pill)badge.frame=CGRectMake(CGRectGetMaxX(iconFrame)-bw+8,CGRectGetMinY(iconFrame)-8,bw,bh);
+    else badge.frame=CGRectMake(CGRectGetMaxX(iconFrame)-bw/2,CGRectGetMinY(iconFrame)-bh/2,bw,bh);
+    badge.hidden=NO; badge.layer.zPosition=9999; badge.userInteractionEnabled=YES;
+    host.clipsToBounds=NO;
+    [host bringSubviewToFront:badge];
+    BadgeDiag([bid stringByAppendingString:@"-shown"],
+        @"%@ 已挂载 frame=%@ icon=%@ host=%@ clips=%d",bid,NSStringFromCGRect(badge.frame),NSStringFromCGRect(iconFrame),NSStringFromClass(host.class),host.clipsToBounds);
+}
+
+// 从 banner view 里找图标 + bundleId（KVC 兜底，不依赖 Swift 方法签名）
+static void RefreshBannerImpl(UIView *banner){
+    if(!gBanners)gBanners=[NSHashTable weakObjectsHashTable];
+    [gBanners addObject:banner];
+    NSString *bid=nil;
+    NSMutableArray<NSString*> *texts=[NSMutableArray array];
+    __block UIImageView *icon=nil; __block CGFloat bestArea=0;
+    // 迭代遍历（旧版自递归 block 未声明 __block，block 内捕获未初始化副本，
+    // 调用 walk(sub) 即跳空指针 -> 首进必闪退。禁止再用递归 block。）
+    NSMutableArray<UIView*> *stack=[NSMutableArray arrayWithObject:banner];
+    while(stack.count){
+        UIView *v=stack.lastObject; [stack removeLastObject];
+        for(UIView *sub in v.subviews){
+            if([sub isKindOfClass:UILabel.class]&&[(UILabel*)sub text].length)[texts addObject:[(UILabel*)sub text]];
+            if([sub isKindOfClass:UIImageView.class]){
+                CGRect f=[banner convertRect:sub.bounds fromView:sub];
+                CGFloat w=f.size.width,h=f.size.height;
+                if(w>=40&&w<=96&&h>=40&&h<=96&&fabs(w-h)<8&&f.origin.x<banner.bounds.size.width*0.4&&w*h>bestArea){
+                    bestArea=w*h; icon=(UIImageView*)sub;
+                }
+            }
+            if(sub.subviews.count)[stack addObject:sub];
+        }
+    }
+    for(NSString *t in texts){
+        NSRange r=[t rangeOfString:@" - " options:NSBackwardsSearch];
+        if(r.location!=NSNotFound){
+            NSString *cand=[[t substringFromIndex:r.location+3] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            if([cand containsString:@"."]&&![cand containsString:@" "]){bid=cand;break;}
+        }
+    }
+    NSString *key=bid;
+    if(bid&&!gUpdates[bid]){
+        // label 可能是 patch 后 cfBundleId；用已安装映射/前缀互含找回原始 bid
+        for(NSString *k in gUpdates)
+            if([bid hasPrefix:k]||[k hasPrefix:bid]||[bid containsString:k]||[k containsString:bid]){key=k;break;}
+    }
+    BadgeDiag([NSString stringWithFormat:@"banner-%@-%@",bid?:@"nil",key?:@"nil"],
+        @"banner=%@ frame=%@ texts=%@ 解析bid=%@ 匹配key=%@ 有更新=%d icon=%@",
+        NSStringFromClass(banner.class),NSStringFromCGRect(banner.frame),texts,bid?:@"(无)",key?:@"(无)",
+        key&&gUpdates[key]!=nil,icon?NSStringFromCGRect([banner convertRect:icon.bounds fromView:icon]):@"(未找到)");
+    if(icon)AttachBadge(banner,[banner convertRect:icon.bounds fromView:icon],key);
+    else if(key&&gUpdates[key])AttachBadge(banner,CGRectMake(16,16,72,72),key);
+}
+static BOOL gRefreshingBanner=NO;
+static void RefreshBanner(UIView *banner){
+    if(gSafeMode||!banner||gRefreshingBanner)return;
+    gRefreshingBanner=YES;
+    @try{RefreshBannerImpl(banner);} @catch(NSException *e){LCUC_LOG(@"RefreshBanner exception: %@",e);}
+    gRefreshingBanner=NO;
+}
+static void RefreshAllBanners(void){
+    for(UIView *b in [gBanners allObjects])RefreshBanner(b);
+    BadgeDiag(@"refresh-all",@"已刷新 %lu 个 banner，更新表 %lu 个",(unsigned long)gBanners.count,(unsigned long)gUpdates.count);
+}
+
+// 扫描窗口 view 树挂标记：不依赖 banner 类名/hook 是否生效。
+// 找「版本 - bundleId」标签 -> 向上找卡片祖先（宽>=窗口70%、高60-160）-> 卡内找图标 -> AttachBadge。
+static BOOL gScanning=NO;
+static NSString *BidFromLabelText(NSString *t){
+    NSRange r=[t rangeOfString:@" - " options:NSBackwardsSearch];
+    if(r.location==NSNotFound)return nil;
+    NSString *cand=[[t substringFromIndex:r.location+3] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    return ([cand containsString:@"."]&&![cand containsString:@" "]&&cand.length>3)?cand:nil;
+}
+static void ScanForBadges(void){
+    if(gSafeMode||gScanning||!gUpdates.count)return;
+    UIWindow *w=KeyWindow(); if(!w)return;
+    if(KeyWindow().rootViewController.presentedViewController)return; // 弹窗/设置/详情在前台时不扫后台列表，省电防误挂
+    gScanning=YES;
+    @try{
+        NSMutableArray<UIView*> *stack=[NSMutableArray arrayWithObject:w];
+        NSMutableSet<NSString*> *seenBid=[NSMutableSet set];
+        NSInteger labels=0,attached=0;
+        while(stack.count){
+            UIView *v=stack.lastObject; [stack removeLastObject];
+            for(UIView *sub in v.subviews)if(sub.subviews.count||[sub isKindOfClass:UILabel.class])[stack addObject:sub];
+            if(![v isKindOfClass:UILabel.class])continue;
+            NSString *bid=BidFromLabelText([(UILabel*)v text]?:@"");
+            if(!bid||[seenBid containsObject:bid])continue;
+            labels++;
+            NSString *key=gUpdates[bid]?bid:nil;
+            if(!key)for(NSString *k in gUpdates)
+                if([bid hasPrefix:k]||[k hasPrefix:bid]){key=k;break;}
+            if(!key)continue;
+            [seenBid addObject:bid];
+            // 向上找卡片祖先
+            UIView *card=v.superview; NSInteger depth=0;
+            while(card&&depth<10){
+                if(card.bounds.size.width>=w.bounds.size.width*0.7 &&
+                   card.bounds.size.height>=60&&card.bounds.size.height<=170)break;
+                card=card.superview; depth++;
+            }
+            if(!card)card=v.superview;
+            if(!card)continue;
+            // 卡内找图标（迭代）
+            UIImageView *icon=nil; CGFloat best=0;
+            NSMutableArray<UIView*> *st=[NSMutableArray arrayWithObject:card];
+            while(st.count){
+                UIView *x=st.lastObject;[st removeLastObject];
+                for(UIView *sub in x.subviews){
+                    if([sub isKindOfClass:UIImageView.class]){
+                        CGRect f=[card convertRect:sub.bounds fromView:sub];
+                        if(f.size.width>=40&&f.size.width<=96&&fabs(f.size.width-f.size.height)<8&&
+                           f.origin.x<card.bounds.size.width*0.4&&f.size.width*f.size.height>best){
+                            best=f.size.width*f.size.height;icon=(UIImageView*)sub;}
+                    }
+                    if(sub.subviews.count)[st addObject:sub];
+                }
+            }
+            AttachBadge(card,icon?[card convertRect:icon.bounds fromView:icon]:CGRectMake(16,16,72,72),key);
+            attached++;
+            BadgeDiag([key stringByAppendingString:@"-scan"],
+                @"scan %@ label=%@ card=%@ %@ icon=%@",key,[(UILabel*)v text],
+                NSStringFromClass(card.class),NSStringFromCGRect(card.frame),
+                icon?NSStringFromCGRect([card convertRect:icon.bounds fromView:icon]):@"(默认位)");
+        }
+        BadgeDiag(@"scan-summary",@"scan labels=%ld attached=%ld updates=%lu",
+            (long)labels,(long)attached,(unsigned long)gUpdates.count);
+    }@catch(NSException *e){LCUC_LOG(@"ScanForBadges exception: %@",e);}
+    gScanning=NO;
+}
+static void Swizzle(Class cls,SEL sel,IMP newImp,IMP *orig){
+    @try{
+        Method m=class_getInstanceMethod(cls,sel);
+        if(!cls||!m){LCUC_LOG(@"hook miss %@ %@",NSStringFromClass(cls),NSStringFromSelector(sel));return;}
+        // 关键修复：方法若是父类继承的，method_setImplementation 会改掉父类（UIView/UIResponder）
+        // 全局实现，导致所有 view 的 layoutSubviews 都进插件 -> 递归/闪退。
+        // 继承方法改用 class_addMethod 只给目标类加覆盖，orig 指向父类实现。
+        unsigned int cnt=0; Method *list=class_copyMethodList(cls,&cnt); BOOL direct=NO;
+        for(unsigned int i=0;i<cnt;i++) if(method_getName(list[i])==sel){direct=YES;break;}
+        if(list)free(list);
+        if(direct){
+            *orig=method_setImplementation(m,newImp);
+        }else{
+            *orig=method_getImplementation(m);
+            if(!class_addMethod(cls,sel,newImp,method_getTypeEncoding(m))){
+                LCUC_LOG(@"hook addMethod failed %@ %@",NSStringFromClass(cls),NSStringFromSelector(sel));
+                *orig=NULL; return;
+            }
+        }
+        LCUC_LOG(@"hooked %@ %@ direct=%d",NSStringFromClass(cls),NSStringFromSelector(sel),direct);
+    }@catch(NSException *e){LCUC_LOG(@"Swizzle exception %@ %@: %@",NSStringFromClass(cls),NSStringFromSelector(sel),e);}
+}
+static IMP origBannerLayout, origBannerMove;
+static void BannerLayout(id self,SEL _cmd){
+    if(origBannerLayout)((void(*)(id,SEL))origBannerLayout)(self,_cmd);
+    // 不在 layoutSubviews 同步改 view 层级（会触发重入布局/递归），异步刷新
+    __weak UIView *v=(UIView*)self;
+    dispatch_async(dispatch_get_main_queue(),^{RefreshBanner(v);});
+}
+static void BannerMove(id self,SEL _cmd){
+    if(origBannerMove)((void(*)(id,SEL))origBannerMove)(self,_cmd);
+    dispatch_async(dispatch_get_main_queue(),^{RefreshBanner((UIView*)self);});
+}
+
+
+static NSArray<LCUCUpdate*> *SortedUpdates(void){
+    return [gUpdates.allValues sortedArrayUsingComparator:^NSComparisonResult(LCUCUpdate *a,LCUCUpdate *b){
+        return [SafeStringOr(a.appName,@"") compare:SafeStringOr(b.appName,@"")];}];
+}
+// ---------- GitHub 绑定页（逐个确认，禁止自动/全部绑定） ----------
+@interface LCUCBindingVC : UITableViewController @end
+@implementation LCUCBindingVC
+- (void)viewDidLoad{ [super viewDidLoad]; self.title=@"GitHub 绑定"; }
+- (NSDictionary*)bindings{ return SafeDict([UD() objectForKey:kBindings]); }
+- (NSDictionary*)candidates{ return SafeDict([UD() objectForKey:kCandidates]); }
+- (NSArray*)bindingKeys{ return [self.bindings.allKeys sortedArrayUsingSelector:@selector(compare:)]; }
+- (NSArray*)candidateKeys{ return [self.candidates.allKeys sortedArrayUsingSelector:@selector(compare:)]; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView*)t{ return 3; }
+- (NSInteger)tableView:(UITableView*)t numberOfRowsInSection:(NSInteger)s{
+    if(s==0)return MAX((NSInteger)self.bindings.count,1);
+    if(s==1)return MAX((NSInteger)self.candidates.count,1);
+    return 4;
+}
+- (NSString*)tableView:(UITableView*)t titleForHeaderInSection:(NSInteger)s{
+    return @[@"已绑定（点按可解除）",@"待确认候选（点按逐个选仓库）",@"操作"][s];
+}
+- (UITableViewCell*)tableView:(UITableView*)t cellForRowAtIndexPath:(NSIndexPath*)ip{
+    UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"b"]?:[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"b"];
+    c.accessoryType=UITableViewCellAccessoryNone; c.detailTextLabel.text=nil;
+    c.textLabel.textColor=UIColor.labelColor; c.textLabel.font=[UIFont systemFontOfSize:15];
+    c.detailTextLabel.font=[UIFont systemFontOfSize:13]; c.detailTextLabel.textColor=UIColor.secondaryLabelColor;
+    if(ip.section==0){
+        if(!self.bindings.count){c.textLabel.text=@"（无绑定）";c.textLabel.textColor=UIColor.secondaryLabelColor;}
+        else{NSString *bid=self.bindingKeys[ip.row];
+            c.textLabel.text=SafeString(self.bindings[bid]); c.detailTextLabel.text=bid;
+            c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;}
+    }else if(ip.section==1){
+        if(!self.candidates.count){c.textLabel.text=@"（无候选，先切全网 GitHub 点立即检测）";c.textLabel.textColor=UIColor.secondaryLabelColor;}
+        else{NSString *bid=self.candidateKeys[ip.row]; NSDictionary *cand=SafeDict(self.candidates[bid]);
+            NSArray *items=[cand[@"items"] isKindOfClass:NSArray.class]?cand[@"items"]:@[];
+            c.textLabel.text=SafeString(cand[@"appName"])?:bid;
+            c.detailTextLabel.text=items.count?[NSString stringWithFormat:@"%lu 个合格候选（带可安装资产）",(unsigned long)items.count]:@"无合格候选，可手动绑定";
+            c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;}
+    }else{
+        c.textLabel.text=@[@"全部绑定最佳候选",@"手动绑定",@"清除全部绑定并重新匹配",@"清除候选缓存"][ip.row];
+        if(ip.row==2)c.textLabel.textColor=UIColor.systemRedColor;
+    }
+    return c;
+}
+- (void)confirmRepo:(NSString*)repo bid:(NSString*)bid appName:(NSString*)appName{
+    NSMutableDictionary *b=[self.bindings mutableCopy]; b[bid]=repo;
+    [UD() setObject:b forKey:kBindings];
+    NSMutableDictionary *cd=[self.candidates mutableCopy]; [cd removeObjectForKey:bid];
+    [UD() setObject:cd forKey:kCandidates];
+    [UD() synchronize];
+    [self.tableView reloadData];
+    gForceGitHubOnce=YES; CheckUpdates(YES,@"手动",nil);
+}
+- (void)tableView:(UITableView*)t didSelectRowAtIndexPath:(NSIndexPath*)ip{
+    [t deselectRowAtIndexPath:ip animated:YES];
+    if(ip.section==0&&self.bindings.count){
+        NSString *bid=self.bindingKeys[ip.row];
+        UIAlertController *ac=[UIAlertController alertControllerWithTitle:SafeString(self.bindings[bid])
+            message:bid preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"解除绑定" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
+            NSMutableDictionary *b=[self.bindings mutableCopy]; [b removeObjectForKey:bid];
+            [UD() setObject:b forKey:kBindings]; [self.tableView reloadData];}]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"打开 GitHub" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+            [UIApplication.sharedApplication openURL:[NSURL URLWithString:[@"https://github.com/" stringByAppendingString:SafeStringOr(self.bindings[bid],@"")]] options:@{} completionHandler:nil];}]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:ac animated:YES completion:nil];
+    }else if(ip.section==1&&self.candidates.count){
+        NSString *bid=self.candidateKeys[ip.row]; NSDictionary *cand=SafeDict(self.candidates[bid]);
+        NSArray *items=[cand[@"items"] isKindOfClass:NSArray.class]?cand[@"items"]:@[];
+        NSMutableString *msg=[NSMutableString stringWithFormat:@"本地版本 %@\n只列出 Release 带可安装资产（IPA/TIPA/ZIP/DEB）的 iOS 仓库，请核对描述再绑定。\n",SafeString(cand[@"localVersion"])?:@"?"];
+        UIAlertController *ac=[UIAlertController alertControllerWithTitle:SafeString(cand[@"appName"])?:bid message:msg preferredStyle:UIAlertControllerStyleAlert];
+        for(NSDictionary *it in items){
+            NSString *warn=(VersionJumpSuspicious(SafeString(cand[@"localVersion"]),SafeString(it[@"latestTag"]))&&CompareVersions(gSourceLatest[bid]?:@"",SafeString(it[@"latestTag"]))!=NSOrderedSame)?@" ⚠️版本跨度异常":@"";
+            NSString *title=[NSString stringWithFormat:@"%@ ★%@ %@%@\n%@",
+                SafeString(it[@"repo"]),it[@"stars"],SafeString(it[@"latestTag"]),warn,
+                SafeString(it[@"desc"]).length?SafeString(it[@"desc"]):@"（无描述）"];
+            [ac addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+                [self confirmRepo:SafeString(it[@"repo"]) bid:bid appName:SafeString(cand[@"appName"])];}]];
+        }
+        if(!items.count)[ac addAction:[UIAlertAction actionWithTitle:@"无合格候选，去手动绑定" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+            [self.navigationController.viewControllers.firstObject performSelector:@selector(manualBind)];}]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"都不对，忽略此 App" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
+            NSMutableDictionary *cd=[self.candidates mutableCopy];
+            cd[bid]=@{@"appName":SafeString(cand[@"appName"])?:bid,@"localVersion":SafeString(cand[@"localVersion"])?:@"",@"items":@[]};
+            [UD() setObject:cd forKey:kCandidates]; [self.tableView reloadData];}]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:ac animated:YES completion:nil];
+    }else if(ip.section==2){
+        if(ip.row==0){
+            NSMutableArray *lines=[NSMutableArray array]; NSInteger n=0;
+            for(NSString *bid in self.candidates){
+                NSArray *items=[self.candidates[bid][@"items"] isKindOfClass:NSArray.class]?self.candidates[bid][@"items"]:@[];
+                if(items.count){n++;[lines addObject:[NSString stringWithFormat:@"%@ → %@ ★%@ %@",SafeString(self.candidates[bid][@"appName"])?:bid,SafeString(items.firstObject[@"repo"]),items.firstObject[@"stars"],SafeString(items.firstObject[@"latestTag"])]];}
+            }
+            UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"全部绑定最佳候选？"
+                message:n?[NSString stringWithFormat:@"只绑定通过严格过滤（iOS+Release带可安装资产）的最佳候选 %ld 个：\n%@",(long)n,[lines componentsJoinedByString:@"\n"]]:@"没有合格候选，先点立即检测"
+                preferredStyle:UIAlertControllerStyleAlert];
+            if(n)[ac addAction:[UIAlertAction actionWithTitle:@"全部绑定" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+                NSMutableDictionary *b=[self.bindings mutableCopy];
+                NSMutableDictionary *cd=[self.candidates mutableCopy];
+                for(NSString *bid in [self.candidates allKeys]){
+                    NSArray *items=[self.candidates[bid][@"items"] isKindOfClass:NSArray.class]?self.candidates[bid][@"items"]:@[];
+                    NSString *bestRepo=SafeString(items.firstObject[@"repo"]); if(items.count&&bestRepo.length){b[bid]=bestRepo;[cd removeObjectForKey:bid];}
+                }
+                [UD() setObject:b forKey:kBindings];[UD() setObject:cd forKey:kCandidates];
+                [self.tableView reloadData];CheckUpdates(YES,@"手动",nil);}]];
+            [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:ac animated:YES completion:nil];
+        }
+        if(ip.row==1)[self.navigationController.viewControllers.firstObject performSelector:@selector(manualBind)];
+        if(ip.row==2){
+            UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"清除全部绑定？"
+                message:@"旧版可能误绑的仓库会全部清除，候选缓存一并清空，然后重新检测匹配。手动绑定的也会被清。" preferredStyle:UIAlertControllerStyleAlert];
+            [ac addAction:[UIAlertAction actionWithTitle:@"清除并重新匹配" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
+                [UD() removeObjectForKey:kBindings]; [UD() removeObjectForKey:kCandidates];
+                [UD() removeObjectForKey:kCachedUpdates]; gUpdates=[NSMutableDictionary dictionary];
+                [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCUpdatesChanged" object:nil];
+                [self.tableView reloadData]; CheckUpdates(YES,@"手动",^{ [self.tableView reloadData]; });}]];
+            [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:ac animated:YES completion:nil];
+        }
+        if(ip.row==3){[UD() removeObjectForKey:kCandidates];[self.tableView reloadData];}
+    }
+}
+@end
+
+// ---------- 设置页 ----------
+@interface LCUCSettingsVC : UITableViewController <UITextFieldDelegate>
+@property NSString *notifStatus;
+@end
+@implementation LCUCSettingsVC
+- (void)viewDidLoad{
+    [super viewDidLoad]; self.title=@"LCUpdateChecker";
+    self.tableView.rowHeight=48; // 紧凑行高，文字不再显得过大
+    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:@"LCUCUpdatesChanged" object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(progressChanged) name:@"LCUCProgressChanged" object:nil];
+}
+- (void)viewWillAppear:(BOOL)animated{ [super viewWillAppear:animated]; [self refreshNotifStatus]; [self reload]; }
+- (void)progressChanged{
+    // 只刷进度行+状态区，不整表刷新打断操作
+    @try{[self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:15 inSection:0]]
+        withRowAnimation:UITableViewRowAnimationNone];}@catch(NSException *e){}
+}
+- (void)refreshNotifStatus{
+    [UNUserNotificationCenter.currentNotificationCenter getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *st){
+        NSString *txt;
+        switch(st.authorizationStatus){
+            case UNAuthorizationStatusAuthorized: txt=@"权限已开启"; break;
+            case UNAuthorizationStatusDenied: txt=@"权限被拒，点此去开启"; break;
+            case UNAuthorizationStatusNotDetermined: txt=@"未申请，点此申请"; break;
+            case UNAuthorizationStatusProvisional: txt=@"临时授权"; break;
+            default: txt=@"未知"; break;
+        }
+        dispatch_async(dispatch_get_main_queue(),^{ self.notifStatus=txt;
+            @try{[self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:13 inSection:0]]
+                withRowAnimation:UITableViewRowAnimationNone];}@catch(NSException *e){} });
+    }];
+}
+- (void)guideNotifSettings{
+    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"通知权限未开启"
+        message:@"iOS 设置 → LiveContainer → 通知，打开「允许通知」。插件通知挂在 LiveContainer 名下，前台时不弹横幅，会进通知中心；切后台或锁屏可见。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"去设置" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        [UIApplication.sharedApplication openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];}]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+- (void)testNotification{
+    UNUserNotificationCenter *nc=UNUserNotificationCenter.currentNotificationCenter;
+    [nc getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *st){
+        if(st.authorizationStatus==UNAuthorizationStatusDenied){
+            dispatch_async(dispatch_get_main_queue(),^{ [self guideNotifSettings]; }); return;
+        }
+        [nc requestAuthorizationWithOptions:UNAuthorizationOptionAlert|UNAuthorizationOptionBadge|UNAuthorizationOptionSound
+            completionHandler:^(BOOL ok,NSError *e){
+            LCUC_LOG(@"test notify auth ok=%d err=%@",ok,e.localizedDescription?:@"-");
+            dispatch_async(dispatch_get_main_queue(),^{ [self refreshNotifStatus]; });
+            if(!ok){ dispatch_async(dispatch_get_main_queue(),^{ [self guideNotifSettings]; }); return; }
+            UNMutableNotificationContent *c=[UNMutableNotificationContent new];
+            c.title=@"LCUpdateChecker 测试通知";
+            c.body=[NSString stringWithFormat:@"通知通道正常。当前可更新 %lu 个。",(unsigned long)gUpdates.count];
+            c.badge=@(gUpdates.count);
+            c.sound=UNNotificationSound.defaultSound;
+            UNTimeIntervalNotificationTrigger *tr=[UNTimeIntervalNotificationTrigger triggerWithTimeInterval:3 repeats:NO];
+            [nc addNotificationRequest:[UNNotificationRequest requestWithIdentifier:@"LCUC.test" content:c trigger:tr]
+                withCompletionHandler:^(NSError *err){
+                    LCUC_LOG(@"test notify scheduled err=%@",err.localizedDescription?:@"-");}];
+            dispatch_async(dispatch_get_main_queue(),^{
+                UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"测试通知已安排"
+                    message:@"3 秒后发出。前台不弹横幅，请切到后台或锁屏看通知中心。"
+                    preferredStyle:UIAlertControllerStyleAlert];
+                [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                [self presentViewController:ac animated:YES completion:nil];
+            });
+        }];
+    }];
+}
+- (void)close{[self dismissViewControllerAnimated:YES completion:nil];}
+- (void)reload{[self.tableView reloadData];}
+- (NSInteger)numberOfSectionsInTableView:(UITableView*)t{return 3;}
+- (NSInteger)tableView:(UITableView*)t numberOfRowsInSection:(NSInteger)s{
+    return s==0?23:(s==1?MAX((NSInteger)gUpdates.count,1):4);
+}
+- (NSString*)tableView:(UITableView*)t titleForHeaderInSection:(NSInteger)s{
+    return @[@"设置",@"可更新",@"状态"][s];
+}
+- (NSString*)tableView:(UITableView*)t titleForFooterInSection:(NSInteger)s{
+    if(s!=0)return nil;
+    return @"悬浮按钮参数（触发方式选「悬浮按钮」后生效）：全身卡通形象可内置多选或自定义透明 PNG 地址；"
+           @"大小/靠边透明度/靠边延迟均为滑块连续调节，拖动实时显示数值并立即生效。"
+           @"卡通待机呼吸/眨眼/挥手/偶尔跳跃，检测中忙碌摆动；有更新黄色闪烁兴奋跳，本地更新红色闪烁。点「悬浮按钮说明」看详情。";
+}
+- (UITableViewCell*)tableView:(UITableView*)t cellForRowAtIndexPath:(NSIndexPath*)ip{
+    if(ip.section==0&&ip.row>=18&&ip.row<=20)return [self sliderCellForRow:ip.row table:t];
+    UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"c"]?:[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"c"];
+    c.accessoryView=nil; c.accessoryType=UITableViewCellAccessoryNone; c.detailTextLabel.text=nil;
+    c.textLabel.textColor=UIColor.labelColor; c.textLabel.font=[UIFont systemFontOfSize:15];
+    c.detailTextLabel.font=[UIFont systemFontOfSize:13]; c.detailTextLabel.textColor=UIColor.secondaryLabelColor;
+    c.selectionStyle=UITableViewCellSelectionStyleDefault;
+    if(ip.section==0){
+        NSArray *titles=@[@"启用更新检测",@"触发方式",@"触发指数",@"检测间隔",@"检测范围",@"本地检测（IPA/本地源）",@"GitHub Token",@"验证 Token / 额度",@"源管理",@"GitHub 绑定",@"忽略列表",@"红点样式",@"更新通知",@"测试通知",@"诊断信息",@"立即检测",@"悬浮按钮形象",@"自定义形象地址",@"悬浮按钮大小",@"靠边透明度",@"靠边隐藏延迟",@"悬浮按钮说明",@"检查本体更新"];
+        c.textLabel.text=titles[ip.row];
+        if(ip.row==0){UISwitch *sw=[UISwitch new];sw.on=Enabled();[sw addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
+        if(ip.row==1)c.detailTextLabel.text=@[@"多指点按",@"多指长按",@"摇一摇",@"悬浮按钮"][MIN(TriggerType(),3)];
+        if(ip.row==2)c.detailTextLabel.text=[NSString stringWithFormat:@"%ld 指",(long)TriggerFingers()];
+        if(ip.row==3)c.detailTextLabel.text=IntervalHours()==0?@"手动":[NSString stringWithFormat:@"%ld 小时",(long)IntervalHours()];
+        if(ip.row==4)c.detailTextLabel.text=@[@"已安装的源地址",@"全网 GitHub",@"源+GitHub 双开"][MIN(Scope(),2)];
+        if(ip.row==5){UISwitch *sw=[UISwitch new];sw.on=LocalCheckOn();[sw addTarget:self action:@selector(toggleLocal:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
+        if(ip.row==6)c.detailTextLabel.text=KeychainGet(@"github-token").length?@"已填写":@"未填写";
+        if(ip.row==7)c.detailTextLabel.text=SafeString([UD() objectForKey:kTokenInfo])?:@"未验证";
+        if(ip.row==8)c.detailTextLabel.text=[NSString stringWithFormat:@"额外%lu 停用%lu",(unsigned long)[SafeArray([UD() objectForKey:kExtraSources]) count],(unsigned long)[SafeArray([UD() objectForKey:kDisabledSources]) count]];
+        if(ip.row==9){NSDictionary *b=SafeDict([UD() objectForKey:kBindings]);NSDictionary *cd=SafeDict([UD() objectForKey:kCandidates]);
+            c.detailTextLabel.text=[NSString stringWithFormat:@"已绑定%lu 待确认%lu",(unsigned long)b.count,(unsigned long)cd.count];}
+        if(ip.row==10)c.detailTextLabel.text=[NSString stringWithFormat:@"%lu 个",(unsigned long)[SafeDict([UD() objectForKey:kIgnored]) count]];
+        if(ip.row==11)c.detailTextLabel.text=BadgeStyle()==1?@"新版本号":@"红点";
+        if(ip.row==12){UISwitch *sw=[UISwitch new];sw.on=NotifyOn();[sw addTarget:self action:@selector(toggleNotify:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
+        if(ip.row==13)c.detailTextLabel.text=self.notifStatus?:@"查询中…";
+        if(ip.row==16)c.detailTextLabel.text=FloatStyleName(FloatStyle());
+        if(ip.row==17){NSString *u=SafeString([UD() objectForKey:kFloatCustomURL]);
+            c.detailTextLabel.text=u.length?(FloatCustomImage()?@"已缓存":@"已填，未缓存"):@"未填写";}
+        if(ip.row==18)c.detailTextLabel.text=[NSString stringWithFormat:@"%ld",(long)FloatSize()];
+        if(ip.row==19)c.detailTextLabel.text=[NSString stringWithFormat:@"%ld%%",(long)lround(FloatDockAlpha()*100)];
+        if(ip.row==20)c.detailTextLabel.text=FloatDockDelay()<=0?@"永不靠边":[NSString stringWithFormat:@"%ld 秒",(long)FloatDockDelay()];
+        if(ip.row==15){c.textLabel.textColor=self.view.tintColor;
+            c.detailTextLabel.text=gChecking?(ProgressText()?:@"检测中…"):(ProgressText()?:@"");
+            c.detailTextLabel.font=[UIFont systemFontOfSize:11];}
+        if(ip.row==22){
+            if(SelfUpdateAvailable())c.detailTextLabel.text=[NSString stringWithFormat:@"%@ → %@",LCUC_VERSION,gSelfLatestVersion];
+            else if(gSelfChecked)c.detailTextLabel.text=@"已是最新";
+            else c.detailTextLabel.text=LCUC_VERSION;
+        }
+    }else if(ip.section==1){
+        if(!gUpdates.count){c.textLabel.text=@"暂无更新";c.textLabel.textColor=UIColor.secondaryLabelColor;}
+        else{LCUCUpdate *up=SortedUpdates()[ip.row];
+            c.textLabel.text=up.appName;
+            c.detailTextLabel.text=[NSString stringWithFormat:@"%@ → %@",up.localVersion,up.latestVersion];}
+    }else{
+        c.textLabel.font=[UIFont systemFontOfSize:12];c.textLabel.textColor=UIColor.secondaryLabelColor;
+        NSDateFormatter *df=[NSDateFormatter new]; df.dateFormat=@"MM-dd HH:mm";
+        NSTimeInterval lastAuto=[UD() doubleForKey:kLastAutoCheck];
+        NSTimeInterval lastAny=[UD() doubleForKey:kLastCheck];
+        if(ip.row==0){
+            NSString *sum=SafeString([UD() objectForKey:kLastSummary]);
+            c.textLabel.text=sum?[NSString stringWithFormat:@"上次结果：%@",sum]:@"上次结果：尚未检测";
+        }else if(ip.row==1){
+            c.textLabel.text=lastAuto>0?[NSString stringWithFormat:@"上次自动检测：%@（%@）",
+                [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:lastAuto]],
+                SafeString([UD() objectForKey:kLastTrigger])?:@""]:
+                @"上次自动检测：尚无（间隔未到/未触发）";
+        }else if(ip.row==2){
+            if(IntervalHours()<=0)c.textLabel.text=@"下次自动检测：手动模式，不自动检";
+            else if(lastAny<=0)c.textLabel.text=@"下次自动检测：启动/回前台时";
+            else{
+                NSTimeInterval next=lastAny+IntervalHours()*3600;
+                c.textLabel.text=next<=NSDate.date.timeIntervalSince1970
+                    ?@"下次自动检测：已到期，回前台即检"
+                    :[NSString stringWithFormat:@"下次自动检测：%@（间隔 %ld 小时）",
+                        [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:next]],(long)IntervalHours()];
+            }
+        }else c.textLabel.text=[NSString stringWithFormat:@"LCUpdateChecker %@",LCUC_VERSION];
+    }
+    return c;
+}
+- (NSString*)floatParamText:(NSInteger)row{
+    if(row==18)return [NSString stringWithFormat:@"%ld",(long)lround(FloatSize())];
+    if(row==19)return [NSString stringWithFormat:@"%ld%%",(long)lround(FloatDockAlpha()*100)];
+    return FloatDockDelay()<=0?@"永不":[NSString stringWithFormat:@"%.1f 秒",FloatDockDelay()];
+}
+- (UITableViewCell*)sliderCellForRow:(NSInteger)row table:(UITableView*)t{
+    UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"lcuc-slider"];
+    UISlider *sl; UILabel *val;
+    if(!c){
+        c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"lcuc-slider"];
+        c.selectionStyle=UITableViewCellSelectionStyleNone;
+        c.textLabel.font=[UIFont systemFontOfSize:15];
+        sl=[UISlider new]; sl.tag=78; sl.translatesAutoresizingMaskIntoConstraints=NO;
+        [sl addTarget:self action:@selector(floatSliderChanged:) forControlEvents:UIControlEventValueChanged];
+        [sl addTarget:self action:@selector(floatSliderEnded:) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
+        val=[UILabel new]; val.tag=77; val.font=[UIFont systemFontOfSize:13];
+        val.textColor=UIColor.secondaryLabelColor; val.textAlignment=NSTextAlignmentRight;
+        val.translatesAutoresizingMaskIntoConstraints=NO;
+        [c.contentView addSubview:sl]; [c.contentView addSubview:val];
+        [NSLayoutConstraint activateConstraints:@[
+            [sl.leadingAnchor constraintEqualToAnchor:c.contentView.leadingAnchor constant:128],
+            [sl.trailingAnchor constraintEqualToAnchor:val.leadingAnchor constant:-8],
+            [sl.centerYAnchor constraintEqualToAnchor:c.contentView.centerYAnchor],
+            [val.trailingAnchor constraintEqualToAnchor:c.contentView.trailingAnchor constant:-16],
+            [val.centerYAnchor constraintEqualToAnchor:c.contentView.centerYAnchor],
+            [val.widthAnchor constraintEqualToConstant:62]]];
+    }else{ sl=[c.contentView viewWithTag:78]; val=[c.contentView viewWithTag:77]; }
+    c.textLabel.text=@[@"悬浮按钮大小",@"靠边透明度",@"靠边隐藏延迟"][row-18];
+    sl.accessibilityLabel=c.textLabel.text;
+    if(row==18){sl.minimumValue=36;sl.maximumValue=84;sl.value=FloatSize();}
+    if(row==19){sl.minimumValue=10;sl.maximumValue=90;sl.value=FloatDockAlpha()*100;}
+    if(row==20){sl.minimumValue=0;sl.maximumValue=15;sl.value=FloatDockDelay();}
+    // 记住行号：用 associated object，避免 tag 与子视图 tag 冲突
+    objc_setAssociatedObject(sl,kSliderRowKey,@(row),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    val.text=[self floatParamText:row];
+    return c;
+}
+- (void)floatSliderChanged:(UISlider*)sl{
+    NSInteger row=[objc_getAssociatedObject(sl,kSliderRowKey) integerValue];
+    if(row==18)[UD() setDouble:lround(sl.value) forKey:kFloatSize];
+    else if(row==19)[UD() setDouble:lround(sl.value) forKey:kFloatAlpha];
+    else if(row==20){double d=lround(sl.value*2)/2.0; [UD() setDouble:d<0.25?0:d forKey:kFloatDockDelay];}
+    UIView *v=sl.superview; UILabel *val=[v viewWithTag:77];
+    val.text=[self floatParamText:row]; // 实时显示数值
+    [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatParamsChanged" object:nil
+        userInfo:@{@"redraw":@NO}]; // 立即生效（尺寸/透明度/延迟），拖动中不重绘形象
+}
+- (void)floatSliderEnded:(UISlider*)sl{
+    [UD() synchronize];
+    [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatParamsChanged" object:nil
+        userInfo:@{@"redraw":@YES}];
+}
+- (void)showDiag{
+    UIViewController *vc=[UIViewController new]; vc.title=@"诊断信息"; vc.view.backgroundColor=UIColor.systemBackgroundColor;
+    UITextView *tv=[[UITextView alloc] initWithFrame:vc.view.bounds];
+    tv.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    tv.editable=NO; tv.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
+    NSString *diag=SafeString([UD() objectForKey:kDiag]);
+    tv.text=diag.length?diag:@"尚无诊断记录，点「立即检测」后查看。";
+    [vc.view addSubview:tv];
+    vc.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"复制" style:UIBarButtonItemStylePlain target:self action:@selector(copyDiag)];
+    [self.navigationController pushViewController:vc animated:YES];
+}
+- (void)copyDiag{ UIPasteboard.generalPasteboard.string=SafeString([UD() objectForKey:kDiag])?:@""; }
+- (void)showBindings{ [self.navigationController pushViewController:[LCUCBindingVC new] animated:YES]; }
+- (void)manualBind{
+    NSArray *apps=InstalledApps();
+    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"选择 App" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    for(NSDictionary *app in apps)
+        [ac addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ (%@)",app[@"name"],app[@"version"]] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+            UIAlertController *in=[UIAlertController alertControllerWithTitle:app[@"name"] message:@"填 owner/repo 或 GitHub 仓库链接" preferredStyle:UIAlertControllerStyleAlert];
+            [in addTextFieldWithConfigurationHandler:^(UITextField *tf){tf.placeholder=@"owner/repo";}];
+            [in addAction:[UIAlertAction actionWithTitle:@"绑定并检测" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
+                NSString *repo=SanitizeRepo(in.textFields.firstObject.text);
+                if(repo.length){NSMutableDictionary *b=[SafeDict([UD() objectForKey:kBindings]) mutableCopy];
+                    b[app[@"bundleId"]]=repo; [UD() setObject:b forKey:kBindings];
+                    NSMutableDictionary *cd=[SafeDict([UD() objectForKey:kCandidates]) mutableCopy];
+                    [cd removeObjectForKey:app[@"bundleId"]]; [UD() setObject:cd forKey:kCandidates];
+                    gForceGitHubOnce=YES; CheckUpdates(YES,@"手动",^{ [self reload]; });
+                }else{
+                    UIAlertController *bad=[UIAlertController alertControllerWithTitle:@"仓库格式不对"
+                        message:@"请填 owner/repo 或 GitHub 仓库链接" preferredStyle:UIAlertControllerStyleAlert];
+                    [bad addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                    [self presentViewController:bad animated:YES completion:nil];
+                }}]];
+            [in addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:in animated:YES completion:nil];
+        }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    ac.popoverPresentationController.sourceView=self.view; ac.popoverPresentationController.sourceRect=CGRectMake(CGRectGetMidX(self.view.bounds),CGRectGetMidY(self.view.bounds),1,1); ac.popoverPresentationController.permittedArrowDirections=0;
+    [self presentViewController:ac animated:YES completion:nil];
+}
+- (void)toggle:(UISwitch*)sw{[UD() setBool:sw.on forKey:kEnabled];}
+- (void)toggleLocal:(UISwitch*)sw{[UD() setBool:sw.on forKey:kLocalCheck];}
+- (void)toggleNotify:(UISwitch*)sw{[UD() setBool:sw.on forKey:kNotify];
+    if(sw.on)[UNUserNotificationCenter.currentNotificationCenter
+        requestAuthorizationWithOptions:UNAuthorizationOptionAlert|UNAuthorizationOptionBadge|UNAuthorizationOptionSound
+        completionHandler:^(BOOL ok,NSError *e){
+            LCUC_LOG(@"toggle notify auth ok=%d err=%@",ok,e.localizedDescription?:@"-");
+            dispatch_async(dispatch_get_main_queue(),^{ [self refreshNotifStatus];
+                if(!ok)[self guideNotifSettings]; });
+        }];
+    else dispatch_async(dispatch_get_main_queue(),^{
+        UIApplication.sharedApplication.applicationIconBadgeNumber=0;});}
+- (void)pick:(NSString*)title opts:(NSArray*)opts vals:(NSArray*)vals key:(NSString*)key cell:(UITableViewCell*)cell{
+    UIAlertController *ac=[UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    for(NSUInteger i=0;i<opts.count;i++)
+        [ac addAction:[UIAlertAction actionWithTitle:opts[i] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+            [UD() setInteger:[vals[i] integerValue] forKey:key];
+            if([key isEqualToString:kTriggerType]||[key isEqualToString:kTriggerFingers]
+               ||[key isEqualToString:kFloatStyle]||[key isEqualToString:kFloatSize]
+               ||[key isEqualToString:kFloatAlpha]||[key isEqualToString:kFloatDockDelay])
+                [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
+            [self reload];
+            // 改间隔立即按新间隔判定一次：已到期就自动检，未到期日志记下次时间
+            if([key isEqualToString:kInterval])CheckUpdates(NO,@"间隔变更",^{ [self reload]; });
+            }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    ac.popoverPresentationController.sourceView=cell; ac.popoverPresentationController.sourceRect=cell.bounds; ac.popoverPresentationController.permittedArrowDirections=0;
+    [self presentViewController:ac animated:YES completion:nil];
+}
+- (void)validateToken{
+    NSString *token=KeychainGet(@"github-token");
+    [[NSURLSession.sharedSession dataTaskWithRequest:GitHubRequest(@"https://api.github.com/rate_limit") completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
+        NSString *info;
+        if(data&&!err){
+            NSDictionary *json=SafeDict([NSJSONSerialization JSONObjectWithData:data options:0 error:nil]);
+            NSDictionary *core=SafeDict(SafeDict(json[@"resources"])[@"core"]);
+            if(!core.count)core=nil;
+            NSInteger code=[resp isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)resp).statusCode:0;
+            if(core)info=[NSString stringWithFormat:@"%@ 剩%@/%@",
+                token.length?(code==200?@"有效":@"无效"):@"未填token",core[@"remaining"],core[@"limit"]];
+            else info=[NSString stringWithFormat:@"HTTP%ld",(long)code];
+        }else info=err.localizedDescription?:@"请求失败";
+        dispatch_async(dispatch_get_main_queue(),^{
+            [UD() setObject:info forKey:kTokenInfo]; [self reload];
+            UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"Token / 额度" message:info preferredStyle:UIAlertControllerStyleAlert];
+            [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:ac animated:YES completion:nil];
+        });
+    }] resume];
+}
+- (void)showSources{
+    NSArray *extra=SafeArray([UD() objectForKey:kExtraSources]);
+    NSArray *disabled=SafeArray([UD() objectForKey:kDisabledSources]);
+    id stored=[UD() objectForKey:@"LCAltStoreSourceURLs"];
+    NSMutableArray *lc=[NSMutableArray array];
+    if([stored isKindOfClass:NSArray.class])for(id u in stored)if([u isKindOfClass:NSString.class])[lc addObject:u];
+    NSMutableString *msg=[NSMutableString stringWithString:@"LC 已添加源:\n"];
+    if(!lc.count)[msg appendString:@"（无）\n"];
+    for(NSString *u in lc)[msg appendFormat:@"%@%@\n",[disabled containsObject:u]?@"[已停用] ":@"",u];
+    [msg appendString:@"\n插件额外源:\n"];
+    if(!extra.count)[msg appendString:@"（无）\n"];
+    for(NSString *u in extra)[msg appendFormat:@"%@%@\n",[disabled containsObject:u]?@"[已停用] ":@"",u];
+    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"源管理" message:msg preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"添加源地址" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){[self addSource];}]];
+    NSMutableArray *all=[[lc arrayByAddingObjectsFromArray:extra] mutableCopy];
+    if(all.count)[ac addAction:[UIAlertAction actionWithTitle:@"停用/恢复某个源" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        UIAlertController *pick=[UIAlertController alertControllerWithTitle:@"选择源" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+        for(NSString *u in all)
+            [pick addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ %@",[disabled containsObject:u]?@"恢复":@"停用",u] style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
+                NSMutableArray *d=[disabled mutableCopy];
+                if([d containsObject:u])[d removeObject:u];else[d addObject:u];
+                [UD() setObject:d forKey:kDisabledSources];[self reload];}]];
+        [pick addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        pick.popoverPresentationController.sourceView=self.view;pick.popoverPresentationController.sourceRect=CGRectMake(CGRectGetMidX(self.view.bounds),CGRectGetMidY(self.view.bounds),1,1);pick.popoverPresentationController.permittedArrowDirections=0;
+        [self presentViewController:pick animated:YES completion:nil];}]];
+    if(extra.count)[ac addAction:[UIAlertAction actionWithTitle:@"删除全部额外源" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
+        [UD() removeObjectForKey:kExtraSources];[self reload];}]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+- (void)addSource{
+    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"添加源地址"
+        message:@"AltStore/SideStore 源 JSON 地址" preferredStyle:UIAlertControllerStyleAlert];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf){tf.placeholder=@"https://…/source.json";tf.keyboardType=UIKeyboardTypeURL;}];
+    [ac addAction:[UIAlertAction actionWithTitle:@"添加并检测" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        NSString *u=[ac.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        NSURL *su=[NSURL URLWithString:u];
+        if(su&&[@[@"http",@"https"] containsObject:su.scheme.lowercaseString?:@""]){
+            NSMutableArray *arr=[SafeArray([UD() objectForKey:kExtraSources]) mutableCopy];
+            if(![arr containsObject:u])[arr addObject:u];
+            [UD() setObject:arr forKey:kExtraSources];
+            NSMutableArray *dis=[SafeArray([UD() objectForKey:kDisabledSources]) mutableCopy];
+            if([dis containsObject:u]){[dis removeObject:u];[UD() setObject:dis forKey:kDisabledSources];}
+            CheckUpdates(YES,@"手动",^{ [self reload]; });
+        }else{
+            UIAlertController *bad=[UIAlertController alertControllerWithTitle:@"源地址无效"
+                message:@"请填 http/https 源 JSON 地址" preferredStyle:UIAlertControllerStyleAlert];
+            [bad addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:bad animated:YES completion:nil];
+        }}]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+- (void)showIgnored{
+    NSDictionary *ig=SafeDict([UD() objectForKey:kIgnored]);
+    NSMutableString *msg=[NSMutableString string];
+    if(!ig.count)[msg appendString:@"（无忽略项）"];
+    for(NSString *bid in ig)[msg appendFormat:@"%@ 忽略 v%@\n",bid,ig[bid]];
+    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"忽略列表" message:msg preferredStyle:UIAlertControllerStyleAlert];
+    if(ig.count)[ac addAction:[UIAlertAction actionWithTitle:@"全部恢复提醒" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
+        [UD() removeObjectForKey:kIgnored];CheckUpdates(YES,@"手动",^{ [self reload]; });}]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+- (void)showFloatHelp{
+    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"悬浮按钮说明"
+        message:@"先把「触发方式」选为「悬浮按钮」，以下参数才生效，改完立即生效不用重启：\n\n"
+        @"• 悬浮按钮形象：内置哆啦A梦（默认）/熊猫/橘猫/机器人/小黄鸭，或选「自定义图片」\n"
+        @"• 自定义形象地址：填 https 图片直链（png/jpg，≤5MB），保存后自动下载缓存到本机；选自定义形象时显示它，下载失败回退哆啦A梦\n"
+        @"• 悬浮按钮大小：滑块 36–84 连续调节，默认 56\n"
+        @"• 靠边透明度：滑块 10%–90%，靠边虚化后的不透明度，默认 35%\n"
+        @"• 靠边隐藏延迟：滑块 0–15 秒（0.5 秒步进，0=永不靠边），默认 3 秒\n\n"
+        @"形象是全身卡通、透明底无背景圆，会呼吸浮动、挥手、眨眼；拖拽放大倾斜，松手吸边，"
+        @"靠边只留 20%，每 4–6 秒探头看一眼再缩回，点按或拖出恢复，再点打开设置。"
+        @"检测中卡通摆动；有更新黄色闪烁跳动，本地 IPA/本地源更新红色闪烁（无数字角标）。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+- (void)presentSelfUpdateAlert{
+    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"LCUpdateChecker 有新版本"
+        message:[NSString stringWithFormat:@"当前 %@ → 最新 %@\n\n下载新 dylib 后，替换 LiveContainer Tweaks 文件夹里的 LCUpdateChecker.dylib，并重新启动 LiveContainer 生效。",LCUC_VERSION,gSelfLatestVersion]
+        preferredStyle:UIAlertControllerStyleAlert];
+    if(gSelfDownloadURL.length)[ac addAction:[UIAlertAction actionWithTitle:@"下载新 dylib" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        DownloadSelfUpdate();}]];
+    else if(gSelfReleaseURL.length)[ac addAction:[UIAlertAction actionWithTitle:@"打开 Release" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        [UIApplication.sharedApplication openURL:[NSURL URLWithString:gSelfReleaseURL] options:@{} completionHandler:nil];}]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"查看更新说明" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        UIAlertController *d=[UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"v%@ 更新说明",gSelfLatestVersion]
+            message:gSelfNotes.length?gSelfNotes:@"（Release 未提供更新说明）" preferredStyle:UIAlertControllerStyleAlert];
+        [d addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:d animated:YES completion:nil];}]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"重新检查" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        CheckSelfUpdate(^{ [self reload]; });}]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+- (void)showSelfUpdate{
+    if(gSelfChecking){
+        UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"正在检查本体更新…"
+            message:@"正在请求 GitHub Release，请稍候。" preferredStyle:UIAlertControllerStyleAlert];
+        [self presentViewController:ac animated:YES completion:nil];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            [ac dismissViewControllerAnimated:YES completion:nil];});
+        return;
+    }
+    if(SelfUpdateAvailable()){ [self presentSelfUpdateAlert]; return; }
+    CheckSelfUpdate(^{
+        [self reload];
+        if(SelfUpdateAvailable())[self presentSelfUpdateAlert];
+        else{
+            UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"本体已是最新"
+                message:[NSString stringWithFormat:@"当前版本 %@，没有检测到更新的 GitHub Release。",LCUC_VERSION]
+                preferredStyle:UIAlertControllerStyleAlert];
+            [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:ac animated:YES completion:nil];
+        }
+    });
+}
+- (void)editFloatCustomURL{
+    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"自定义形象地址"
+        message:@"填 https 图片直链（透明 PNG 最佳，≤5MB）。保存后自动下载缓存，并切换为自定义形象；透明底直接显示，无背景圆。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf){
+        tf.placeholder=@"https://…/avatar.png"; tf.keyboardType=UIKeyboardTypeURL;
+        tf.autocapitalizationType=UITextAutocapitalizationTypeNone;
+        tf.text=SafeString([UD() objectForKey:kFloatCustomURL]);}];
+    [ac addAction:[UIAlertAction actionWithTitle:@"保存并下载" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        NSString *u=[ac.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if(!u.length){ // 空地址=清除自定义，恢复默认形象，不再切到自定义后下载失败
+            [UD() removeObjectForKey:kFloatCustomURL];
+            NSString *path=FloatCustomCachePath();
+            if(path)[NSFileManager.defaultManager removeItemAtPath:path error:nil];
+            if(FloatStyle()==5)[UD() setInteger:0 forKey:kFloatStyle];
+            [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
+            [self reload]; return;
+        }
+        [UD() setObject:u forKey:kFloatCustomURL];
+        [UD() setInteger:5 forKey:kFloatStyle];
+        [self reload];
+        DownloadFloatCustomImage(u,^(BOOL ok,NSString *msg){
+            [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
+            [self reload];
+            UIAlertController *r=[UIAlertController alertControllerWithTitle:ok?@"已生效":@"下载失败"
+                message:msg preferredStyle:UIAlertControllerStyleAlert];
+            [r addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:r animated:YES completion:nil];
+        });
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"清除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
+        [UD() removeObjectForKey:kFloatCustomURL];
+        NSString *path=FloatCustomCachePath();
+        if(path)[NSFileManager.defaultManager removeItemAtPath:path error:nil];
+        if(FloatStyle()==5)[UD() setInteger:0 forKey:kFloatStyle];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
+        [self reload];}]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+- (void)tableView:(UITableView*)t didSelectRowAtIndexPath:(NSIndexPath*)ip{
+    [t deselectRowAtIndexPath:ip animated:YES];
+    if(ip.section==1&&gUpdates.count){
+        LCUCUpdate *up=SortedUpdates()[ip.row];
+        [LCUCBadgeHandler.shared showMenuForBid:up.bundleId];
+        return;
+    }
+    if(ip.section!=0)return;
+    UITableViewCell *cell=[t cellForRowAtIndexPath:ip];
+    if(ip.row==1)[self pick:@"触发方式" opts:@[@"多指点按",@"长按（指数见下一项）",@"摇一摇",@"悬浮按钮"] vals:@[@0,@1,@2,@3] key:kTriggerType cell:cell];
+    if(ip.row==2)[self pick:@"触发指数" opts:@[@"2 指",@"3 指（默认）",@"4 指",@"5 指"] vals:@[@2,@3,@4,@5] key:kTriggerFingers cell:cell];
+    if(ip.row==3)[self pick:@"检测间隔" opts:@[@"1 小时",@"3 小时",@"6 小时",@"12 小时",@"24 小时",@"手动"] vals:@[@1,@3,@6,@12,@24,@0] key:kInterval cell:cell];
+    if(ip.row==4)[self pick:@"检测范围" opts:@[@"已安装的源地址",@"全网 GitHub",@"源+GitHub 双开"] vals:@[@0,@1,@2] key:kScope cell:cell];
+    if(ip.row==6){
+        UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"GitHub Token"
+            message:@"填你自己的 token 提高 API 额度（5000次/小时），只存本机钥匙串。获取：github.com/settings/tokens"
+            preferredStyle:UIAlertControllerStyleAlert];
+        [ac addTextFieldWithConfigurationHandler:^(UITextField *tf){
+            tf.placeholder=@"ghp_… / github_pat_…"; tf.secureTextEntry=YES;
+            tf.text=KeychainGet(@"github-token");}];
+        [ac addAction:[UIAlertAction actionWithTitle:@"保存并验证" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+            KeychainSet(@"github-token",[ac.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]);
+            [self reload];[self validateToken];}]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"清除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
+            KeychainSet(@"github-token",nil);[UD() removeObjectForKey:kTokenInfo];[self reload];}]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:ac animated:YES completion:nil];
+    }
+    if(ip.row==7)[self validateToken];
+    if(ip.row==8)[self showSources];
+    if(ip.row==9)[self showBindings];
+    if(ip.row==10)[self showIgnored];
+    if(ip.row==11)[self pick:@"红点样式" opts:@[@"红点",@"新版本号"] vals:@[@0,@1] key:kBadgeStyle cell:cell];
+    if(ip.row==13)[self testNotification];
+    if(ip.row==14)[self showDiag];
+    if(ip.row==15)CheckUpdates(YES,@"手动",^{ [self reload]; });
+    if(ip.row==16)[self pick:@"悬浮按钮形象" opts:@[@"哆啦A梦（默认）",@"熊猫",@"橘猫",@"机器人",@"小黄鸭",@"自定义图片"] vals:@[@0,@1,@2,@3,@4,@5] key:kFloatStyle cell:cell];
+    if(ip.row==17)[self editFloatCustomURL];
+    // 18/19/20 为滑块行，拖动即生效，不弹选择器
+    if(ip.row==21)[self showFloatHelp];
+    if(ip.row==22)[self showSelfUpdate];
+}
+@end
+
+// ---------- 悬浮按钮形象（全身卡通，程序绘制多帧动画，不打包官方素材） ----------
+static NSString *FloatCustomCachePath(void){
+    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    return docs?[docs stringByAppendingPathComponent:@"LCUCFloatAvatar.img"]:nil;
+}
+static UIImage *gFloatCustomCache; static NSString *gFloatCustomCacheKey;
+static UIImage *DownscaledImage(NSData *d,CGFloat maxPx){
+    if(!d.length)return nil;
+    CGImageSourceRef src=CGImageSourceCreateWithData((__bridge CFDataRef)d,NULL);
+    if(!src)return nil;
+    NSDictionary *opts=@{(id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+        (id)kCGImageSourceThumbnailMaxPixelSize:@(maxPx),
+        (id)kCGImageSourceCreateThumbnailWithTransform:@YES};
+    CGImageRef cg=CGImageSourceCreateThumbnailAtIndex(src,0,(__bridge CFDictionaryRef)opts);
+    CFRelease(src);
+    if(!cg)return nil;
+    UIImage *img=[UIImage imageWithCGImage:cg]; CGImageRelease(cg);
+    return img;
+}
+static UIImage *FloatCustomImage(void){
+    NSString *path=FloatCustomCachePath(); if(!path)return nil;
+    NSDictionary *attrs=[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+    if(!attrs){gFloatCustomCache=nil;gFloatCustomCacheKey=nil;return nil;}
+    NSString *key=[NSString stringWithFormat:@"%@-%@",attrs[NSFileModificationDate],attrs[NSFileSize]];
+    if(gFloatCustomCache&&[key isEqualToString:gFloatCustomCacheKey])return gFloatCustomCache;
+    NSData *d=[NSData dataWithContentsOfFile:path]; if(!d.length)return nil;
+    gFloatCustomCache=DownscaledImage(d,336); // 降采样到显示所需尺寸，省内存
+    gFloatCustomCacheKey=gFloatCustomCache?key:nil;
+    return gFloatCustomCache;
+}
+static void DownloadFloatCustomImage(NSString *urlStr,void(^done)(BOOL ok,NSString *msg)){
+    NSURL *url=[NSURL URLWithString:SafeStringOr(urlStr,@"")];
+    if(!url||![@[@"http",@"https"] containsObject:url.scheme.lowercaseString?:@""]){
+        if(done)done(NO,@"地址无效，请填 http/https 图片直链"); return;
+    }
+    NSURLSessionConfiguration *cfg=[NSURLSessionConfiguration ephemeralSessionConfiguration];
+    cfg.timeoutIntervalForRequest=15;
+    NSURLSession *ses=[NSURLSession sessionWithConfiguration:cfg];
+    [[ses dataTaskWithURL:url completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
+        BOOL ok=NO; NSString *msg=nil;
+        @try{
+            NSInteger code=[resp isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)resp).statusCode:0;
+            if(err)msg=err.localizedDescription;
+            else if(code>=400)msg=[NSString stringWithFormat:@"HTTP %ld",(long)code];
+            else if(data.length>5*1024*1024)msg=@"图片超过 5MB，请换小一点的";
+            else if(!data.length||!DownscaledImage(data,64))msg=@"下载内容不是图片，请填图片直链（透明 PNG 最佳）";
+            else{
+                NSString *path=FloatCustomCachePath();
+                ok=path&&[data writeToFile:path atomically:YES];
+                msg=ok?@"自定义形象已下载并缓存":@"缓存写入失败";
+            }
+        }@catch(NSException *e){msg=e.reason?:@"下载异常";}
+        LCUC_LOG(@"float custom image ok=%d %@",ok,msg?:@"-");
+        if(done)dispatch_async(dispatch_get_main_queue(),^{done(ok,msg);});
+        [ses finishTasksAndInvalidate];
+    }] resume];
+}
+static void FillEllipse(CGRect r,UIColor *c){[c setFill];[[UIBezierPath bezierPathWithOvalInRect:r] fill];}
+static void StrokeLine(CGPoint a,CGPoint b,UIColor *c,CGFloat w){
+    UIBezierPath *p=[UIBezierPath bezierPath];[p moveToPoint:a];[p addLineToPoint:b];
+    p.lineWidth=w;p.lineCapStyle=kCGLineCapRound;[c setStroke];[p stroke];
+}
+static void FillRR(CGRect r,CGFloat rad,UIColor *c){[c setFill];[[UIBezierPath bezierPathWithRoundedRect:r cornerRadius:rad] fill];}
+static void StrokeEllipse(CGRect r,UIColor *c,CGFloat w){UIBezierPath *p=[UIBezierPath bezierPathWithOvalInRect:r];p.lineWidth=w;[c setStroke];[p stroke];}
+static void FillCircle(CGPoint c,CGFloat r,UIColor *col){FillEllipse(CGRectMake(c.x-r,c.y-r,r*2,r*2),col);}
+static void Limb(CGPoint a,CGPoint b,UIColor *c,CGFloat w){StrokeLine(a,b,c,w);}
+// 全身卡通（透明底，无背景圆，只显示卡通本身）；variant:0常态 1挥手 2眨眼 3挥手回摆
+static UIImage *FloatAvatarFrame(NSInteger style,CGFloat size,NSInteger variant){
+    if(style==5){UIImage *custom=FloatCustomImage(); if(custom)return custom; style=0;}
+    CGFloat S=MAX(size,44);
+    UIGraphicsImageRendererFormat *fmt=[UIGraphicsImageRendererFormat defaultFormat];
+    fmt.opaque=NO; // 透明底 PNG 效果
+    UIGraphicsImageRenderer *r=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(S,S) format:fmt];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx){
+        UIColor *ink=[UIColor colorWithRed:0.13 green:0.15 blue:0.2 alpha:1];
+        UIColor *line=[ink colorWithAlphaComponent:0.35];
+        BOOL blink=(variant==2);
+        CGFloat wave=(variant==1||variant==4)?1.0:((variant==3)?0.55:0.0); // 右手抬起程度
+        CGFloat waveL=(variant==4)?1.0:0.0; // variant4 双手举高（兴奋/跳跃）
+        // 右手终点：常态垂下 -> 挥手举高
+        CGPoint rHand=CGPointMake(S*(0.84+0.05*wave),S*(0.72-0.34*wave));
+        CGPoint lHand=CGPointMake(S*(0.15-0.04*waveL),S*(0.72-0.34*waveL));
+        if(style==0){ // 哆啦A梦全身
+            UIColor *blue=[UIColor colorWithRed:0.05 green:0.55 blue:0.95 alpha:1];
+            FillCircle(CGPointMake(S*0.76,S*0.80),S*0.045,UIColor.systemRedColor); // 尾巴球
+            Limb(CGPointMake(S*0.30,S*0.58),lHand,blue,S*0.10);
+            Limb(CGPointMake(S*0.70,S*0.58),rHand,blue,S*0.10);
+            FillEllipse(CGRectMake(S*0.25,S*0.46,S*0.50,S*0.46),blue); // 身体
+            StrokeEllipse(CGRectMake(S*0.25,S*0.46,S*0.50,S*0.46),line,S*0.012);
+            FillEllipse(CGRectMake(S*0.34,S*0.54,S*0.32,S*0.32),UIColor.whiteColor); // 白肚皮
+            UIBezierPath *pocket=[UIBezierPath bezierPathWithArcCenter:CGPointMake(S*0.50,S*0.70)
+                radius:S*0.105 startAngle:0 endAngle:M_PI clockwise:YES];
+            pocket.lineWidth=S*0.016;[ink setStroke];[pocket stroke]; // 口袋
+            FillEllipse(CGRectMake(S*0.26,S*0.885,S*0.21,S*0.085),UIColor.whiteColor); // 脚
+            FillEllipse(CGRectMake(S*0.53,S*0.885,S*0.21,S*0.085),UIColor.whiteColor);
+            StrokeEllipse(CGRectMake(S*0.26,S*0.885,S*0.21,S*0.085),line,S*0.012);
+            StrokeEllipse(CGRectMake(S*0.53,S*0.885,S*0.21,S*0.085),line,S*0.012);
+            FillCircle(lHand,S*0.058,UIColor.whiteColor); FillCircle(rHand,S*0.058,UIColor.whiteColor);
+            FillEllipse(CGRectMake(S*0.21,S*0.02,S*0.58,S*0.56),blue); // 头
+            StrokeEllipse(CGRectMake(S*0.21,S*0.02,S*0.58,S*0.56),line,S*0.012);
+            FillEllipse(CGRectMake(S*0.29,S*0.14,S*0.42,S*0.40),UIColor.whiteColor); // 白脸
+            FillEllipse(CGRectMake(S*0.395,S*0.075,S*0.105,S*0.17),UIColor.whiteColor);
+            FillEllipse(CGRectMake(S*0.50,S*0.075,S*0.105,S*0.17),UIColor.whiteColor);
+            StrokeEllipse(CGRectMake(S*0.395,S*0.075,S*0.105,S*0.17),line,S*0.010);
+            StrokeEllipse(CGRectMake(S*0.50,S*0.075,S*0.105,S*0.17),line,S*0.010);
+            if(blink){StrokeLine(CGPointMake(S*0.42,S*0.16),CGPointMake(S*0.475,S*0.16),ink,S*0.018);
+                      StrokeLine(CGPointMake(S*0.525,S*0.16),CGPointMake(S*0.58,S*0.16),ink,S*0.018);}
+            else{FillEllipse(CGRectMake(S*0.432,S*0.13,S*0.04,S*0.075),ink);
+                 FillEllipse(CGRectMake(S*0.528,S*0.13,S*0.04,S*0.075),ink);}
+            FillCircle(CGPointMake(S*0.50,S*0.27),S*0.038,UIColor.systemRedColor); // 红鼻子
+            StrokeLine(CGPointMake(S*0.50,S*0.31),CGPointMake(S*0.50,S*0.39),ink,S*0.014);
+            UIBezierPath *mouth=[UIBezierPath bezierPathWithArcCenter:CGPointMake(S*0.50,S*0.38)
+                radius:S*0.15 startAngle:M_PI*0.18 endAngle:M_PI*0.82 clockwise:YES];
+            mouth.lineWidth=S*0.018;mouth.lineCapStyle=kCGLineCapRound;[ink setStroke];[mouth stroke];
+            for(int i=0;i<3;i++){CGFloat y=S*(0.30+i*0.065);
+                StrokeLine(CGPointMake(S*0.27,y),CGPointMake(S*0.40,y-S*0.015),ink,S*0.012);
+                StrokeLine(CGPointMake(S*0.73,y),CGPointMake(S*0.60,y-S*0.015),ink,S*0.012);}
+            FillRR(CGRectMake(S*0.33,S*0.505,S*0.34,S*0.045),S*0.022,UIColor.systemRedColor); // 项圈
+            FillCircle(CGPointMake(S*0.50,S*0.575),S*0.032,[UIColor colorWithRed:1 green:0.78 blue:0.1 alpha:1]);
+            StrokeLine(CGPointMake(S*0.478,S*0.565),CGPointMake(S*0.522,S*0.565),ink,S*0.010);
+            FillCircle(CGPointMake(S*0.50,S*0.59),S*0.009,ink);
+        }else if(style==1){ // 熊猫全身
+            Limb(CGPointMake(S*0.30,S*0.58),lHand,ink,S*0.11);
+            Limb(CGPointMake(S*0.70,S*0.58),rHand,ink,S*0.11);
+            FillEllipse(CGRectMake(S*0.24,S*0.46,S*0.52,S*0.46),UIColor.whiteColor);
+            StrokeEllipse(CGRectMake(S*0.24,S*0.46,S*0.52,S*0.46),line,S*0.012);
+            FillEllipse(CGRectMake(S*0.35,S*0.56,S*0.30,S*0.28),[UIColor colorWithRed:0.96 green:0.94 blue:0.90 alpha:1]);
+            FillEllipse(CGRectMake(S*0.25,S*0.88,S*0.22,S*0.09),ink);
+            FillEllipse(CGRectMake(S*0.53,S*0.88,S*0.22,S*0.09),ink);
+            FillCircle(lHand,S*0.06,ink); FillCircle(rHand,S*0.06,ink);
+            // 竹子
+            StrokeLine(CGPointMake(S*0.13,S*0.86),CGPointMake(S*0.17,S*0.58),
+                [UIColor colorWithRed:0.25 green:0.65 blue:0.3 alpha:1],S*0.035);
+            FillEllipse(CGRectMake(S*0.05,S*0.52,S*0.13,S*0.06),[UIColor colorWithRed:0.35 green:0.75 blue:0.35 alpha:1]);
+            FillEllipse(CGRectMake(S*0.16,S*0.50,S*0.13,S*0.06),[UIColor colorWithRed:0.45 green:0.8 blue:0.4 alpha:1]);
+            FillCircle(CGPointMake(S*0.28,S*0.10),S*0.10,ink);
+            FillCircle(CGPointMake(S*0.72,S*0.10),S*0.10,ink);
+            FillEllipse(CGRectMake(S*0.22,S*0.04,S*0.56,S*0.52),UIColor.whiteColor);
+            StrokeEllipse(CGRectMake(S*0.22,S*0.04,S*0.56,S*0.52),line,S*0.012);
+            FillEllipse(CGRectMake(S*0.31,S*0.22,S*0.15,S*0.20),ink);
+            FillEllipse(CGRectMake(S*0.54,S*0.22,S*0.15,S*0.20),ink);
+            if(blink){StrokeLine(CGPointMake(S*0.35,S*0.32),CGPointMake(S*0.42,S*0.32),UIColor.whiteColor,S*0.018);
+                      StrokeLine(CGPointMake(S*0.58,S*0.32),CGPointMake(S*0.65,S*0.32),UIColor.whiteColor,S*0.018);}
+            else{FillCircle(CGPointMake(S*0.385,S*0.31),S*0.028,UIColor.whiteColor);
+                 FillCircle(CGPointMake(S*0.615,S*0.31),S*0.028,UIColor.whiteColor);}
+            FillEllipse(CGRectMake(S*0.455,S*0.40,S*0.09,S*0.06),ink);
+            UIBezierPath *m=[UIBezierPath bezierPathWithArcCenter:CGPointMake(S*0.50,S*0.46)
+                radius:S*0.09 startAngle:M_PI*0.2 endAngle:M_PI*0.8 clockwise:YES];
+            m.lineWidth=S*0.016;m.lineCapStyle=kCGLineCapRound;[ink setStroke];[m stroke];
+            FillRR(CGRectMake(S*0.40,S*0.52,S*0.20,S*0.04),S*0.02,UIColor.systemRedColor);
+        }else if(style==2){ // 橘猫全身
+            UIColor *orange=[UIColor colorWithRed:1 green:0.58 blue:0.15 alpha:1];
+            UIColor *darkO=[UIColor colorWithRed:0.9 green:0.45 blue:0.08 alpha:1];
+            UIBezierPath *tail=[UIBezierPath bezierPathWithArcCenter:CGPointMake(S*0.72,S*0.74)
+                radius:S*0.20 startAngle:M_PI*0.1 endAngle:M_PI*1.15 clockwise:NO];
+            tail.lineWidth=S*0.07;tail.lineCapStyle=kCGLineCapRound;[orange setStroke];[tail stroke];
+            Limb(CGPointMake(S*0.31,S*0.58),lHand,orange,S*0.095);
+            Limb(CGPointMake(S*0.69,S*0.58),rHand,orange,S*0.095);
+            FillEllipse(CGRectMake(S*0.26,S*0.46,S*0.48,S*0.46),orange);
+            FillEllipse(CGRectMake(S*0.36,S*0.56,S*0.28,S*0.30),[UIColor colorWithRed:1 green:0.92 blue:0.82 alpha:1]);
+            for(int i=0;i<3;i++)StrokeLine(CGPointMake(S*0.30,S*(0.56+i*0.09)),CGPointMake(S*0.38,S*(0.56+i*0.09)),darkO,S*0.02);
+            FillEllipse(CGRectMake(S*0.27,S*0.885,S*0.20,S*0.085),orange);
+            FillEllipse(CGRectMake(S*0.53,S*0.885,S*0.20,S*0.085),orange);
+            FillCircle(lHand,S*0.055,[UIColor colorWithRed:1 green:0.92 blue:0.82 alpha:1]);
+            FillCircle(rHand,S*0.055,[UIColor colorWithRed:1 green:0.92 blue:0.82 alpha:1]);
+            for(int i=0;i<2;i++){UIBezierPath *ear=[UIBezierPath bezierPath];
+                CGFloat x=i?S*0.66:S*0.34;
+                [ear moveToPoint:CGPointMake(x-S*0.13,S*0.20)];
+                [ear addLineToPoint:CGPointMake(x,S*0.02)];
+                [ear addLineToPoint:CGPointMake(x+S*0.13,S*0.20)];[ear closePath];
+                [orange setFill];[ear fill];
+                UIBezierPath *inner=[UIBezierPath bezierPath];
+                [inner moveToPoint:CGPointMake(x-S*0.065,S*0.17)];
+                [inner addLineToPoint:CGPointMake(x,S*0.07)];
+                [inner addLineToPoint:CGPointMake(x+S*0.065,S*0.17)];[inner closePath];
+                [UIColor.systemPinkColor setFill];[inner fill];}
+            FillEllipse(CGRectMake(S*0.22,S*0.10,S*0.56,S*0.46),orange);
+            for(int i=-1;i<=1;i++)StrokeLine(CGPointMake(S*(0.50+i*0.07),S*0.14),CGPointMake(S*(0.50+i*0.07),S*0.20),darkO,S*0.018);
+            if(blink){StrokeLine(CGPointMake(S*0.35,S*0.32),CGPointMake(S*0.42,S*0.32),ink,S*0.018);
+                      StrokeLine(CGPointMake(S*0.58,S*0.32),CGPointMake(S*0.65,S*0.32),ink,S*0.018);}
+            else{FillEllipse(CGRectMake(S*0.355,S*0.26,S*0.06,S*0.11),ink);
+                 FillEllipse(CGRectMake(S*0.585,S*0.26,S*0.06,S*0.11),ink);}
+            FillEllipse(CGRectMake(S*0.465,S*0.40,S*0.07,S*0.05),UIColor.systemPinkColor);
+            UIBezierPath *m=[UIBezierPath bezierPathWithArcCenter:CGPointMake(S*0.50,S*0.45)
+                radius:S*0.07 startAngle:M_PI*0.2 endAngle:M_PI*0.8 clockwise:YES];
+            m.lineWidth=S*0.014;m.lineCapStyle=kCGLineCapRound;[ink setStroke];[m stroke];
+            for(int i=0;i<3;i++){CGFloat y=S*(0.40+i*0.055);
+                StrokeLine(CGPointMake(S*0.20,y),CGPointMake(S*0.36,y-S*0.01),ink,S*0.011);
+                StrokeLine(CGPointMake(S*0.80,y),CGPointMake(S*0.64,y-S*0.01),ink,S*0.011);}
+        }else if(style==3){ // 机器人全身
+            UIColor *mint=[UIColor colorWithRed:0.25 green:0.85 blue:0.72 alpha:1];
+            UIColor *gray=[UIColor colorWithRed:0.55 green:0.62 blue:0.72 alpha:1];
+            Limb(CGPointMake(S*0.42,S*0.82),CGPointMake(S*0.40,S*0.92),gray,S*0.07);
+            Limb(CGPointMake(S*0.58,S*0.82),CGPointMake(S*0.60,S*0.92),gray,S*0.07);
+            FillRR(CGRectMake(S*0.29,S*0.905,S*0.20,S*0.065),S*0.03,mint);
+            FillRR(CGRectMake(S*0.51,S*0.905,S*0.20,S*0.065),S*0.03,mint);
+            Limb(CGPointMake(S*0.28,S*0.56),lHand,gray,S*0.075);
+            Limb(CGPointMake(S*0.72,S*0.56),rHand,gray,S*0.075);
+            FillRR(CGRectMake(S*0.26,S*0.48,S*0.48,S*0.37),S*0.10,mint);
+            FillRR(CGRectMake(S*0.35,S*0.56,S*0.30,S*0.20),S*0.05,[UIColor colorWithRed:0.08 green:0.12 blue:0.2 alpha:1]);
+            FillCircle(CGPointMake(S*0.50,S*0.66),S*0.045,UIColor.systemPinkColor);
+            FillCircle(CGPointMake(S*0.42,S*0.60),S*0.018,UIColor.cyanColor);
+            FillCircle(CGPointMake(S*0.58,S*0.60),S*0.018,UIColor.cyanColor);
+            FillCircle(lHand,S*0.055,gray); FillCircle(rHand,S*0.055,gray);
+            StrokeLine(CGPointMake(S*0.50,S*0.14),CGPointMake(S*0.50,S*0.05),ink,S*0.025);
+            FillCircle(CGPointMake(S*0.50,S*0.045),S*0.04,blink?UIColor.systemYellowColor:UIColor.systemRedColor);
+            FillRR(CGRectMake(S*0.20,S*0.13,S*0.60,S*0.40),S*0.14,mint);
+            FillRR(CGRectMake(S*0.27,S*0.20,S*0.46,S*0.26),S*0.10,[UIColor colorWithRed:0.08 green:0.12 blue:0.2 alpha:1]);
+            if(blink){StrokeLine(CGPointMake(S*0.36,S*0.32),CGPointMake(S*0.44,S*0.32),UIColor.cyanColor,S*0.022);
+                      StrokeLine(CGPointMake(S*0.56,S*0.32),CGPointMake(S*0.64,S*0.32),UIColor.cyanColor,S*0.022);}
+            else{FillEllipse(CGRectMake(S*0.355,S*0.26,S*0.075,S*0.12),UIColor.cyanColor);
+                 FillEllipse(CGRectMake(S*0.57,S*0.26,S*0.075,S*0.12),UIColor.cyanColor);}
+            StrokeLine(CGPointMake(S*0.43,S*0.42),CGPointMake(S*0.57,S*0.42),UIColor.cyanColor,S*0.022);
+            FillRR(CGRectMake(S*0.15,S*0.26,S*0.06,S*0.14),S*0.03,gray);
+            FillRR(CGRectMake(S*0.79,S*0.26,S*0.06,S*0.14),S*0.03,gray);
+        }else{ // 小黄鸭全身
+            UIColor *yellow=[UIColor colorWithRed:1 green:0.82 blue:0.15 alpha:1];
+            UIColor *wing=[UIColor colorWithRed:0.96 green:0.70 blue:0.10 alpha:1];
+            FillEllipse(CGRectMake(S*0.27,S*0.90,S*0.20,S*0.07),[UIColor colorWithRed:1 green:0.5 blue:0.05 alpha:1]);
+            FillEllipse(CGRectMake(S*0.53,S*0.90,S*0.20,S*0.07),[UIColor colorWithRed:1 green:0.5 blue:0.05 alpha:1]);
+            FillEllipse(CGRectMake(S*0.22,S*0.44,S*0.56,S*0.48),yellow); // 身体
+            FillEllipse(CGRectMake(S*0.34,S*0.56,S*0.32,S*0.30),[UIColor colorWithRed:1 green:0.95 blue:0.80 alpha:1]);
+            // 左翅膀 + 右翅膀（挥手时抬起）
+            UIBezierPath *lw=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(S*0.14,S*0.54,S*0.20,S*0.30)];
+            [wing setFill];[lw fill];
+            CGContextSaveGState(ctx.CGContext);
+            CGContextTranslateCTM(ctx.CGContext,S*0.72,S*0.56);
+            CGContextRotateCTM(ctx.CGContext,-wave*1.9);
+            UIBezierPath *rw=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(-S*0.02,-S*0.02,S*0.20,S*0.30)];
+            [wing setFill];[rw fill];
+            CGContextRestoreGState(ctx.CGContext);
+            FillEllipse(CGRectMake(S*0.24,S*0.03,S*0.52,S*0.48),yellow); // 头
+            StrokeLine(CGPointMake(S*0.50,S*0.05),CGPointMake(S*0.46,S*0.005),wing,S*0.025);
+            StrokeLine(CGPointMake(S*0.54,S*0.05),CGPointMake(S*0.58,S*0.005),wing,S*0.025);
+            if(blink){StrokeLine(CGPointMake(S*0.35,S*0.24),CGPointMake(S*0.42,S*0.24),ink,S*0.018);
+                      StrokeLine(CGPointMake(S*0.58,S*0.24),CGPointMake(S*0.65,S*0.24),ink,S*0.018);}
+            else{FillEllipse(CGRectMake(S*0.355,S*0.18,S*0.06,S*0.11),ink);
+                 FillEllipse(CGRectMake(S*0.585,S*0.18,S*0.06,S*0.11),ink);
+                 FillCircle(CGPointMake(S*0.375,S*0.21),S*0.014,UIColor.whiteColor);
+                 FillCircle(CGPointMake(S*0.605,S*0.21),S*0.014,UIColor.whiteColor);}
+            FillEllipse(CGRectMake(S*0.36,S*0.33,S*0.28,S*0.14),[UIColor colorWithRed:1 green:0.5 blue:0.05 alpha:1]);
+            StrokeLine(CGPointMake(S*0.38,S*0.40),CGPointMake(S*0.62,S*0.40),ink,S*0.013);
+            FillEllipse(CGRectMake(S*0.27,S*0.34,S*0.11,S*0.07),[UIColor.systemPinkColor colorWithAlphaComponent:0.55]);
+            FillEllipse(CGRectMake(S*0.62,S*0.34,S*0.11,S*0.07),[UIColor.systemPinkColor colorWithAlphaComponent:0.55]);
+            FillRR(CGRectMake(S*0.38,S*0.49,S*0.24,S*0.04),S*0.02,[UIColor colorWithRed:0.3 green:0.7 blue:0.95 alpha:1]);
+        }
+    }];
+}
+static UIImage *FloatAvatarImage(NSInteger style,CGFloat size){return FloatAvatarFrame(style,size,0);}
+static NSArray<UIImage*> *gFloatFramesCache; static NSString *gFloatFramesKey;
+static NSArray<UIImage*> *FloatAvatarFrames(NSInteger style,CGFloat size){
+    if(style==5){UIImage *custom=FloatCustomImage(); if(custom)return @[custom]; style=0;}
+    // 单槽帧缓存：同形象同尺寸档不重绘（滑块/回前台/重装触发都复用），只留一份省内存
+    NSInteger bucket=(NSInteger)lround(size/12.0)*12;
+    NSString *key=[NSString stringWithFormat:@"%ld-%ld",(long)style,(long)bucket];
+    if(gFloatFramesCache&&[key isEqualToString:gFloatFramesKey])return gFloatFramesCache;
+    // 待机循环：常态->挥手->回摆->挥手->常态->眨眼->双手举高->常态
+    UIImage *f0=FloatAvatarFrame(style,size,0);
+    gFloatFramesCache=@[f0,FloatAvatarFrame(style,size,1),FloatAvatarFrame(style,size,3),
+        FloatAvatarFrame(style,size,1),f0,FloatAvatarFrame(style,size,2),
+        FloatAvatarFrame(style,size,4),f0];
+    gFloatFramesKey=key;
+    return gFloatFramesCache;
+}
+
+// ---------- 启动 / 触发 ----------
+@interface LCUCFloatButton : UIButton @end
+@implementation LCUCFloatButton
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent*)event{
+    // 靠边只留20%可见，扩大点按热区方便点出
+    return CGRectContainsPoint(CGRectInset(self.bounds,-14,-10),point);
+}
+@end
+@interface LCUCManager : NSObject <UIGestureRecognizerDelegate>
+@property UIButton *floatBtn;
+@property BOOL floatDocked;      // 已靠边隐藏（只留 20% 可见+虚化）
+@property BOOL floatOnLeft;      // 靠左边还是右边
+@property NSTimer *floatDockTimer;
+@property CGPoint floatDragStart; // 拖拽起始中心，translation 叠加保证丝滑跟手
+- (void)installGesture:(BOOL)force;
+- (void)refreshFloatState;
+- (void)applyFloatParams:(BOOL)redraw;
+- (void)stopFloatAnimations;
+@end
+@implementation LCUCManager
++ (instancetype)shared{static id s;static dispatch_once_t t;dispatch_once(&t,^{s=[self new];});return s;}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer*)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)o{return YES;}
+- (void)openSettings{
+    UIViewController *top=TopVC();
+    if([top isKindOfClass:UIAlertController.class])return; // 弹窗在前台时不叠加 present
+    if([top isKindOfClass:UINavigationController.class] &&
+       [((UINavigationController*)top).topViewController isKindOfClass:LCUCSettingsVC.class])return;
+    UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:[LCUCSettingsVC new]];
+    [TopVC() presentViewController:nav animated:YES completion:nil];
+}
+- (void)triggered:(UIGestureRecognizer*)gr{
+    if(gr.state!=UIGestureRecognizerStateEnded&&gr.state!=UIGestureRecognizerStateBegan)return;
+    if([gr isKindOfClass:UILongPressGestureRecognizer.class]&&gr.state!=UIGestureRecognizerStateBegan)return;
+    if([gr isKindOfClass:UITapGestureRecognizer.class]&&gr.state!=UIGestureRecognizerStateEnded)return;
+    [self openSettings];
+}
+- (void)installGesture:(BOOL)force{
+    UIWindow *w=KeyWindow(); if(!w)return;
+    NSInteger type=TriggerType();
+    // 回前台时按钮还在同一窗口就别重建（旧版每次回前台重建，靠边状态/位置被重置）
+    if(!force&&type==3&&self.floatBtn&&self.floatBtn.superview==w){
+        self.floatBtn.center=CGPointMake(MIN(MAX(self.floatBtn.center.x,-FloatSize()*0.3),w.bounds.size.width+FloatSize()*0.3),
+                                         [self floatClampY:self.floatBtn.center.y]);
+        [self refreshFloatState];
+        if(!self.floatDocked)[self scheduleFloatDock];
+        return;
+    }
+    for(UIGestureRecognizer *g in [w.gestureRecognizers copy])
+        if([g.name isEqualToString:@"LCUCTrigger"])[w removeGestureRecognizer:g];
+    [self.floatDockTimer invalidate]; self.floatDockTimer=nil;
+    [self.floatBtn.imageView stopAnimating];
+    [self.floatBtn removeFromSuperview]; self.floatBtn=nil; self.floatDocked=NO;
+    if(type==0){
+        UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(triggered:)];
+        tap.numberOfTouchesRequired=TriggerFingers(); tap.cancelsTouchesInView=NO; tap.name=@"LCUCTrigger";
+        tap.delegate=self;
+        [w addGestureRecognizer:tap];
+    }else if(type==1){
+        UILongPressGestureRecognizer *lp=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(triggered:)];
+        lp.numberOfTouchesRequired=TriggerFingers(); lp.minimumPressDuration=0.5;
+        lp.allowableMovement=40; lp.cancelsTouchesInView=NO; lp.name=@"LCUCTrigger";
+        lp.delegate=self;
+        [w addGestureRecognizer:lp];
+    }else if(type==3){
+        CGFloat sz=FloatSize();
+        LCUCFloatButton *btn=[LCUCFloatButton buttonWithType:UIButtonTypeCustom];
+        btn.frame=CGRectMake(w.bounds.size.width-sz-8,w.bounds.size.height*0.6,sz,sz);
+        NSString *pos=SafeString([UD() objectForKey:kFloatPos]);
+        if(pos.length){CGPoint pt=CGPointFromString(pos);
+            btn.center=CGPointMake(MIN(MAX(pt.x,sz/2+4),w.bounds.size.width-sz/2-4),
+                                   MIN(MAX(pt.y,70),w.bounds.size.height-70));}
+        self.floatOnLeft=btn.center.x<w.bounds.size.width/2;
+        // 全身卡通透明底：无背景圆/边框/裁剪，只显示卡通本身
+        btn.backgroundColor=UIColor.clearColor;
+        btn.clipsToBounds=NO;
+        NSArray<UIImage*> *frames=FloatAvatarFrames(FloatStyle(),sz*3);
+        [btn setImage:frames.firstObject forState:UIControlStateNormal];
+        btn.imageView.contentMode=UIViewContentModeScaleAspectFit;
+        btn.imageView.animationImages=frames.count>1?frames:nil;
+        btn.imageView.animationDuration=4.8; // 待机多状态循环
+        btn.imageView.animationRepeatCount=0;
+        btn.imageView.layer.masksToBounds=NO;
+        btn.accessibilityLabel=@"LCUpdateChecker 悬浮按钮";
+        UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragFloat:)];
+        pan.delegate=self;
+        [btn addGestureRecognizer:pan];
+        UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(floatTapped:)];
+        [tap requireGestureRecognizerToFail:pan];
+        [btn addGestureRecognizer:tap];
+        [w addSubview:btn]; self.floatBtn=btn;
+        [self refreshFloatState];
+        [self scheduleFloatDock];
+    }
+    LCUC_LOG(@"trigger installed type=%ld fingers=%ld",(long)type,(long)TriggerFingers());
+}
+- (void)installGesture{ [self installGesture:YES]; }
+// 悬浮状态：无更新=呼吸浮动；检测中=摆动；有更新=黄闪+跳动；本地更新=红闪+跳动（无数字角标）
+- (void)refreshFloatState{
+    UIButton *btn=self.floatBtn; if(!btn)return;
+    CALayer *il=btn.imageView.layer;
+    [il removeAnimationForKey:@"lcucBob"]; [il removeAnimationForKey:@"lcucJump"];
+    [il removeAnimationForKey:@"lcucWiggle"]; [il removeAnimationForKey:@"lcucGlow"];
+    [il removeAnimationForKey:@"lcucSway"]; [btn.layer removeAnimationForKey:@"lcucPeek"];
+    BOOL hasLocal=NO,hasRemote=NO;
+    for(LCUCUpdate *u in gUpdates.allValues){ if(u.origin==1)hasLocal=YES; else hasRemote=YES; }
+    BOOL hasSelf=SelfUpdateAvailable();
+    BOOL hasUpdate=hasLocal||hasRemote||hasSelf;
+    if(self.floatDocked){
+        // 靠边探头：停帧动画省电，每 4-6 秒滑出看一眼（露出约一半+歪头）再缩回
+        [btn.imageView stopAnimating];
+        CGFloat out=FloatSize()*0.32*(self.floatOnLeft?1:-1);
+        CAKeyframeAnimation *peek=[CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
+        peek.values=@[@0,@0,@(out),@(out*0.92),@(out),@0];
+        peek.keyTimes=@[@0,@0.58,@0.70,@0.78,@0.86,@1];
+        peek.duration=4.0+(arc4random_uniform(200)/100.0); // 4-6 秒随机周期
+        peek.repeatCount=HUGE_VALF;
+        peek.calculationMode=kCAAnimationCubic;
+        [btn.layer addAnimation:peek forKey:@"lcucPeek"];
+        CAKeyframeAnimation *tilt=[CAKeyframeAnimation animationWithKeyPath:@"transform.rotation.z"];
+        CGFloat dir=self.floatOnLeft?1:-1;
+        tilt.values=@[@0,@0,@(0.14*dir),@(-0.08*dir),@(0.10*dir),@0];
+        tilt.keyTimes=peek.keyTimes; tilt.duration=peek.duration;
+        tilt.repeatCount=HUGE_VALF; tilt.calculationMode=kCAAnimationCubic;
+        [il addAnimation:tilt forKey:@"lcucSway"];
+    }else{
+        if(btn.imageView.animationImages.count)[btn.imageView startAnimating];
+        if(hasUpdate){
+            // 兴奋跳：跳跃+左右摇，配合黄/红闪烁
+            CAKeyframeAnimation *jump=[CAKeyframeAnimation animationWithKeyPath:@"transform.translation.y"];
+            jump.values=@[@0,@-11,@0,@-6,@0];
+            jump.keyTimes=@[@0,@0.3,@0.55,@0.78,@1];
+            jump.duration=0.85; jump.repeatCount=HUGE_VALF;
+            [il addAnimation:jump forKey:@"lcucJump"];
+            CABasicAnimation *rock=[CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+            rock.fromValue=@-0.09; rock.toValue=@0.09; rock.duration=0.42;
+            rock.autoreverses=YES; rock.repeatCount=HUGE_VALF;
+            [il addAnimation:rock forKey:@"lcucSway"];
+        }else if(gChecking){
+            // 检测中忙碌：快速摆动+小幅上下忙活
+            CABasicAnimation *wig=[CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+            wig.fromValue=@-0.13; wig.toValue=@0.13; wig.duration=0.24;
+            wig.autoreverses=YES; wig.repeatCount=HUGE_VALF;
+            [il addAnimation:wig forKey:@"lcucWiggle"];
+            CABasicAnimation *busy=[CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
+            busy.fromValue=@1.5; busy.toValue=@-3.5; busy.duration=0.3;
+            busy.autoreverses=YES; busy.repeatCount=HUGE_VALF;
+            [il addAnimation:busy forKey:@"lcucBob"];
+        }else{
+            // 待机：呼吸浮动+轻微摇摆，偶尔小跳一下（玩耍）
+            CAKeyframeAnimation *bob=[CAKeyframeAnimation animationWithKeyPath:@"transform.translation.y"];
+            bob.values=@[@2,@-2,@2,@2,@-8,@2,@2];
+            bob.keyTimes=@[@0,@0.18,@0.36,@0.82,@0.89,@0.96,@1];
+            bob.duration=7.2; bob.repeatCount=HUGE_VALF;
+            bob.calculationMode=kCAAnimationCubic;
+            [il addAnimation:bob forKey:@"lcucBob"];
+            CABasicAnimation *breathe=[CABasicAnimation animationWithKeyPath:@"transform.scale"];
+            breathe.fromValue=@1.0; breathe.toValue=@1.035; breathe.duration=1.8;
+            breathe.autoreverses=YES; breathe.repeatCount=HUGE_VALF;
+            [il addAnimation:breathe forKey:@"lcucWiggle"];
+            CABasicAnimation *sway=[CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+            sway.fromValue=@-0.035; sway.toValue=@0.035; sway.duration=2.6;
+            sway.autoreverses=YES; sway.repeatCount=HUGE_VALF;
+            sway.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            [il addAnimation:sway forKey:@"lcucSway"];
+        }
+    }
+    if(hasUpdate){
+        il.shadowColor=((hasLocal||hasSelf)?UIColor.systemRedColor:UIColor.systemYellowColor).CGColor;
+        il.shadowOffset=CGSizeZero;
+        CAAnimationGroup *glow=[CAAnimationGroup animation];
+        CABasicAnimation *op=[CABasicAnimation animationWithKeyPath:@"shadowOpacity"];
+        op.fromValue=@0.25; op.toValue=@1.0;
+        CABasicAnimation *rad=[CABasicAnimation animationWithKeyPath:@"shadowRadius"];
+        rad.fromValue=@4; rad.toValue=@16;
+        glow.animations=@[op,rad]; glow.duration=0.55;
+        glow.autoreverses=YES; glow.repeatCount=HUGE_VALF;
+        [il addAnimation:glow forKey:@"lcucGlow"];
+    }else{
+        il.shadowColor=UIColor.blackColor.CGColor; il.shadowOpacity=0.22;
+        il.shadowRadius=4; il.shadowOffset=CGSizeMake(0,2);
+    }
+    btn.accessibilityLabel=(hasLocal||hasSelf)?@"LCUpdateChecker 悬浮按钮，有更新":
+        (hasRemote?@"LCUpdateChecker 悬浮按钮，有更新":@"LCUpdateChecker 悬浮按钮");
+}
+- (void)applyFloatParams:(BOOL)redraw{
+    UIButton *btn=self.floatBtn; UIWindow *w=KeyWindow();
+    if(!btn||!w||TriggerType()!=3)return;
+    CGFloat sz=FloatSize(); CGPoint c=btn.center;
+    btn.bounds=CGRectMake(0,0,sz,sz);
+    if(self.floatDocked){
+        btn.center=CGPointMake(self.floatOnLeft?-sz*0.3:w.bounds.size.width+sz*0.3,[self floatClampY:c.y]);
+        btn.alpha=FloatDockAlpha();
+        if(FloatDockDelay()<=0){[self undockFloat];return;}
+    }else{
+        btn.center=CGPointMake(MIN(MAX(c.x,sz/2+4),w.bounds.size.width-sz/2-4),[self floatClampY:c.y]);
+        btn.alpha=1;
+        [self scheduleFloatDock]; // 延迟改动立即按新值计时
+    }
+    if(redraw){
+        NSArray<UIImage*> *frames=FloatAvatarFrames(FloatStyle(),sz*3);
+        [btn setImage:frames.firstObject forState:UIControlStateNormal];
+        btn.imageView.animationImages=frames.count>1?frames:nil;
+        btn.imageView.animationDuration=4.8; btn.imageView.animationRepeatCount=0;
+    }
+    [self refreshFloatState];
+}
+- (void)stopFloatAnimations{ // 进后台停动画省电
+    [self.floatBtn.imageView stopAnimating];
+    [self.floatBtn.imageView.layer removeAllAnimations];
+    [self.floatBtn.layer removeAnimationForKey:@"lcucPeek"];
+    [self.floatDockTimer invalidate]; self.floatDockTimer=nil; // 后台不留定时器
+}
+- (CGFloat)floatClampY:(CGFloat)y{
+    UIWindow *w=KeyWindow(); if(!w)return y;
+    CGFloat top=w.safeAreaInsets.top+FloatSize()/2+6;
+    CGFloat bot=w.bounds.size.height-w.safeAreaInsets.bottom-FloatSize()/2-6;
+    return MIN(MAX(y,top),MAX(top,bot));
+}
+- (void)scheduleFloatDock{
+    [self.floatDockTimer invalidate]; self.floatDockTimer=nil;
+    NSTimeInterval delay=FloatDockDelay();
+    if(delay<=0||!self.floatBtn)return; // 永不靠边
+    self.floatDockTimer=[NSTimer scheduledTimerWithTimeInterval:delay target:self
+        selector:@selector(dockFloat) userInfo:nil repeats:NO];
+}
+- (void)dockFloat{ // 靠边隐藏：滑入边缘只留 20% 宽度可见 + 虚化到设定透明度
+    UIButton *btn=self.floatBtn; UIWindow *w=KeyWindow();
+    if(!btn||!w||self.floatDocked)return;
+    self.floatDocked=YES;
+    CGFloat sz=FloatSize();
+    CGFloat x=self.floatOnLeft?-sz*0.3:w.bounds.size.width+sz*0.3; // 可见宽度 = sz*0.2
+    [UIView animateWithDuration:0.45 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        btn.center=CGPointMake(x,[self floatClampY:btn.center.y]);
+        btn.alpha=FloatDockAlpha();
+    } completion:^(BOOL fin){ [self refreshFloatState]; }];
+    LCUC_LOG(@"float docked side=%@ visible=20%% alpha=%.2f",self.floatOnLeft?@"left":@"right",FloatDockAlpha());
+}
+- (void)undockFloat{ // 点按/拖出恢复完整显示
+    UIButton *btn=self.floatBtn; UIWindow *w=KeyWindow();
+    if(!btn||!w)return;
+    self.floatDocked=NO;
+    CGFloat sz=FloatSize();
+    CGFloat x=self.floatOnLeft?sz/2+6:w.bounds.size.width-sz/2-6;
+    [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.8 initialSpringVelocity:0.6
+        options:UIViewAnimationOptionCurveEaseOut animations:^{
+        btn.center=CGPointMake(x,[self floatClampY:btn.center.y]);
+        btn.alpha=1;
+    } completion:^(BOOL fin){ [self refreshFloatState]; }];
+    [self refreshFloatState];
+}
+- (void)floatTapped:(UITapGestureRecognizer*)gr{
+    if(self.floatDocked){ // 靠边状态点按先恢复，不直接开设置
+        [self undockFloat]; [self scheduleFloatDock]; return;
+    }
+    [self openSettings];
+    [self scheduleFloatDock];
+}
+- (void)dragFloat:(UIPanGestureRecognizer*)gr{
+    UIButton *v=self.floatBtn; UIWindow *w=KeyWindow();
+    if(!v||!w)return;
+    if(gr.state==UIGestureRecognizerStateBegan){
+        [self.floatDockTimer invalidate]; self.floatDockTimer=nil;
+        self.floatDocked=NO;
+        self.floatDragStart=v.center;
+        [v.layer removeAnimationForKey:@"lcucPeek"];
+        if(v.imageView.animationImages.count)[v.imageView startAnimating];
+        [UIView animateWithDuration:0.18 animations:^{
+            v.alpha=1; v.transform=CGAffineTransformMakeScale(1.14,1.14);}]; // 拖拽反应：放大
+    }else if(gr.state==UIGestureRecognizerStateChanged){
+        // 起始中心+总位移直接跟手，无增量累积误差，丝滑不抖
+        CGPoint t=[gr translationInView:w];
+        v.center=CGPointMake(MIN(MAX(self.floatDragStart.x+t.x,10),w.bounds.size.width-10),
+                             MIN(MAX(self.floatDragStart.y+t.y,50),w.bounds.size.height-50));
+        CGFloat tilt=MIN(MAX([gr velocityInView:w].x/2600.0,-0.22),0.22); // 拖拽倾斜跟随速度
+        v.transform=CGAffineTransformRotate(CGAffineTransformMakeScale(1.14,1.14),tilt);
+    }else if(gr.state==UIGestureRecognizerStateEnded||gr.state==UIGestureRecognizerStateCancelled){
+        CGPoint vel=[gr velocityInView:w];
+        CGFloat projected=v.center.x+vel.x*0.18; // 按甩动方向预测落边
+        self.floatOnLeft=projected<w.bounds.size.width/2;
+        CGFloat sz=FloatSize();
+        CGFloat x=self.floatOnLeft?sz/2+6:w.bounds.size.width-sz/2-6;
+        CGPoint target=CGPointMake(x,[self floatClampY:v.center.y]);
+        CGFloat dist=MAX(fabs(target.x-v.center.x),1);
+        CGFloat springVel=MIN(MAX(fabs(vel.x)/dist,0),2);
+        [UIView animateWithDuration:0.5 delay:0 usingSpringWithDamping:0.75
+            initialSpringVelocity:springVel options:UIViewAnimationOptionCurveEaseOut animations:^{
+            v.center=target; v.transform=CGAffineTransformIdentity; v.alpha=1;
+        } completion:^(BOOL fin){ [self refreshFloatState]; }];
+        [UD() setObject:NSStringFromCGPoint(target) forKey:kFloatPos];
+        [self scheduleFloatDock]; // 松手后延迟自动靠边隐藏（默认 3 秒）
+    }
+}
+@end
+
+static IMP origMotionEnded;
+static void MotionEnded(id self,SEL _cmd,UIEventSubtype motion,UIEvent *event){
+    if(origMotionEnded)((void(*)(id,SEL,UIEventSubtype,UIEvent*))origMotionEnded)(self,_cmd,motion,event);
+    if(motion==UIEventSubtypeMotionShake&&TriggerType()==2)[LCUCManager.shared openSettings];
+}
+
+__attribute__((constructor)) static void LCUCInit(void){
+    // ctor 只排队，不做任何危险调用；延迟到主 runloop 且 LC 界面起来后初始化
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.0*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+      @try{
+        // 启动保护：上次初始化未完成就崩了 -> 本次进安全模式（只保留手势，不 hook/不检测）
+        if([UD() boolForKey:@"LCUC.starting"]){
+            gSafeMode=YES;
+            LCUC_LOG(@"SAFE MODE: previous launch did not finish init, hooks/check disabled");
+        }
+        [UD() setBool:YES forKey:@"LCUC.starting"];
+        LCUC_LOG(@"loaded %@ safeMode=%d trigger=%ld",LCUC_VERSION,gSafeMode,(long)TriggerType());
+        if(![UD() boolForKey:@"LCUC.v036"]){
+            [UD() setBool:YES forKey:@"LCUC.v036"];
+            [UD() setBool:NO forKey:@"LCUC.starting"]; gSafeMode=NO;
+            // 清掉旧版永久缓存的空候选，下次检测重新搜索
+            NSMutableDictionary *cd=[SafeDict([UD() objectForKey:kCandidates]) mutableCopy];
+            for(NSString *k in [cd.allKeys copy]) if(!SafeArray(SafeDict(cd[k])[@"items"]).count)[cd removeObjectForKey:k];
+            [UD() setObject:cd forKey:kCandidates];
+            LCUC_LOG(@"upgraded to 0.3.6: guard+empty candidates cleared");
+        }
+        @try{LoadCache();}@catch(NSException *e){LCUC_LOG(@"LoadCache exception: %@",e);gUpdates=[NSMutableDictionary dictionary];}
+        if(!gUpdates)gUpdates=[NSMutableDictionary dictionary];
+        @try{LoadSelfCache();}@catch(NSException *e){LCUC_LOG(@"LoadSelfCache exception: %@",e);}
+        if(!gSafeMode){
+            Swizzle(UIWindow.class,@selector(motionEnded:withEvent:),(IMP)MotionEnded,&origMotionEnded);
+            Class banner=NSClassFromString(@"LCAppBannerRootView")
+                ?:NSClassFromString(@"LiveContainerSwiftUI.LCAppBannerRootView")
+                ?:NSClassFromString(@"LiveContainer.LCAppBannerRootView");
+            if(!banner){
+                int n=objc_getClassList(NULL,0);
+                if(n>0){
+                    Class *buf=(__unsafe_unretained Class*)malloc(sizeof(Class)*n);
+                    if(buf){objc_getClassList(buf,n);
+                        for(int i=0;i<n;i++){
+                            NSString *cn=NSStringFromClass(buf[i]);
+                            if([cn hasSuffix:@"LCAppBannerRootView"]){banner=buf[i];break;}
+                        }
+                        free(buf);
+                    }
+                }
+            }
+            LCUC_LOG(@"banner class=%@",banner?NSStringFromClass(banner):@"NOT FOUND");
+            if(banner&&[banner isSubclassOfClass:UIView.class]){
+                Swizzle(banner,@selector(layoutSubviews),(IMP)BannerLayout,&origBannerLayout);
+                Swizzle(banner,@selector(didMoveToWindow),(IMP)BannerMove,&origBannerMove);
+            }else LCUC_LOG(@"banner not UIView subclass, skip badge hook");
+        }
+        [NSNotificationCenter.defaultCenter addObserverForName:@"LCUCUpdatesChanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+            dispatch_async(dispatch_get_main_queue(),^{RefreshAllBanners();ScanForBadges();});}];
+        if(!gSafeMode){NSTimer *scanT=[NSTimer scheduledTimerWithTimeInterval:3.0 repeats:YES block:^(NSTimer *t){
+            if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive)ScanForBadges();}];
+            scanT.tolerance=1.0;} // 3 秒一扫（无更新/弹窗时 ScanForBadges 内部直接跳过）
+        [NSNotificationCenter.defaultCenter addObserverForName:@"LCUCTriggerChanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+            @try{[LCUCManager.shared installGesture];}@catch(NSException *e){LCUC_LOG(@"installGesture exception: %@",e);}}];
+        [NSNotificationCenter.defaultCenter addObserverForName:@"LCUCFloatParamsChanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+            @try{[LCUCManager.shared applyFloatParams:[n.userInfo[@"redraw"] boolValue]];}
+            @catch(NSException *e){LCUC_LOG(@"applyFloatParams exception: %@",e);}}];
+        [NSNotificationCenter.defaultCenter addObserverForName:@"LCUCFloatStateChanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+            @try{[LCUCManager.shared refreshFloatState];}@catch(NSException *e){}}];
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+            [LCUCManager.shared stopFloatAnimations];}];
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+            @try{[LCUCManager.shared installGesture:NO];}@catch(NSException *e){LCUC_LOG(@"installGesture exception: %@",e);}
+            CheckUpdates(NO,@"回前台",nil);
+        }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(3*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            @try{[LCUCManager.shared installGesture:NO];}@catch(NSException *e){LCUC_LOG(@"installGesture exception: %@",e);}
+            CheckSelfUpdate(nil);
+            CheckUpdates(NO,@"启动",nil);
+        });
+        // 前台常驻时每 30 分钟醒一次，是否真检由间隔决定（日志记触发来源/跳过原因）
+        [NSTimer scheduledTimerWithTimeInterval:1800 repeats:YES block:^(NSTimer *t){CheckUpdates(NO,@"定时",nil);}];
+        // 初始化步骤全部完成即清启动标记（旧版等10秒：期间任何崩溃/杀进程都会让下次进安全模式，
+        // 形成「首进崩、次进安全模式无标记无检测」的交替假象）
+        [UD() setBool:NO forKey:@"LCUC.starting"];
+        [UD() synchronize];
+        LCUC_LOG(@"init ok, startup guard cleared");
+      }@catch(NSException *e){
+        LCUC_LOG(@"LCUCInit exception: %@",e);
+        gSafeMode=YES;
+      }
+    });
+}
