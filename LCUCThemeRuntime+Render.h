@@ -267,7 +267,7 @@
             v.transform = CGAffineTransformIdentity;
             v.alpha = 1.0;
         } completion:nil];
-        [NSUserDefaults.standardUserDefaults setObject:NSStringFromCGPoint(target) forKey:@"LCUC.floatPos"];
+        [UD() setObject:NSStringFromCGPoint(target) forKey:@"LCUC.floatPos"];
         [LCUCSharedThemeStore() prefetchForSnapshot:_activeSnapshot onLeft:toLeft];
         [self _applyDecision:dec];
     }

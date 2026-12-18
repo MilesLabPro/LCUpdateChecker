@@ -20,12 +20,12 @@ static LCUCThemeCacheStore *LCUCThemeStore;
 static void LCUCNotifyThemeCacheFallback(void);
 
 static NSString *LCUCThemeDirectory(void) {
-    return [NSUserDefaults.standardUserDefaults stringForKey:kLCUCThemeDirectory] ?: @"pets";
+    return [UD() stringForKey:kLCUCThemeDirectory] ?: @"pets";
 }
 
 static LCUCThemeCacheStore *LCUCOpenThemeStore(NSString *path) {
     LCUCThemeCacheStore *store = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:path];
-    NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:kLCUCThemeFolder];
+    NSString *saved = [UD() stringForKey:kLCUCThemeFolder];
     if (saved.length && [saved.stringByDeletingLastPathComponent isEqual:LCUCThemeDirectory()])
         [store selectLocalFolder:saved];
     return store;
@@ -34,12 +34,12 @@ static LCUCThemeCacheStore *LCUCOpenThemeStore(NSString *path) {
 static BOOL LCUCSetThemeCacheFolder(NSString *name) {
     name = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if ([name isEqualToString:@"LCUCAnimCache"]) name = @"";
-    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *docs = LCUCDocuments();
     NSString *path = LCUCThemeCachePath(docs, name.length ? name : @"LCUCAnimCache", YES);
     if (!path) return NO;
     @synchronized (LCUCThemeCacheStore.class) {
-        if (name.length) [NSUserDefaults.standardUserDefaults setObject:name forKey:kLCUCThemeCacheFolder];
-        else [NSUserDefaults.standardUserDefaults removeObjectForKey:kLCUCThemeCacheFolder];
+        if (name.length) [UD() setObject:name forKey:kLCUCThemeCacheFolder];
+        else [UD() removeObjectForKey:kLCUCThemeCacheFolder];
         LCUCThemeStore = LCUCOpenThemeStore(path);
     }
     return YES;
@@ -47,21 +47,26 @@ static BOOL LCUCSetThemeCacheFolder(NSString *name) {
 
 static LCUCThemeCacheStore *LCUCSharedThemeStore(void) {
     @synchronized (LCUCThemeCacheStore.class) {
-        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        NSUserDefaults *defaults = UD();
         NSString *name = [defaults stringForKey:kLCUCThemeCacheFolder];
         if (name.length) {
-            NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+            NSString *docs = LCUCDocuments();
             NSString *path = LCUCThemeCachePath(docs, name, NO);
             if (path) {
                 if (![LCUCThemeStore.animCacheRootDir isEqualToString:path])
                     LCUCThemeStore = LCUCOpenThemeStore(path);
                 return LCUCThemeStore;
             }
+            if (![NSFileManager.defaultManager isReadableFileAtPath:docs]) {
+                if (!LCUCThemeStore) LCUCThemeStore = LCUCOpenThemeStore(nil);
+                return LCUCThemeStore;
+            }
             [defaults removeObjectForKey:kLCUCThemeCacheFolder];
             LCUCThemeStore = nil;
             dispatch_async(dispatch_get_main_queue(), ^{ LCUCNotifyThemeCacheFallback(); });
         }
-        if (!LCUCThemeStore) LCUCThemeStore = LCUCOpenThemeStore(nil);
+        if (!LCUCThemeStore || ![LCUCThemeStore.animCacheRootDir.lastPathComponent isEqual:@"LCUCAnimCache"])
+            LCUCThemeStore = LCUCOpenThemeStore(nil);
         return LCUCThemeStore;
     }
 }
@@ -69,7 +74,7 @@ static LCUCThemeCacheStore *LCUCSharedThemeStore(void) {
 // 仅当样式为 8、显式选择了完整主题模式、主题通过许可门控、且本地核心缓存已就绪时，主题控制器才接管悬浮按钮；
 // 首次离线或尚未下载完成时返回 nil，由旧分支（在线单片 / 哆啦A梦）无缝显示，关闭主题后原单片配置丝毫不丢。
 static inline NSString *LCUCSelectedPermittedThemeId(void) {
-    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    NSUserDefaults *ud = UD();
     NSString *mode = [ud stringForKey:kLCUCStyle8Mode];
     if (![mode isKindOfClass:NSString.class] || ![mode isEqualToString:@"theme"]) return nil;
     NSString *tid = [ud stringForKey:kLCUCSelectedThemeId];
@@ -82,7 +87,7 @@ static inline NSString *LCUCSelectedPermittedThemeId(void) {
 }
 
 static inline BOOL LCUCThemePeriodicPeekOn(void) {
-    id v = [NSUserDefaults.standardUserDefaults objectForKey:kLCUCThemeAutoPeek];
+    id v = [UD() objectForKey:kLCUCThemeAutoPeek];
     return [v isKindOfClass:NSNumber.class] ? [v boolValue] : NO;
 }
 
@@ -305,7 +310,7 @@ static inline BOOL LCUCThemePeriodicPeekOn(void) {
         _stateMachine.screenScale = w.screen.scale > 0 ? w.screen.scale : UIScreen.mainScreen.scale;
     }
     _stateMachine.periodicPeekEnabled = LCUCThemePeriodicPeekOn();
-    [_stateMachine setActivityFrequency:[NSUserDefaults.standardUserDefaults stringForKey:kLCUCActivityFrequencyKey] ?: @"high"];
+    [_stateMachine setActivityFrequency:[UD() stringForKey:kLCUCActivityFrequencyKey] ?: @"high"];
 }
 
 - (void)syncParametersWithFloatSize:(CGFloat)sz

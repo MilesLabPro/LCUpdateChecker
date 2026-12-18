@@ -24,7 +24,7 @@ static void LCUCFileLog(NSString *line){
     // 异步串行写日志：旧版每行同步 open/write/close，诊断几十行全堵调用线程（启动/检测卡顿）
     static dispatch_queue_t q; static dispatch_once_t once; static NSString *path;
     dispatch_once(&once,^{ q=dispatch_queue_create("LCUC.log",DISPATCH_QUEUE_SERIAL);
-        NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+        NSString *docs=LCUCDocuments();
         path=docs?[docs stringByAppendingPathComponent:@"LCUC.log"]:nil; });
     if(!path)return;
     NSString *entry=[NSString stringWithFormat:@"%@ %@\n",NSDate.date,line];
@@ -61,7 +61,6 @@ static NSString *const kEnabled=@"LCUC.enabled", *const kInterval=@"LCUC.interva
 static NSString *const kKeychainService=@"com.mutu.lcupdatechecker";
 
 // ---------- 工具 ----------
-static NSUserDefaults *UD(void){return NSUserDefaults.standardUserDefaults;}
 // JSON null 防护：GitHub/源 JSON 字段常为 null，NSNull 非 nil，?: 兜不住，必须类型校验
 static NSString *SafeString(id v){return [v isKindOfClass:NSString.class]?v:([v isKindOfClass:NSNumber.class]?[v stringValue]:nil);}
 static NSString *SafeStringOr(id v,NSString *def){return SafeString(v)?:def;}
@@ -337,10 +336,12 @@ static NSArray<NSDictionary*> *InstalledAppsImpl(BOOL verbose){
     }
     NSMutableArray *apps=[NSMutableArray array];
     NSMutableArray *dirs=[NSMutableArray array];
-    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    NSString *docs=LCUCDocuments();
     if(docs)[dirs addObject:[docs stringByAppendingPathComponent:@"Applications"]];
-    NSString *groupBase=[NSHomeDirectory() stringByAppendingPathComponent:@"../Shared/AppGroup"];
-    for(NSString *g in [NSFileManager.defaultManager contentsOfDirectoryAtPath:groupBase error:nil]?:@[])
+    NSString *group=[NSUserDefaults respondsToSelector:@selector(lcAppGroupPath)] ? NSUserDefaults.lcAppGroupPath : nil;
+    if(group.length)[dirs addObject:[group stringByAppendingPathComponent:@"LiveContainer/Applications"]];
+    NSString *groupBase=[(LCUCHostHome() ?: NSHomeDirectory()) stringByAppendingPathComponent:@"../Shared/AppGroup"];
+    for(NSString *g in group.length ? @[] : ([NSFileManager.defaultManager contentsOfDirectoryAtPath:groupBase error:nil]?:@[]))
         [dirs addObject:[[groupBase stringByAppendingPathComponent:g] stringByAppendingPathComponent:@"LiveContainer/Applications"]];
     NSMutableSet *seen=[NSMutableSet set];
     for(NSString *dir in dirs){
@@ -379,7 +380,7 @@ static NSArray<NSDictionary*> *InstalledApps(void){return InstalledAppsImpl(YES)
 
 static NSArray<NSString*> *AllSourceURLs(void){
     NSMutableArray *out=[NSMutableArray array];
-    id stored=[UD() objectForKey:@"LCAltStoreSourceURLs"];
+    id stored=LCUCHostSources();
     Diag(@"LCAltStoreSourceURLs 原始类型: %@",stored?NSStringFromClass([stored class]):@"(空，未在LC添加源)");
     if([stored isKindOfClass:NSArray.class])
         for(id u in stored) if([u isKindOfClass:NSString.class]&&[u length]&&![out containsObject:u])[out addObject:u];
@@ -597,7 +598,7 @@ static void CheckSelfUpdate(void(^done)(void)){
 // 优先 dladdr 定位自身当前加载路径所在目录（即 Tweaks 文件夹），自动覆盖替换，用户只需重新签名+重启。
 static NSString *SelfDylibTargetPath(void){
     NSFileManager *fm=NSFileManager.defaultManager;
-    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    NSString *docs=LCUCDocuments();
     Dl_info info; memset(&info,0,sizeof(info));
     NSString *loaded=nil;
     if(dladdr((void *)LCUCFileLog,&info)&&info.dli_fname)
@@ -674,7 +675,7 @@ static BOOL AtomicReplaceSelfDylib(NSData *data,NSString *target,NSString **errM
 }
 // 清理旧版本带版本号的下载残留（LCUpdateChecker-x.y.z.dylib），只留固定文件名
 static void CleanupVersionedSelfDownloads(void){
-    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    NSString *docs=LCUCDocuments();
     if(!docs.length)return;
     NSFileManager *fm=NSFileManager.defaultManager;
     for(NSString *name in [fm contentsOfDirectoryAtPath:docs error:nil]?:@[]){
@@ -727,7 +728,7 @@ static void DownloadSelfUpdate(void){
                     CleanupVersionedSelfDownloads();
                 }else{
                     // 自动替换失败才兜底：固定文件名存 Documents，提示手动替换并说明原因
-                    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+                    NSString *docs=LCUCDocuments();
                     saved=docs?[docs stringByAppendingPathComponent:@"LCUpdateChecker.dylib"]:nil;
                     NSError *we=nil;
                     ok=saved&&[data writeToFile:saved options:NSDataWritingAtomic error:&we];
@@ -1071,12 +1072,12 @@ static void ConsiderUpdate(NSMutableDictionary *found,NSDictionary *ignored,NSDi
 static void CheckLocalMode(NSArray *apps,NSDictionary *ignored,NSMutableDictionary *found){
     NSMutableDictionary *byBid=[NSMutableDictionary dictionary];
     for(NSDictionary *a in apps){byBid[a[@"bundleId"]]=a; byBid[a[@"cfBundleId"]]=a;}
-    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    NSString *docs=LCUCDocuments();
     if(!docs){Diag(@"本地检测：Documents 不可用");return;}
     NSDirectoryEnumerator *en=[NSFileManager.defaultManager enumeratorAtPath:docs];
     NSInteger ipaCount=0,jsonCount=0;
     for(NSString *rel in en){
-        if([rel hasPrefix:@"Applications/"]||[rel hasPrefix:@"LCUCDownloads/"]||[rel hasPrefix:@"Tweaks/"]){[en skipDescendants];continue;}
+        if([rel isEqual:@"Data"]||[rel isEqual:@"Applications"]||[rel isEqual:@"LCUCDownloads"]||[rel isEqual:@"Tweaks"]){[en skipDescendants];continue;}
         if([rel.pathExtension.lowercaseString isEqualToString:@"app"]){[en skipDescendants];continue;}
         NSString *ext=rel.pathExtension.lowercaseString;
         NSString *full=[docs stringByAppendingPathComponent:rel];
@@ -1154,7 +1155,12 @@ static void LoadCache(void){
         else if(u.bundleId.length)LCUC_LOG(@"loadCache: %@ %@ 已忽略此版本，缓存不恢复提醒",u.appName,u.latestVersion);
     }
     BOOL filtered=m.count!=([_cache isKindOfClass:NSArray.class]?((NSArray*)_cache).count:0);
-    void (^assign)(void)=^{ gUpdates=m; if(filtered)SaveCache(m); }; // 有过滤才回写，启动不无谓写 defaults
+    void (^assign)(void)=^{
+        id latest=[UD() objectForKey:kCachedUpdates];
+        if(latest!=_cache && ![latest isEqual:_cache])return;
+        gUpdates=m;
+        if(filtered)SaveCache(m);
+    };
     if(NSThread.isMainThread)assign();
     else dispatch_async(dispatch_get_main_queue(),assign); // 后台只解析，改 gUpdates 只在主线程防竞态
     LCUC_LOG(@"loaded %lu cached updates",(unsigned long)m.count);
@@ -1450,7 +1456,7 @@ static void HandToLCInstall(NSURL *fileURL){
     else go();
 }
 static NSString *DownloadPathForUpdate(LCUCUpdate *up){
-    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    NSString *docs=LCUCDocuments();
     NSString *inbox=[docs stringByAppendingPathComponent:@"LCUCDownloads"];
     NSError *derr=nil;
     if(![NSFileManager.defaultManager createDirectoryAtPath:inbox withIntermediateDirectories:YES attributes:nil error:&derr])
@@ -2545,7 +2551,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
 - (void)showSources{
     NSArray *extra=SafeArray([UD() objectForKey:kExtraSources]);
     NSArray *disabled=SafeArray([UD() objectForKey:kDisabledSources]);
-    id stored=[UD() objectForKey:@"LCAltStoreSourceURLs"];
+    id stored=LCUCHostSources();
     NSMutableArray *lc=[NSMutableArray array];
     if([stored isKindOfClass:NSArray.class])for(id u in stored)if([u isKindOfClass:NSString.class])[lc addObject:u];
     NSMutableString *msg=[NSMutableString stringWithString:@"LC 已添加源:\n"];
@@ -2778,7 +2784,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
             message:@"上次启动初始化未完成，本次已暂停自动检测与红点 hook（手动立即检测不受影响）。退出后重启 LiveContainer 恢复全部功能。"
             preferredStyle:UIAlertControllerStyleAlert];
         [ac addAction:[UIAlertAction actionWithTitle:@"退出并清除标记" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
-            gSafeMode=NO; [UD() setBool:NO forKey:@"LCUC.starting"];
+            gSafeMode=NO; [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"LCUC.starting"];
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{[UD() synchronize];});
             LCUC_LOG(@"safe mode exited manually");
             [self reload];
@@ -2796,7 +2802,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
 
 // ---------- 桌面宠物形象（全身卡通，程序绘制多帧动画，不打包官方素材） ----------
 static NSString *FloatCustomCachePath(void){
-    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    NSString *docs=LCUCDocuments();
     return docs?[docs stringByAppendingPathComponent:@"LCUCFloatAvatar.img"]:nil;
 }
 static UIImage *gFloatCustomCache; static NSString *gFloatCustomCacheKey;
@@ -2856,7 +2862,7 @@ static void DownloadFloatCustomImage(NSString *urlStr,void(^done)(BOOL ok,NSStri
 // 桌面宠物动态走 transform 动画（呼吸浮动/倾斜/探头/更新闪烁跳跃），缓存图本身不重绘。
 static NSString *WhaleSelectedName(void){return SafeString([UD() objectForKey:kWhaleSelected]);}
 static NSString *WhaleCacheDir(void){
-    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    NSString *docs=LCUCDocuments();
     if(!docs)return nil;
     NSString *dir=[docs stringByAppendingPathComponent:@"LCUCWhaleCache"];
     [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
@@ -3349,7 +3355,7 @@ static void DownloadWhaleImage(NSString *name,NSString *urlStr,void(^done)(BOOL 
 static NSString *AnimSelectedTitle(void){return SafeString([UD() objectForKey:kAnimSelectedTitle]);}
 static NSString *AnimProjectKey(NSInteger p){return p==1?@"hash":@"whale";}
 static NSString *AnimCacheDir(NSInteger p){
-    NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    NSString *docs=LCUCDocuments();
     if(!docs)return nil;
     NSString *d=[[docs stringByAppendingPathComponent:@"LCUCAnimCache"] stringByAppendingPathComponent:AnimProjectKey(p)];
     [NSFileManager.defaultManager createDirectoryAtPath:d withIntermediateDirectories:YES attributes:nil error:nil];
@@ -4216,6 +4222,15 @@ static NSArray<UIImage*> *DoraemonFrames(void){ // 72 帧预绘制缓存复用�
 - (void)setPetFrames:(NSArray<UIImage*>*)frames interval:(NSTimeInterval)iv fade:(NSTimeInterval)fd;
 - (void)cancelFloatPeek;
 @end
+static NSDictionary *LCUCFloatPreferences(void){
+    NSArray *keys=@[kTriggerType,kTriggerFingers,kFloatStyle,kFloatSize,kFloatAlpha,kFloatDockDelay,
+                    kFloatDockOn,kFloatPos,kFloatCustomURL,kAnimSelected,kLCUCStyle8Mode,kLCUCSelectedThemeId,
+                    kLCUCThemeAutoPeek,kLCUCActivityFrequencyKey,kLCUCThemeCacheFolder,kLCUCThemeDirectory,kLCUCThemeFolder];
+    NSMutableDictionary *values=[NSMutableDictionary dictionary];
+    for(NSString *key in keys)values[key]=[UD() objectForKey:key];
+    return values;
+}
+
 @implementation LCUCManager
 + (instancetype)shared{static id s;static dispatch_once_t t;dispatch_once(&t,^{s=[self new];});return s;}
 - (BOOL)gestureRecognizer:(UIGestureRecognizer*)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)o{return YES;}
@@ -4234,6 +4249,20 @@ static NSArray<UIImage*> *DoraemonFrames(void){ // 72 帧预绘制缓存复用�
     [self openSettings];
 }
 - (void)installGesture:(BOOL)force{
+    static NSDictionary *previous;
+    NSDictionary *current=LCUCFloatPreferences();
+    if(previous && ![previous isEqual:current]){
+        force=YES;
+        if(![previous[kAnimSelected] ?: @"" isEqual:current[kAnimSelected] ?: @""]){
+            gAnimFrames=nil; gAnimFramesKey=nil;
+        }
+        for(NSString *key in @[kLCUCThemeCacheFolder,kLCUCThemeDirectory,kLCUCThemeFolder]){
+            if([previous[key] ?: @"" isEqual:current[key] ?: @""])continue;
+            @synchronized(LCUCThemeCacheStore.class){LCUCThemeStore=nil;}
+            break;
+        }
+    }
+    previous=current;
     NSInteger type=TriggerType();
     if(type!=3){ // 非桌面宠物触发绝不显示卡通：先移除再谈窗口，切换立即隐藏
         [[LCUCThemeRuntimeController shared] detachFromButton];
@@ -4678,10 +4707,10 @@ __attribute__((constructor)) static void LCUCInit(void){
         // 导致进入 LC 约 6 秒卡通才出现。窗口未就绪时 0.1 秒间隔短重试（最多约 3 秒）。
         // 启动保护：先读上次标记再置位。旧版先 setBool:YES 再判断，标记恒为真，
         // 导致每次启动必进安全模式、手动检测被禁用（0.5.5 实锤 bug）。
-        BOOL _prevStarting=[UD() boolForKey:@"LCUC.starting"];
+        BOOL _prevStarting=[NSUserDefaults.standardUserDefaults boolForKey:@"LCUC.starting"];
         if(_prevStarting)gSafeMode=YES; // 上次初始化未完成就崩了，本次只禁自动/hook
-        [UD() setBool:YES forKey:@"LCUC.starting"];
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{[UD() synchronize];}); // 标记及时落盘，崩溃才判得准；正常完成会在 init 末尾清除
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"LCUC.starting"];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{[NSUserDefaults.standardUserDefaults synchronize];});
         if(!gUpdates)gUpdates=[NSMutableDictionary dictionary];
         @try{[LCUCManager.shared installGesture:NO];}@catch(NSException *e){}
         if(TriggerType()==3&&!LCUCManager.shared.floatBtn){
@@ -4725,7 +4754,7 @@ __attribute__((constructor)) static void LCUCInit(void){
         });
         if(!gSafeMode){
             Swizzle(UIWindow.class,@selector(motionEnded:withEvent:),(IMP)MotionEnded,&origMotionEnded);
-            Class banner=NSClassFromString(SafeString([UD() objectForKey:@"LCUC.bannerClass"])?:@"")
+            Class banner=NSClassFromString(SafeString([NSUserDefaults.standardUserDefaults objectForKey:@"LCUC.bannerClass"])?:@"")
                 ?:NSClassFromString(@"LCAppBannerRootView")
                 ?:NSClassFromString(@"LiveContainerSwiftUI.LCAppBannerRootView")
                 ?:NSClassFromString(@"LiveContainer.LCAppBannerRootView");
@@ -4744,7 +4773,7 @@ __attribute__((constructor)) static void LCUCInit(void){
                     }
                 }
             }
-            if(banner)[UD() setObject:NSStringFromClass(banner) forKey:@"LCUC.bannerClass"]; // 缓存类名，下次启动免全类表扫描
+            if(banner)[NSUserDefaults.standardUserDefaults setObject:NSStringFromClass(banner) forKey:@"LCUC.bannerClass"]; // 缓存类名，下次启动免全类表扫描
             LCUC_LOG(@"banner class=%@",banner?NSStringFromClass(banner):@"NOT FOUND");
             if(banner&&[banner isSubclassOfClass:UIView.class]){
                 Swizzle(banner,@selector(layoutSubviews),(IMP)BannerLayout,&origBannerLayout);
@@ -4764,9 +4793,21 @@ __attribute__((constructor)) static void LCUCInit(void){
         [NSNotificationCenter.defaultCenter addObserverForName:@"LCUCFloatStateChanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
             @try{[LCUCManager.shared refreshFloatState];}@catch(NSException *e){}}];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
-            [LCUCManager.shared stopFloatAnimations];}];
+            [LCUCManager.shared stopFloatAnimations];
+            [UD() synchronize];
+        }];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+            [UD() synchronize];
+            LCUCHostSources();
             @try{[LCUCManager.shared installGesture:NO];}@catch(NSException *e){LCUC_LOG(@"installGesture exception: %@",e);}
+            if(!gChecking){
+                @synchronized(NSNumber.class){gInstalledCache=nil; gInstalledCacheAt=nil;}
+                LoadCache();
+                LoadSelfCache();
+            }
+            [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCSharedSettingsChanged" object:nil];
+            [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCUpdatesChanged" object:nil];
+            [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];
             // 回前台只过间隔门：未到只读缓存红点，不扫描不联网
             MaybeAutoCheck(@"回前台",nil);
         }];
@@ -4782,9 +4823,9 @@ __attribute__((constructor)) static void LCUCInit(void){
         [NSTimer scheduledTimerWithTimeInterval:1800 repeats:YES block:^(NSTimer *t){MaybeAutoCheck(@"定时",nil);}];
         // 初始化步骤全部完成即清启动标记（旧版等10秒：期间任何崩溃/杀进程都会让下次进安全模式，
         // 形成「首进崩、次进安全模式无标记无检测」的交替假象）
-        [UD() setBool:NO forKey:@"LCUC.starting"];
+        [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"LCUC.starting"];
         // synchronize 是同步落盘，主线程调用直接卡首帧；放后台刷
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{[UD() synchronize];});
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{[NSUserDefaults.standardUserDefaults synchronize];[UD() synchronize];});
         LCUC_LOG(@"init ok %.0fms, startup guard cleared",(NSDate.date.timeIntervalSince1970-_t0)*1000);
       }@catch(NSException *e){
         LCUC_LOG(@"LCUCInit exception: %@",e);

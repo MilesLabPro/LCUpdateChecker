@@ -1,5 +1,6 @@
 #pragma once
 #import "LCUCThemeRollingClip.h"
+#import "LCUCSharedStorage.h"
 
 static NSString *LCUCThemeCachePath(NSString *documents, NSString *name, BOOL create) {
     if (!documents.length || !name.length || [name hasPrefix:@"."] || [name containsString:@"/"] ||
@@ -89,7 +90,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
 - (instancetype)initWithAnimCacheRootDir:(NSString *)rootDir {
     if ((self = [super init])) {
         if (!rootDir.length) {
-            NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+            NSString *docs = LCUCDocuments();
             rootDir = [docs stringByAppendingPathComponent:@"LCUCAnimCache"];
         }
         _animCacheRootDir = [rootDir copy];

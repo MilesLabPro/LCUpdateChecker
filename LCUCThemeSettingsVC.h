@@ -1,7 +1,6 @@
 #pragma once
 #import "LCUCThemeRuntime+Render.h"
 
-static NSUserDefaults *UD(void);
 static NSArray<NSString *> *LCUCActivityChoices(void) {
     return @[@"low", @"medium", @"high"];
 }
@@ -94,6 +93,8 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"贴边主题";
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(_refreshVisibleThemes)
+                                              name:@"LCUCSharedSettingsChanged" object:nil];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"清理缓存"
                                                                               style:UIBarButtonItemStylePlain
                                                                              target:self
@@ -102,6 +103,14 @@ static NSArray<NSString *> *LCUCActivityChoices(void) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [self _scanThemes];
+}
+
+- (void)_refreshVisibleThemes {
+    if (self.viewIfLoaded.window) [self _scanThemes];
+}
+
+- (void)_scanThemes {
     if (_progressStage) return;
     LCUCThemeCacheStore *store = LCUCSharedThemeStore();
     NSString *directory = LCUCThemeDirectory();

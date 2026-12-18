@@ -1,6 +1,7 @@
 // test_theme_resource.m — 资源层与逐帧解码器离线单测（覆盖文档 2.5 & 3.1 步骤 3 验收条件）
 #import "LCUCThemeResource.h"
 #include <stdio.h>
+#include <stdlib.h>
 
 static int gPass = 0, gFail = 0;
 #define CHECK(cond, msg, ...) do { \
@@ -73,6 +74,58 @@ static void PumpMainLoopMs(int ms) {
     NSDate *until = [NSDate dateWithTimeIntervalSinceNow:ms / 1000.0];
     while ([until timeIntervalSinceNow] > 0) {
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true);
+    }
+}
+
+static void TestHostPreferences(void) {
+    NSString *prefix = [@"LCUCThemeTest." stringByAppendingString:NSUUID.UUID.UUIDString];
+    NSString *hostName = [prefix stringByAppendingString:@".host"];
+    NSString *sharedName = [prefix stringByAppendingString:@".shared"];
+    NSUserDefaults *host = [[NSUserDefaults alloc] initWithSuiteName:hostName];
+    NSUserDefaults *shared = [[NSUserDefaults alloc] initWithSuiteName:sharedName];
+    @try {
+        NSArray *excluded = @[@"LCUC.starting", @"LCUC.bannerClass", @"LCUC.lastDiag", @"LCUCother", @"unrelated"];
+        for (NSString *key in excluded) [host setObject:@"private" forKey:key];
+        [host setObject:@"pets/A" forKey:@"LCUC.folder"];
+        [host setBool:YES forKey:@"LCUC.enabled"];
+        [shared setBool:NO forKey:@"LCUC.enabled"];
+        LCUCMigrateHostPreferences(host, shared);
+        NSDictionary *values = [shared persistentDomainForName:sharedName];
+        CHECK([values[@"LCUC.folder"] isEqual:@"pets/A"], "Copy host preference into shared suite");
+        CHECK([values[@"LCUC.enabled"] isEqual:@NO], "Preserve explicit false in shared suite");
+        for (NSString *key in excluded)
+            CHECK(!values[key], "Skip nonportable key %s", key.UTF8String);
+
+        [shared removeObjectForKey:@"LCUC.folder"];
+        [host setObject:@"late" forKey:@"LCUC.newKey"];
+        NSUserDefaults *reopened = [[NSUserDefaults alloc] initWithSuiteName:sharedName];
+        LCUCMigrateHostPreferences(host, reopened);
+        CHECK(![reopened objectForKey:@"LCUC.folder"], "Never resurrect a removed shared preference");
+        CHECK(![reopened objectForKey:@"LCUC.newKey"], "Do not merge later host changes");
+    } @finally {
+        [host removePersistentDomainForName:hostName];
+        [shared removePersistentDomainForName:sharedName];
+    }
+}
+
+static void TestHostDocuments(NSString *documents, NSArray *expected) {
+    const char *original = getenv("LC_HOME_PATH");
+    NSString *saved = original ? [NSString stringWithUTF8String:original] : nil;
+    NSString *home = documents.stringByDeletingLastPathComponent;
+    @try {
+        CHECK(setenv("LC_HOME_PATH", home.fileSystemRepresentation, 1) == 0, "Set mock host home");
+        CHECK([LCUCDocuments() isEqual:documents], "Resolve host Documents");
+        LCUCThemeCacheStore *store = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:nil];
+        CHECK([store.animCacheRootDir isEqual:[documents stringByAppendingPathComponent:@"LCUCAnimCache"]],
+              "Use host animation cache by default");
+        CHECK([[[store scanThemeDirectory:@"pets"] valueForKey:@"folder"] isEqual:expected],
+              "Default store scans host pets");
+        CHECK(setenv("LC_HOME_PATH", documents.fileSystemRepresentation, 1) == 0, "Change mock host home");
+        CHECK([LCUCDocuments() isEqual:[documents stringByAppendingPathComponent:@"Documents"]],
+              "Recompute Documents when host home changes");
+    } @finally {
+        int result = saved ? setenv("LC_HOME_PATH", saved.UTF8String, 1) : unsetenv("LC_HOME_PATH");
+        CHECK(result == 0, "Restore original host home");
     }
 }
 
@@ -154,6 +207,7 @@ static void TestThemeDirectory(NSString *sandbox, NSData *webp) {
 
     NSArray<NSDictionary *> *entries = [store scanThemeDirectory:@"pets"];
     NSArray *expected = @[@"pets/A", @"pets/Z"];
+    TestHostDocuments(sandbox, expected);
     CHECK([[entries valueForKey:@"folder"] isEqual:expected], "Only valid direct children, sorted by folder");
     CHECK(![LCUCThemeCacheStore preferredEntry:nil inThemes:entries] && !store.localEntry,
           "Scanning never selects a theme");
@@ -265,6 +319,7 @@ int main(void) {
         // 2. 构造符合批准摘要的测试版或者直接用真实批准 theme.json 结构的离线测试
         // 这里检验损坏包、断网回退、连续轮换 > 3 个主题动作无反复下载、且旧 3 个单片不受影响
         NSData *minWebP = MakeSyntheticMinimalWebP();
+        TestHostPreferences();
         TestThemeDirectory([sandbox stringByAppendingPathComponent:@"Documents"], minWebP);
         CHECK(LCUCThemeValidateAssetData(minWebP, @"webp", NULL), "Minimal synthetic WebP decodes cleanly");
         CHECK(!LCUCThemeValidateAssetData([@"<html>404 SPA</html>" dataUsingEncoding:NSUTF8StringEncoding], @"webp", NULL),
