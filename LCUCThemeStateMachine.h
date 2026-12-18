@@ -112,6 +112,7 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 - (LCUCThemeDisplayDecision *)endHoldPeekAtMs:(double)nowMs;
 - (LCUCThemeDisplayDecision *)enterMiniNowAtMs:(double)nowMs skipCrabwalk:(BOOL)skipCrabwalk;
 - (LCUCThemeDisplayDecision *)expandFromMiniAtMs:(double)nowMs;
+- (LCUCThemeDisplayDecision *)dockOnEnterAtMs:(double)nowMs;
 
 // Internal helpers shared with Timeline category
 - (void)_bumpGeneration;
@@ -407,6 +408,25 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
         return [self currentDecisionAtMs:nowMs];
     }
     return [self _startMiniEnterClipAtMs:nowMs];
+}
+
+// 进入时直接收起贴边：不做展开/入边过渡动画
+- (LCUCThemeDisplayDecision *)dockOnEnterAtMs:(double)nowMs {
+    if ([self _isMiniPosition] || _positionStage == LCUCThemePosDragging) {
+        return [self currentDecisionAtMs:nowMs];
+    }
+    [self _bumpGeneration];
+    _dockDeadlineMs = 0;
+    _holdingPeek = NO;
+    [self _cancelPeekTimers];
+    _stageMoveStartMs = _stageMoveEndMs = 0;
+    _clipEndMs = 0;
+    _sleepStage = LCUCThemeSleepAwake;
+    _sleepStageEndMs = 0;
+    _positionStage = LCUCThemePosDocked;
+    [self _schedulePeriodicPeekFromMs:nowMs];
+    [self _consumePendingBatchIfReadyAtMs:nowMs];
+    return [self currentDecisionAtMs:nowMs];
 }
 
 - (LCUCThemeDisplayDecision *)_startMiniEnterClipAtMs:(double)nowMs {

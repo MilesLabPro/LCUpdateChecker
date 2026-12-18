@@ -377,6 +377,31 @@ static void TestExpandAndCollapse(LCUCThemeSnapshot *snapshot) {
           "Foreground does not replay expired expansion");
 }
 
+// 进入时直接以贴边收起态启动：不经过展开/入边过渡，不播进入片段
+static void TestEnterDocked(LCUCThemeSnapshot *snapshot) {
+    for (NSNumber *left in @[@NO, @YES]) {
+        LCUCThemeStateMachine *machine = [[LCUCThemeStateMachine alloc] initWithSnapshot:snapshot nowMs:0];
+        machine.assetReadyLookup = ^BOOL(NSString *file) { return YES; };
+        machine.clipDurationMsLookup = ^double(NSString *file) { return 1000; };
+        [machine endDragToLeft:left.boolValue alreadyNearEdge:YES nowMs:0];
+        LCUCThemeDisplayDecision *expanded = [machine currentDecisionAtMs:0];
+        LCUCThemeDisplayDecision *dock = [machine dockOnEnterAtMs:100];
+        CHECK(dock.positionStage == LCUCThemePosDocked, "Enter docks directly without transition");
+        CHECK(!dock.animatePosition && dock.positionAnimDurationSec == 0, "Enter dock has no movement animation");
+        CHECK(dock.miniMode && [dock.logicalState isEqualToString:@"mini-idle"], "Enter shows docked idle state");
+        CHECK(fabs(dock.targetCenterX - expanded.targetCenterX) > 1, "Enter dock moves to screen edge position");
+        CHECK(dock.alpha < 0.999, "Enter dock uses docked alpha");
+        LCUCThemeDisplayDecision *settled = [machine advanceToMs:500];
+        CHECK(settled.positionStage == LCUCThemePosDocked && !settled.animatePosition,
+              "Enter dock stays docked without replaying transition");
+        // 之后短点仍可正常展开
+        BOOL open = YES;
+        LCUCThemeDisplayDecision *expand = [machine tapAtMs:600 didOpenSettings:&open];
+        CHECK(!open && expand.positionStage == LCUCThemePosExpanding && expand.animatePosition,
+              "Tap after enter dock expands normally");
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         // 1. 两套本地主题均可用；Hash 在线源尚未配置
@@ -409,6 +434,7 @@ int main(void) {
         CHECK(whale.miniStates.count == 11, "Whale must have 11 mini states");
         TestActivities(whale);
         TestExpandAndCollapse(whale);
+        TestEnterDocked(whale);
         CHECK(whale.sleepPeekSpec.hasDelayMs && whale.sleepPeekSpec.delayMs == 0.0, "Explicit 0ms delay preserved");
         CHECK([whale.mirroredFiles[@"whale-chan-mini-sleep-idle.webp"] isEqualToString:@"whale-chan-mini-sleep-left.webp"],
               "Whale non-suffix sleep mirror mapping preserved");

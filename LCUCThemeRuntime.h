@@ -327,7 +327,8 @@ static inline BOOL LCUCThemePeriodicPeekOn(void) {
     }
     [_stateMachine setChecking:checking nowMs:now];
     [LCUCSharedThemeStore() prefetchForSnapshot:_activeSnapshot onLeft:onLeft];
-    [self _applyDecision:[_stateMachine currentDecisionAtMs:now]];
+    // 进入时直接收起贴边，不做展开过渡
+    [self _applyDecision:[_stateMachine dockOnEnterAtMs:now]];
 }
 
 - (void)detachFromButton {
