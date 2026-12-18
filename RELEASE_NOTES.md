@@ -1,3 +1,3 @@
-## LCUpdateChecker 0.4.9
+## LCUpdateChecker 0.5.0
 
 设置 UI 优化

@@ -1,4 +1,4 @@
-// LCUpdateChecker 0.4.9 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
+// LCUpdateChecker 0.5.0 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
 // 三指按压打开设置；读 LCAltStoreSourceURLs 源，bundleId 匹配版本；图标红点，按压弹菜单。
 #import <UIKit/UIKit.h>
 #import <Security/Security.h>
@@ -13,7 +13,7 @@
 #import <errno.h>
 #import <string.h>
 
-#define LCUC_VERSION @"0.4.9"
+#define LCUC_VERSION @"0.5.0"
 static NSString *const kLCUCRepo=@"githubdulong/LCUpdateChecker";
 
 static BOOL gSafeMode=NO;
