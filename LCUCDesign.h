@@ -7,7 +7,7 @@
 // 字号细腻化（用户反馈文字又粗又深不精致）：整体降半档、字重降一档，
 // 标题色不用纯 labelColor（深色下纯白发粗），用 92% 透明度柔化；副标题同理。
 static inline UIFont *LCUCFontRowTitle(void){ return [UIFont systemFontOfSize:14]; }
-static inline UIFont *LCUCFontRowDetail(void){ return [UIFont systemFontOfSize:12]; }
+static inline UIFont *LCUCFontRowDetail(void){ return [UIFont systemFontOfSize:13]; }
 static inline UIFont *LCUCFontHeaderTitle(void){ return [UIFont systemFontOfSize:12 weight:UIFontWeightMedium]; }
 static inline UIFont *LCUCFontHeaderDesc(void){ return [UIFont systemFontOfSize:12]; }
 static inline UIFont *LCUCFontBadge(void){ return [UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium]; }

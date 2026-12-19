@@ -587,7 +587,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
             for (NSDictionary *it in _entries) // 只读已扫描缓存，cell 渲染不扫盘
                 if (it[@"anim"] && [it[@"project"] integerValue] == proj && [it[@"id"] isEqual:aid]) path = it[@"path"];
             NSString *key = [@"anim|" stringByAppendingString:sel];
-            [self _row:cell title:AnimSelectedTitle().length ? AnimSelectedTitle() : AnimKnownTitle(proj, aid)
+            [self _row:cell title:AnimSelectedTitle().length ? LCUC_L(AnimSelectedTitle()) : AnimKnownTitle(proj, aid)
              secondary:[NSString stringWithFormat:LCUC_L(@"%@ · 使用中"), proj == 1 ? LCUC_L(@"哈希仙人动画") : LCUC_L(@"鲸鱼娘动画")]
                  image:_previewCache[key] symbol:@"pawprint.fill"];
             // 当前行预览放大到 72，与主题当前行一致
@@ -616,7 +616,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
         }
     } else if (kind == 1) {
         if (ip.row == 0) {
-            [self _row:cell title:LCUC_L(@"下载主题") secondary:LCUC_L(@"Codex Pets / 鲸鱼娘 / 哈希仙人")
+            [self _row:cell title:LCUC_L(@"下载主题") secondary:LCUC_L(@"Codex Pets / 鲸鱼娘 / 哈希仙人 / Clawd 官方")
                  image:nil symbol:@"arrow.down.circle"];
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else if (ip.row < 3) {

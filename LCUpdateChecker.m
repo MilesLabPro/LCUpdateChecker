@@ -1,4 +1,4 @@
-// LCUpdateChecker 0.9.0 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
+// LCUpdateChecker 0.9.1 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
 // 三指按压打开设置；读 LCAltStoreSourceURLs 源，bundleId 匹配版本；图标红点，按压弹菜单。
 #import <UIKit/UIKit.h>
 #import <Security/Security.h>
@@ -16,7 +16,7 @@
 #import "LCUCDesign.h"
 #import "LCUCThemeUI.h"
 
-#define LCUC_VERSION @"0.9.0"
+#define LCUC_VERSION @"0.9.1"
 static NSString *const kLCUCRepo=@"githubdulong/LCUpdateChecker";
 
 static BOOL gSafeMode=NO;
@@ -2843,7 +2843,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
         if(item==8)c.detailTextLabel.text=[NSString stringWithFormat:LCUC_L(@"额外%lu 停用%lu"),(unsigned long)[SafeArray([UD() objectForKey:kExtraSources]) count],(unsigned long)[SafeArray([UD() objectForKey:kDisabledSources]) count]];
         if(item==9){NSDictionary *b=SafeDict([UD() objectForKey:kBindings]);NSDictionary *cd=SafeDict([UD() objectForKey:kCandidates]);
             c.detailTextLabel.text=[NSString stringWithFormat:LCUC_L(@"已绑定%lu 待确认%lu"),(unsigned long)b.count,(unsigned long)cd.count];}
-        if(item==10)c.detailTextLabel.text=[NSString stringWithFormat:LCUC_L(@"%lu 个"),(unsigned long)[SafeDict([UD() objectForKey:kIgnored]) count]];
+        if(item==10){NSUInteger n=[SafeDict([UD() objectForKey:kIgnored]) count];c.detailTextLabel.text=n==1?LCUC_L(@"1 个"):[NSString stringWithFormat:LCUC_L(@"%lu 个"),(unsigned long)n];}
         if(item==11){UISegmentedControl *sg=([oldAcc isKindOfClass:UISegmentedControl.class]&&[(UISegmentedControl*)oldAcc numberOfSegments]==2)?(UISegmentedControl*)oldAcc:[[UISegmentedControl alloc] initWithItems:@[LCUC_L(@"红点"),LCUC_L(@"版本号")]];[sg removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
             sg.selectedSegmentIndex=BadgeStyle()==1?1:0; sg.tag=11; [sg setTitle:LCUC_L(@"红点") forSegmentAtIndex:0]; [sg setTitle:LCUC_L(@"版本号") forSegmentAtIndex:1];
             [sg setTitleTextAttributes:@{NSFontAttributeName:LCUCFontSegmented()} forState:UIControlStateNormal];
@@ -2951,7 +2951,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
         sl=[UISlider new]; sl.tag=78; sl.continuous=YES; sl.translatesAutoresizingMaskIntoConstraints=NO;
         [sl addTarget:self action:@selector(floatSliderChanged:) forControlEvents:UIControlEventValueChanged];
         [sl addTarget:self action:@selector(floatSliderEnded:) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
-        val=[UILabel new]; val.tag=77; val.font=[UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightRegular];
+        val=[UILabel new]; val.tag=77; val.font=[UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightRegular];
         val.textColor=LCUCColorRowDetail(); val.textAlignment=NSTextAlignmentRight;
         val.numberOfLines=1; val.lineBreakMode=NSLineBreakByTruncatingTail;
         val.translatesAutoresizingMaskIntoConstraints=NO;
@@ -2965,7 +2965,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
             [sl.centerYAnchor constraintEqualToAnchor:c.contentView.centerYAnchor],
             [val.trailingAnchor constraintEqualToAnchor:c.contentView.trailingAnchor constant:-16],
             [val.centerYAnchor constraintEqualToAnchor:c.contentView.centerYAnchor],
-            [val.widthAnchor constraintEqualToConstant:68]]];
+            [val.widthAnchor constraintEqualToConstant:76]]];
     }else{ ttl=[c.contentView viewWithTag:76]; sl=[c.contentView viewWithTag:78]; val=[c.contentView viewWithTag:77]; }
     ttl.text=@[LCUC_L(@"桌面宠物大小"),LCUC_L(@"靠边后透明度"),LCUC_L(@"靠边隐藏延迟"),LCUC_L(@"探头间隔")][MAX(0,MIN(3,row-18))];
     ttl.textColor=LCUCColorRowTitle(); val.textColor=LCUCColorRowDetail(); // 复用 cell 明暗切换刷新动态色
