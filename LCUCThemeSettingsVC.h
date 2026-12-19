@@ -43,7 +43,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"宠物形象";
+    self.title = LCUC_L(@"宠物形象");
     LCUCStyleTable(self.tableView);
     self.tableView.estimatedRowHeight = LCUCRowHeightPet;
     self.tableView.estimatedSectionHeaderHeight = 58;
@@ -268,8 +268,8 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
         NSDictionary *customAttrs = customPath ? [NSFileManager.defaultManager
             attributesOfItemAtPath:customPath error:NULL] : nil;
         if ([customAttrs[NSFileSize] unsignedLongLongValue] > 0)
-            [entries addObject:@{@"custom":@YES, @"name":@"自定义图片",
-                                 @"path":customPath, @"source":@"自定义"}];
+            [entries addObject:@{@"custom":@YES, @"name":LCUC_L(@"自定义图片"),
+                                 @"path":customPath, @"source":LCUC_L(@"自定义")}];
         LCUCThemeCacheStore *downloads = LCUCNewThemeStore(store.animCacheRootDir);
         LCUCThemeSnapshot *current = nil;
         NSString *currentFolder = nil;
@@ -428,10 +428,10 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
 }
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
     NSInteger kind = [self _kindForSection:section];
-    NSArray *titles = @[@"当前宠物", @"宠物", @"已下载", @"存储"];
-    NSArray *descs = @[@"桌面上正在显示的形象。", @"下载新形象，或用内置/自定义。",
-                       @"点分类展开，点选启用，左滑或长按删除。",
-                       @"下载存到这里设置的文件夹。"];
+    NSArray *titles = @[LCUC_L(@"当前宠物"), LCUC_L(@"宠物"), LCUC_L(@"已下载"), LCUC_L(@"存储")];
+    NSArray *descs = @[LCUC_L(@"桌面上正在显示的形象。"), LCUC_L(@"下载新形象，或用内置/自定义。"),
+                       LCUC_L(@"点分类展开，点选启用，左滑或长按删除。"),
+                       LCUC_L(@"下载存到这里设置的文件夹。")];
     if (!_headerCache) _headerCache = [NSMutableDictionary dictionary];
     kind = MAX(0, MIN(3, kind));
     UIView *h = _headerCache[@(kind)];
@@ -453,8 +453,8 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                 folder:(NSString *)folder current:(BOOL)current {
     UIListContentConfiguration *content = UIListContentConfiguration.subtitleCellConfiguration;
     content.text = snapshot.displayName;
-    content.secondaryText = current ? [NSString stringWithFormat:@"Codex Pets · 使用中 · v%@", snapshot.version] :
-                                      [NSString stringWithFormat:@"Codex Pets · 已下载 · v%@", snapshot.version];
+    content.secondaryText = current ? [NSString stringWithFormat:LCUC_L(@"Codex Pets · 使用中 · v%@"), snapshot.version] :
+                                      [NSString stringWithFormat:LCUC_L(@"Codex Pets · 已下载 · v%@"), snapshot.version];
     content.textProperties.font = LCUCFontPetTitle();
     content.textProperties.color = LCUCColorRowTitle();
     content.secondaryTextProperties.font = LCUCFontPetDetail();
@@ -590,7 +590,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                 if (it[@"anim"] && [it[@"project"] integerValue] == proj && [it[@"id"] isEqual:aid]) path = it[@"path"];
             NSString *key = [@"anim|" stringByAppendingString:sel];
             [self _row:cell title:AnimSelectedTitle().length ? AnimSelectedTitle() : AnimKnownTitle(proj, aid)
-             secondary:[NSString stringWithFormat:@"%@ · 使用中", proj == 1 ? @"哈希仙人动画" : @"鲸鱼娘动画"]
+             secondary:[NSString stringWithFormat:LCUC_L(@"%@ · 使用中"), proj == 1 ? LCUC_L(@"哈希仙人动画") : LCUC_L(@"鲸鱼娘动画")]
                  image:_previewCache[key] symbol:@"pawprint.fill"];
             // 当前行预览放大到 72，与主题当前行一致
             UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
@@ -602,11 +602,11 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
             if (path) [self _loadPreviewForCell:cell key:key loader:^{ return AnimPreviewImage(path); }];
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
         } else {
-            NSString *title = style == 5 ? @"自定义图片" : (style == 8 ? @"未选择主题" : @"哆啦A梦");
+            NSString *title = style == 5 ? LCUC_L(@"自定义图片") : (style == 8 ? LCUC_L(@"未选择主题") : LCUC_L(@"哆啦A梦"));
             UIImage *img = style == 9 || style < 5 || style == 7 ? DoraemonFrames().firstObject : nil;
             if (style == 5) img = FloatCustomImage();
             [self _row:cell title:title
-             secondary:style == 8 ? @"点下方已下载宠物启用" : (style == 5 ? @"自定义 · 使用中" : @"内置 · 使用中")
+             secondary:style == 8 ? LCUC_L(@"点下方已下载宠物启用") : (style == 5 ? LCUC_L(@"自定义 · 使用中") : LCUC_L(@"内置 · 使用中"))
                  image:img symbol:style == 5 ? @"photo" : @"pawprint.fill"];
             UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
             content.imageProperties.reservedLayoutSize = CGSizeMake(LCUCPreviewSidePetCurrent, LCUCPreviewSidePetCurrent);
@@ -618,13 +618,13 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
         }
     } else if (kind == 1) {
         if (ip.row == 0) {
-            [self _row:cell title:@"下载主题" secondary:@"Codex Pets / 鲸鱼娘 / 哈希仙人"
+            [self _row:cell title:LCUC_L(@"下载主题") secondary:LCUC_L(@"Codex Pets / 鲸鱼娘 / 哈希仙人")
                  image:nil symbol:@"arrow.down.circle"];
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else if (ip.row < 3) {
             BOOL custom = ip.row == 2;
-            [self _row:cell title:custom ? @"自定义图片" : @"哆啦A梦"
-             secondary:custom ? ([UD() stringForKey:@"LCUC.floatCustomURL"].length ? @"已设置" : @"未设置") : @"内置"
+            [self _row:cell title:custom ? LCUC_L(@"自定义图片") : LCUC_L(@"哆啦A梦")
+             secondary:custom ? ([UD() stringForKey:@"LCUC.floatCustomURL"].length ? LCUC_L(@"已设置") : LCUC_L(@"未设置")) : LCUC_L(@"内置")
                  image:custom ? FloatCustomImage() : DoraemonFrames().firstObject
                 symbol:custom ? @"photo" : @"pawprint.fill"];
             if (style == (custom ? 5 : 9) || (!custom && (style < 5 || style == 7)))
@@ -636,7 +636,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
         NSDictionary *row = ip.row < (NSInteger)rows.count ? rows[ip.row] : nil;
         if (!row[@"entry"]) { // 分类行：图标+名称+个数+展开箭头，和宠物/存储卡内行同款
             NSInteger cat = MAX(0, MIN(3, [row[@"cat"] integerValue]));
-            NSArray *names = @[@"Codex Pets", @"鲸鱼娘", @"哈希仙人", @"自定义"];
+            NSArray *names = @[@"Codex Pets", LCUC_L(@"鲸鱼娘"), LCUC_L(@"哈希仙人"), LCUC_L(@"自定义")];
             NSArray *symbols = @[@"pawprint.fill", @"fish.fill", @"wand.and.stars", @"photo"];
             BOOL expanded = [_expandedKinds containsObject:@(cat)];
             // 分类封面=该分组第一张已下载的预览，不用丑系统图标
@@ -654,10 +654,10 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                 cover = _previewCache[coverKey];
             }
             // 注明「xxx / 分组」：展开后一眼分清这是分组标题、下面是内容条目
-            [self _row:cell title:[NSString stringWithFormat:@"%@ / 分组", names[cat]]
-             secondary:[NSString stringWithFormat:@"已下载 %lu 个 · %@",
+            [self _row:cell title:[NSString stringWithFormat:LCUC_L(@"%@ / 分组"), names[cat]]
+             secondary:[NSString stringWithFormat:LCUC_L(@"已下载 %lu 个 · %@"),
                  (unsigned long)[self _entriesOfKind:cat].count,
-                 expanded ? @"点按收拢" : @"点按展开"]
+                 expanded ? LCUC_L(@"点按收拢") : LCUC_L(@"点按展开")]
                  image:cover symbol:symbols[cat]];
             if (!cover && coverPath)
                 [self _loadPreviewForCell:cell key:coverKey loader:^{ return AnimPreviewImage(coverPath); }];
@@ -694,13 +694,15 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
             static UIImage *chevDown, *chevRight;
             if (!chevDown) {
                 UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightMedium];
+                // template + 动态 tint：烘焙 AlwaysOriginal 会把浅色箭头带进暗黑看不见
                 chevDown = [[UIImage systemImageNamed:@"chevron.down" withConfiguration:cfg]
-                    imageWithTintColor:UIColor.tertiaryLabelColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+                    imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
                 chevRight = [[UIImage systemImageNamed:@"chevron.right" withConfiguration:cfg]
-                    imageWithTintColor:UIColor.tertiaryLabelColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+                    imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
             }
             UIImageView *chev = [cell.accessoryView isKindOfClass:UIImageView.class]
                 ? (UIImageView *)cell.accessoryView : [[UIImageView alloc] init];
+            chev.tintColor = UIColor.tertiaryLabelColor;
             chev.image = expanded ? chevDown : chevRight;
             cell.accessoryView = chev;
         } else {
@@ -714,12 +716,12 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                 NSString *key = [NSString stringWithFormat:@"anim|%@:%@", AnimProjectKey(proj), entry[@"id"]];
                 NSString *path = entry[@"path"];
                 [self _row:cell title:entry[@"name"]
-                 secondary:[NSString stringWithFormat:@"%@ · 已下载", entry[@"source"]]
+                 secondary:[NSString stringWithFormat:LCUC_L(@"%@ · 已下载"), entry[@"source"]]
                      image:_previewCache[key] symbol:@"pawprint.fill"];
                 [self _loadPreviewForCell:cell key:key loader:^{ return AnimPreviewImage(path); }];
                 if (mine) cell.accessoryType = UITableViewCellAccessoryCheckmark;
             } else if (entry[@"unsupported"]) {
-                [self _row:cell title:entry[@"name"] secondary:@"已下载 · 暂不可用，点选删除"
+                [self _row:cell title:entry[@"name"] secondary:LCUC_L(@"已下载 · 暂不可用，点选删除")
                      image:nil symbol:@"exclamationmark.triangle"];
                 cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             } else if (entry[@"snapshot"]) {
@@ -731,30 +733,30 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                     cell.accessoryView = indicator;
                 } else if ([self _isCurrentEntry:entry]) cell.accessoryType = UITableViewCellAccessoryCheckmark;
             } else if (entry[@"custom"]) {
-                [self _row:cell title:entry[@"name"] secondary:@"自定义 · 已下载"
+                [self _row:cell title:entry[@"name"] secondary:LCUC_L(@"自定义 · 已下载")
                      image:FloatCustomImage() symbol:@"photo"];
                 if (style == 5) cell.accessoryType = UITableViewCellAccessoryCheckmark;
             } else {
                 [self _row:cell title:entry[@"name"]
-                 secondary:[NSString stringWithFormat:@"已下载 · v%@", entry[@"version"]]
+                 secondary:[NSString stringWithFormat:LCUC_L(@"已下载 · v%@"), entry[@"version"]]
                      image:nil symbol:@"pawprint.fill"];
             }
         }
     } else {
-        NSArray *titles = @[@"指定下载文件夹", @"恢复默认存储", @"清理已下载"];
+        NSArray *titles = @[LCUC_L(@"指定下载文件夹"), LCUC_L(@"恢复默认存储"), LCUC_L(@"清理已下载")];
         NSArray *symbols = @[@"folder", @"arrow.uturn.backward", @"trash"];
         NSString *secondary = nil;
         if (ip.row == 0) {
             NSString *folder = LCUCDownloadFolderPath();
-            secondary = folder.length ? folder : @"默认位置"; // 小字显示完整路径，不只文件夹名
+            secondary = folder.length ? folder : LCUC_L(@"默认位置"); // 小字显示完整路径，不只文件夹名
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else if (ip.row == 1) {
             BOOL custom = [UD() stringForKey:kLCUCThemeDirectory].length || [UD() stringForKey:kLCUCThemeCacheFolder].length;
-            secondary = custom ? @"改回默认位置" : @"已是默认";
+            secondary = custom ? LCUC_L(@"改回默认位置") : LCUC_L(@"已是默认");
             if (!custom) cell.selectionStyle = UITableViewCellSelectionStyleNone;
         } else {
-            secondary = _clearing ? @"清理中…" : ((_cacheBytes || _entries.count) ?
-                [NSString stringWithFormat:@"%.1f MB", _cacheBytes / 1048576.0] : @"无");
+            secondary = _clearing ? LCUC_L(@"清理中…") : ((_cacheBytes || _entries.count) ?
+                [NSString stringWithFormat:@"%.1f MB", _cacheBytes / 1048576.0] : LCUC_L(@"无"));
             if ((!_cacheBytes && !_entries.count) || _clearing)
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
         }
@@ -797,6 +799,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                     [self.tableView reloadData];
                 };
             }
+            _catalogPage.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
             [self.navigationController pushViewController:_catalogPage animated:YES];
         } else if (ip.row < 3) {
             if (ip.row == 2) {
@@ -835,12 +838,12 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                     unsigned long long dstSize = [[NSFileManager.defaultManager attributesOfItemAtPath:dst error:NULL][NSFileSize] unsignedLongLongValue];
                     if (!copied || dstSize != srcSize) {
                         if (copied) [NSFileManager.defaultManager removeItemAtPath:dst error:NULL];
-                        [self _showError:@"启用失败" message:@"复制到当前下载文件夹失败，请检查文件夹可写后重试。"];
+                        [self _showError:LCUC_L(@"启用失败") message:LCUC_L(@"复制到当前下载文件夹失败，请检查文件夹可写后重试。")];
                         return;
                     }
                 }
                 if (!dst || ![NSFileManager.defaultManager fileExistsAtPath:dst]) {
-                    [self _showError:@"启用失败" message:@"已下载文件不存在，请重新下载。"];
+                    [self _showError:LCUC_L(@"启用失败") message:LCUC_L(@"已下载文件不存在，请重新下载。")];
                     return;
                 }
                 AnimTouch(proj, entry[@"id"]);
@@ -942,7 +945,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     NSDictionary *entry = [self _entryForIndexPath:ip];
     if (!entry) return nil;
     UIContextualAction *del = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
-        title:@"删除" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+        title:LCUC_L(@"删除") handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
             [self _deleteEntry:entry];
             done(YES);
         }];
@@ -956,7 +959,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     if (!entry) return nil;
     return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil
         actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
-            UIAction *del = [UIAction actionWithTitle:@"删除已下载"
+            UIAction *del = [UIAction actionWithTitle:LCUC_L(@"删除已下载")
                 image:[UIImage systemImageNamed:@"trash"] identifier:nil
                 handler:^(__kindof UIAction *a) { [self _deleteEntry:entry]; }];
             del.attributes = UIMenuElementAttributesDestructive;
@@ -966,10 +969,10 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
 
 - (void)_confirmDeleteUnsupported:(NSDictionary *)entry {
     NSString *folder = entry[@"folder"];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"主题暂不可用"
-        message:@"该主题素材不受支持（如 SVG），可删除释放空间。"
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCUC_L(@"主题暂不可用")
+        message:LCUC_L(@"该主题素材不受支持（如 SVG），可删除释放空间。")
         preferredStyle:UIAlertControllerStyleAlert];
-    if (folder.length) [alert addAction:[UIAlertAction actionWithTitle:@"删除该主题" style:UIAlertActionStyleDestructive
+    if (folder.length) [alert addAction:[UIAlertAction actionWithTitle:LCUC_L(@"删除该主题") style:UIAlertActionStyleDestructive
         handler:^(UIAlertAction *action) {
             LCUCThemeCacheStore *store = LCUCSharedThemeStore();
             NSString *path = [store directoryPath:folder];
@@ -978,7 +981,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                 dispatch_async(dispatch_get_main_queue(), ^{ [self _scanThemes]; });
             });
         }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:LCUC_L(@"好") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -1028,10 +1031,10 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
 - (void)_confirmRestoreDefaultStorage {
     BOOL custom = [UD() stringForKey:kLCUCThemeDirectory].length || [UD() stringForKey:kLCUCThemeCacheFolder].length;
     if (!custom) return;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"恢复默认存储？"
-        message:@"已下载的动画与主题会先复制回默认位置再恢复，当前形象不受影响。指定文件夹里的原文件不会删除。"
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCUC_L(@"恢复默认存储？")
+        message:LCUC_L(@"已下载的动画与主题会先复制回默认位置再恢复，当前形象不受影响。指定文件夹里的原文件不会删除。")
         preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"恢复默认" style:UIAlertActionStyleDefault
+    [alert addAction:[UIAlertAction actionWithTitle:LCUC_L(@"恢复默认") style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *action) {
             NSString *custom = LCUCDownloadFolderPath();
             if (custom.length) {
@@ -1048,7 +1051,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
             [self _notifyThemeChange];
             [self _scanThemes];
         }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:LCUC_L(@"取消") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -1091,7 +1094,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
             NSDictionary *validated = useFolder ? [store entryForFolder:useFolder] : nil;
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (!validated || store != LCUCSharedThemeStore() || ![directory isEqual:LCUCThemeDirectory()]) {
-                    [self _finishSelectionWithError:@"请检查清单和素材后重试。"];
+                    [self _finishSelectionWithError:LCUC_L(@"请检查清单和素材后重试。")];
                     return;
                 }
                 store.localEntry = validated;
@@ -1103,7 +1106,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
         LCUCThemeCacheStore *downloads = _downloads;
         [downloads bootstrapTheme:_busyTheme progress:nil completion:^(LCUCThemeSnapshot *snapshot, NSString *message) {
             if (!snapshot || message.length || store != LCUCSharedThemeStore() || ![directory isEqual:LCUCThemeDirectory()]) {
-                [self _finishSelectionWithError:message ?: @"请稍后重试。"];
+                [self _finishSelectionWithError:message ?: LCUC_L(@"请稍后重试。")];
                 return;
             }
             store.localEntry = nil;
@@ -1129,7 +1132,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
 - (void)_finishSelectionWithError:(NSString *)message {
     _busyTheme = nil;
     [self.tableView reloadData];
-    [self _showError:@"主题不可用" message:message];
+    [self _showError:LCUC_L(@"主题不可用") message:message];
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
@@ -1141,7 +1144,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     NSString *oldThemeDir = [LCUCSharedThemeStore() directoryPath:LCUCThemeDirectory()];
     BOOL ok = (picking == 3) ? LCUCSetDownloadFolderURL(url) : LCUCSetThemeFolderURL(url, picking == 2);
     if (!ok) {
-        [self _showError:@"文件夹不可用" message:@"所选文件夹不可写，已保留当前存储位置。"];
+        [self _showError:LCUC_L(@"文件夹不可用") message:LCUC_L(@"所选文件夹不可写，已保留当前存储位置。")];
         return;
     }
     [self _notifyThemeChange];
@@ -1156,12 +1159,12 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
 - (void)_showAttribution {
     LCUCThemeSnapshot *snapshot = _currentSnapshot;
     if (!snapshot) return;
-    NSMutableString *credits = [NSMutableString stringWithFormat:@"%@ · v%@\n\n作者：%@\n许可：%@", snapshot.displayName, snapshot.version,
-        snapshot.author.length ? snapshot.author : @"作者未署名", snapshot.license.length ? snapshot.license : @"许可信息随主题附带"];
+    NSMutableString *credits = [NSMutableString stringWithFormat:LCUC_L(@"%@ · v%@\n\n作者：%@\n许可：%@"), snapshot.displayName, snapshot.version,
+        snapshot.author.length ? snapshot.author : LCUC_L(@"作者未署名"), snapshot.license.length ? snapshot.license : LCUC_L(@"许可信息随主题附带")];
     NSString *license = [LCUCSharedThemeStore() licenseTextForThemeId:snapshot.themeId version:snapshot.version];
     if (license.length) [credits appendFormat:@"\n\n%@", license];
     UIViewController *page = [UIViewController new];
-    page.title = @"授权与署名";
+    page.title = LCUC_L(@"授权与署名");
     UITextView *body = [UITextView new];
     body.editable = NO;
     body.dataDetectorTypes = UIDataDetectorTypeLink;
@@ -1170,6 +1173,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     body.textContainerInset = UIEdgeInsetsMake(16, 16, 32, 16);
     body.text = credits;
     page.view = body;
+    page.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
     [self.navigationController pushViewController:page animated:YES];
 }
 
@@ -1182,15 +1186,13 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     NSUInteger hash = [self _entriesOfKind:2].count;
     NSUInteger custom = [self _entriesOfKind:3].count;
     // 二次确认：写清删什么、当前形象回哆啦A梦、指定文件夹本身和用户文件保留
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"清理全部已下载？"
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCUC_L(@"清理全部已下载？")
         message:[NSString stringWithFormat:
-            @"将删除 Codex Pets %lu 个、鲸鱼娘 %lu 个、哈希仙人 %lu 个、自定义 %lu 个"
-            @"及主题缓存，共约 %.1f MB。\n当前形象将恢复为哆啦A梦，清理后需重新下载。\n"
-            @"指定下载文件夹本身和里面的其他文件不会删除。",
+            LCUC_L(@"将删除 Codex Pets %lu 个、鲸鱼娘 %lu 个、哈希仙人 %lu 个、自定义 %lu 个及主题缓存，共约 %.1f MB。\n当前形象将恢复为哆啦A梦，清理后需重新下载。\n指定下载文件夹本身和里面的其他文件不会删除。"),
             (unsigned long)codex, (unsigned long)whale, (unsigned long)hash,
             (unsigned long)custom, _cacheBytes / 1048576.0]
         preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"全部清理" style:UIAlertActionStyleDestructive
+    [alert addAction:[UIAlertAction actionWithTitle:LCUC_L(@"全部清理") style:UIAlertActionStyleDestructive
         handler:^(UIAlertAction *action) {
         self->_clearing = YES;
         [self.tableView reloadData];
@@ -1220,8 +1222,8 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                     // 没清干净不假报、不清选择记录：重扫显示真实残留
                     [self _scanThemes];
                     [self.tableView reloadData];
-                    [self _showError:@"未能清理全部" message:[NSString stringWithFormat:
-                        @"还有 %lu 处没删掉（%@），请稍后重试。",
+                    [self _showError:LCUC_L(@"未能清理全部") message:[NSString stringWithFormat:
+                        LCUC_L(@"还有 %lu 处没删掉（%@），请稍后重试。"),
                         (unsigned long)MAX(failed.count, remain.count),
                         failed.firstObject ?: remain.firstObject.lastPathComponent ?: @""]];
                     return;
@@ -1251,17 +1253,17 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                 [self _notifyThemeChange];
                 [self.tableView reloadData];
                 [self _scanThemes];
-                [self _showError:@"已清理干净" message:@"已下载内容已全部删除，当前形象已恢复为哆啦A梦。"];
+                [self _showError:LCUC_L(@"已清理干净") message:LCUC_L(@"已下载内容已全部删除，当前形象已恢复为哆啦A梦。")];
             });
         });
     }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:LCUC_L(@"取消") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)_showError:(NSString *)title message:(NSString *)message {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:LCUC_L(@"好") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 @end

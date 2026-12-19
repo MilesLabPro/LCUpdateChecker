@@ -58,18 +58,19 @@ static inline void LCUCStyleTable(UITableView *t){
 }
 
 // 分组页眉：13 Medium 标题 + 12 说明，首组高 43、其余 52，卡片到下一标题空白 17
-static inline UIView *LCUCSectionHeader(NSString *title, NSString *desc, BOOL first){
+static inline UIView *LCUCSectionHeaderWithTopPadding(NSString *title, NSString *desc, CGFloat topPadding){
     UIView *v=[UIView new]; v.backgroundColor=UIColor.clearColor;
     UILabel *ti=[UILabel new]; ti.translatesAutoresizingMaskIntoConstraints=NO;
     ti.font=LCUCFontHeaderTitle(); ti.textColor=LCUCColorRowDetail(); ti.text=title;
+    ti.numberOfLines=1; ti.lineBreakMode=NSLineBreakByTruncatingTail;
     UILabel *de=[UILabel new]; de.translatesAutoresizingMaskIntoConstraints=NO;
     de.font=LCUCFontHeaderDesc(); de.textColor=[UIColor.secondaryLabelColor colorWithAlphaComponent:0.75];
-    de.numberOfLines=1; de.text=desc;
+    de.numberOfLines=1; de.lineBreakMode=NSLineBreakByTruncatingTail; de.text=desc;
     [v addSubview:ti]; [v addSubview:de];
     [NSLayoutConstraint activateConstraints:@[
         [ti.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:20],
         [ti.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-20],
-        [ti.topAnchor constraintEqualToAnchor:v.topAnchor constant:(first?6:15)],
+        [ti.topAnchor constraintEqualToAnchor:v.topAnchor constant:topPadding],
         [ti.heightAnchor constraintEqualToConstant:16],
         [de.leadingAnchor constraintEqualToAnchor:ti.leadingAnchor],
         [de.trailingAnchor constraintEqualToAnchor:ti.trailingAnchor],
@@ -77,6 +78,9 @@ static inline UIView *LCUCSectionHeader(NSString *title, NSString *desc, BOOL fi
         [de.heightAnchor constraintEqualToConstant:15],
         [de.bottomAnchor constraintEqualToAnchor:v.bottomAnchor constant:-7]]];
     return v;
+}
+static inline UIView *LCUCSectionHeader(NSString *title, NSString *desc, BOOL first){
+    return LCUCSectionHeaderWithTopPadding(title,desc,first?6:15);
 }
 static inline CGFloat LCUCSectionHeaderHeight(BOOL first){ return first?49:58; }
 
@@ -91,19 +95,19 @@ static inline void LCUCApplyBadge(UIButton *badge, LCUCBadgeState state){
     badge.accessibilityTraits=UIAccessibilityTraitButton|(state==LCUCBadgeUsing?UIAccessibilityTraitSelected:0);
     switch(state){
         case LCUCBadgeUsing:
-            badge.accessibilityLabel=@"使用中";
-            [badge setTitle:@"✓ 使用中" forState:UIControlStateNormal];
+            badge.accessibilityLabel=LCUC_L(@"使用中");
+            [badge setTitle:LCUC_L(@"✓ 使用中") forState:UIControlStateNormal];
             [badge setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
             badge.backgroundColor=[UIColor.systemGreenColor colorWithAlphaComponent:0.88]; break;
         case LCUCBadgeDownloaded:
-            badge.accessibilityLabel=@"已下载，点按启用";
-            [badge setTitle:@"已下载" forState:UIControlStateNormal];
+            badge.accessibilityLabel=LCUC_L(@"已下载，点按启用");
+            [badge setTitle:LCUC_L(@"已下载") forState:UIControlStateNormal];
             [badge setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
             badge.backgroundColor=[UIColor colorWithWhite:0.28 alpha:1]; // 灰黑底白字反色，看得清
             break;
         default:
-            badge.accessibilityLabel=@"下载";
-            [badge setTitle:@"下载" forState:UIControlStateNormal];
+            badge.accessibilityLabel=LCUC_L(@"下载");
+            [badge setTitle:LCUC_L(@"下载") forState:UIControlStateNormal];
             [badge setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
             badge.backgroundColor=[UIColor.systemBlueColor colorWithAlphaComponent:0.88]; break;
     }
@@ -128,6 +132,7 @@ static inline void LCUCGridCellViews(UICollectionViewCell *c, UIImageView **ivOu
     UILabel *name=[c.contentView viewWithTag:42];
     UIButton *badge=[c.contentView viewWithTag:43];
     UILabel *meta=[c.contentView viewWithTag:44];
+    c.layer.borderColor=UIColor.separatorColor.CGColor; // 动态色转 CGColor 会冻结，每次配置刷新（明暗切换不丢边框）
     if(!iv){
         c.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
         c.layer.cornerRadius=16; c.layer.cornerCurve=kCACornerCurveContinuous; c.clipsToBounds=YES;
@@ -142,16 +147,16 @@ static inline void LCUCGridCellViews(UICollectionViewCell *c, UIImageView **ivOu
         name.translatesAutoresizingMaskIntoConstraints=NO;
         meta=[UILabel new]; meta.tag=44; meta.font=LCUCFontGridMeta();
         meta.textColor=[UIColor.tertiaryLabelColor colorWithAlphaComponent:0.9]; meta.textAlignment=NSTextAlignmentCenter;
-        meta.numberOfLines=1; meta.translatesAutoresizingMaskIntoConstraints=NO;
+        meta.numberOfLines=1; meta.lineBreakMode=NSLineBreakByTruncatingTail; meta.translatesAutoresizingMaskIntoConstraints=NO;
         badge=[UIButton buttonWithType:UIButtonTypeCustom]; badge.tag=43;
         badge.translatesAutoresizingMaskIntoConstraints=NO;
-        badge.accessibilityLabel=@"下载";
+        badge.accessibilityLabel=LCUC_L(@"下载");
         [c.contentView addSubview:iv]; [c.contentView addSubview:name];
         [c.contentView addSubview:meta]; [c.contentView addSubview:badge];
         [NSLayoutConstraint activateConstraints:@[
             [badge.topAnchor constraintEqualToAnchor:c.contentView.topAnchor constant:8],
             [badge.trailingAnchor constraintEqualToAnchor:c.contentView.trailingAnchor constant:-8],
-            [badge.widthAnchor constraintEqualToConstant:52],
+            [badge.widthAnchor constraintEqualToConstant:68],
             [badge.heightAnchor constraintEqualToConstant:20],
             [iv.leadingAnchor constraintEqualToAnchor:c.contentView.leadingAnchor constant:14],
             [iv.trailingAnchor constraintEqualToAnchor:c.contentView.trailingAnchor constant:-14],

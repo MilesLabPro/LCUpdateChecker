@@ -4,7 +4,7 @@
 
 <div align="center">
   <h1><b>LCUpdateChecker</b></h1>
-  <p><i>LiveContainer 已安装 App 更新检测插件 · 插件内下载安装 · 桌面宠物提醒</i></p>
+  <p><i>LiveContainer 已安装 App 更新检测插件 · 插件内下载安装 · 桌面宠物提醒 · 支持中文 / 英文</i></p>
 </div>
 
 <div align="center">
@@ -18,7 +18,7 @@
 <p align="center"><b>简体中文</b> · <a href="./README.en.md">English</a></p>
 
 > **English Introduction**  
-> LCUpdateChecker is a tweak for LiveContainer that detects updates for installed apps from AltSources, GitHub Releases, or local IPA/source files. It adds iOS-style icon badges, downloads IPAs inside the tweak and hands them to LiveContainer for installation, provides a draggable animated desktop pet with multi-finger triggers, and can update itself from this repository's latest GitHub Release.
+> LCUpdateChecker is a tweak for LiveContainer that detects updates for installed apps from AltSources, GitHub Releases, or local IPA/source files. It adds iOS-style icon badges, downloads IPAs inside the tweak and hands them to LiveContainer for installation, provides a draggable animated desktop pet with multi-finger triggers, supports a full Chinese / English UI, and can update itself from this repository's latest GitHub Release.
 
 ## 项目简介
 
@@ -76,6 +76,7 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
 ### 通知与维护
 
 - 系统更新通知与测试通知（通知挂在 LiveContainer 名下）。
+- **中英双语**：设置页右上角对勾下方小窗左点中文、右点 English，全界面即时切换；显示模式跟随系统。
 - 自动检测间隔、检测范围、本地检测开关。
 - 源管理：添加额外源、停用 / 启用源。
 - 诊断信息页：记录每次检测步骤、候选筛选、异常与限流原因。
@@ -256,6 +257,7 @@ LCUpdateChecker 会检查 `githubdulong/LCUpdateChecker` 的 GitHub Release 最�
 
 | 设置项 | 说明 |
 | --- | --- |
+| 语言（中 / EN） | 设置右上角蓝色对勾下面的胶囊分段，左中文右英文即时切换；显示模式恒跟随系统 |
 | 启用更新检测 | 总开关 |
 | 打开方式 | 桌面宠物（默认）/ 多指点按 / 多指长按 / 摇一摇；只显示当前触发方式相关的设置 |
 | 触发指数 | 2 / 3（默认）/ 4 / 5 指（多指点按 / 长按时显示，长按跟随此指数） |
@@ -271,6 +273,7 @@ LCUpdateChecker 会检查 `githubdulong/LCUpdateChecker` 的 GitHub Release 最�
 | 更新通知 | 检测到更新时发送系统通知 |
 | 测试通知 | 安排一条测试通知 |
 | 诊断信息 | 查看最近一次检测日志 |
+| 恢复默认设置 | 诊断下面单独红卡，二次确认；全部设置回默认、宠物回哆啦A梦，不删已下载动画/下载文件夹/Token/绑定/源/忽略列表 |
 | 立即检测 | 立即执行一次完整检测 |
 | 宠物形象 | 默认哆啦A梦、自定义图片，以及已下载的 Codex Pets / 鲸鱼娘 / 哈希仙人 / 自定义分类（卡片展开收拢、点选启用、左滑或长按删除） |
 | 宠物形象 → 下载主题 | Codex Pets / 鲸鱼娘动画 / 哈希仙人三来源全部列出，选哪个下载哪个；点下载徽标直下、点卡片预览，原生动画，不限缓存个数 |

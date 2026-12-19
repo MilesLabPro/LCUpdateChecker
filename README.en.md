@@ -4,7 +4,7 @@
 
 <div align="center">
   <h1><b>LCUpdateChecker</b></h1>
-  <p><i>Update checker for apps installed in LiveContainer · In-app downloading · Desktop pet reminder</i></p>
+  <p><i>Update checker for apps installed in LiveContainer · In-app downloading · Desktop pet reminder · Chinese / English UI</i></p>
 </div>
 
 <div align="center">
@@ -19,7 +19,7 @@
 
 ## Introduction
 
-LCUpdateChecker is an update-checking tweak (unsigned `dylib`) that runs inside **LiveContainer**. It reads the apps installed in LiveContainer and compares their versions against AltSources, GitHub Releases, or local IPA / local source JSON files. When updates are available, it shows icon badges, system notifications, and a desktop pet, and can download an IPA inside the tweak and hand it to LiveContainer for installation.
+LCUpdateChecker is an update-checking tweak (unsigned `dylib`) that runs inside **LiveContainer**. It reads the apps installed in LiveContainer and compares their versions against AltSources, GitHub Releases, or local IPA / local source JSON files. When updates are available, it shows icon badges, system notifications, and a desktop pet, and can download an IPA inside the tweak and hand it to LiveContainer for installation. The full UI supports both Chinese and English — switch instantly with the 中 / EN capsule at the top-right of Settings.
 
 The tweak also checks its own updates: it looks at the latest GitHub Release of `githubdulong/LCUpdateChecker` and flashes the desktop pet in red when a new version is available; in Settings, use “Check Tweak Update” → “Download & Auto-Replace”, then sign and restart LiveContainer to finish upgrading.
 
@@ -73,6 +73,7 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 ### Notifications and Maintenance
 
 - System update notifications and a test notification (notifications are delivered under LiveContainer).
+- **Chinese / English**: use the small 中文 / English switch under the checkmark at the top-right of Settings; the whole UI switches instantly, and appearance follows the system.
 - Automatic check interval, detection scope, and local detection switch.
 - Source management: add extra sources, disable / enable sources.
 - Diagnostics page: logs every check step, candidate filtering result, error, and rate-limit reason.
@@ -253,6 +254,7 @@ Downloaded pets all appear in the “Downloaded” area of the Pet Appearance pa
 
 | Setting | Description |
 | --- | --- |
+| Language (中 / EN) | Capsule switch under the blue check at top right; tap 中 for Chinese, EN for English, instant; appearance always follows the system |
 | Enable Update Checking | Master switch |
 | Open Method | Desktop pet (default) / multi-finger tap / multi-finger long press / shake; only options for the selected trigger are shown |
 | Finger Count | 2 / 3 (default) / 4 / 5 fingers (shown for multi-finger modes; long press follows this count) |
@@ -268,6 +270,7 @@ Downloaded pets all appear in the “Downloaded” area of the Pet Appearance pa
 | Update Notifications | Send system notifications when updates are found |
 | Test Notification | Schedules a test notification |
 | Diagnostics | Shows the latest check log |
+| Restore Defaults | Separate red card below Diagnostics, with confirmation; all settings and the pet return to defaults, downloaded animations / folder / token / bindings / sources / ignore list are kept |
 | Check Now | Runs a full check immediately |
 | Pet Appearance | Default Doraemon, custom image, and downloaded Codex Pets / Whale-chan / Hash Sage / Custom groups (expandable cards, tap to enable, swipe left or long-press to delete) |
 | Download Themes | Codex Pets / Whale-chan / Hash Sage fully listed; download only what you pick — Download badge downloads, card previews; native animation, no cache limit |

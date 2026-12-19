@@ -22,7 +22,7 @@
         dispatch_async(_ioQueue, ^{
             NSString *finalDir = [self versionDirForThemeId:tid version:snap.version];
             if (!finalDir.length || !sDir.length) {
-                if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(installed, @"路径生成失败"); });
+                if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(installed, LCUC_L(@"路径生成失败")); });
                 return;
             }
             [NSFileManager.defaultManager createDirectoryAtPath:finalDir.stringByDeletingLastPathComponent
@@ -58,7 +58,7 @@
     }
     NSString *fn = coreFiles[idx];
     if (progress) dispatch_async(dispatch_get_main_queue(), ^{
-        progress([NSString stringWithFormat:@"正在准备核心动作 %@…", fn], idx + 2, totalSteps);
+        progress([NSString stringWithFormat:LCUC_L(@"正在准备核心动作 %@…"), fn], idx + 2, totalSteps);
     });
     NSString *existing = [self assetPathForFile:fn themeId:snap.themeId version:snap.version];
     NSData *existData = existing ? [NSData dataWithContentsOfFile:existing] : nil;
@@ -74,7 +74,7 @@
         if (aErr || aCode >= 400 || !LCUCThemeValidateAssetData(aData, LCUCThemeExpectedExtension(fn), NULL)) {
             [NSFileManager.defaultManager removeItemAtPath:stageDir error:nil];
             if (completion) dispatch_async(dispatch_get_main_queue(), ^{
-                completion(installed, [NSString stringWithFormat:@"核心素材 %@ 下载或解码校验失败", fn]);
+                completion(installed, [NSString stringWithFormat:LCUC_L(@"核心素材 %@ 下载或解码校验失败"), fn]);
             });
             return;
         }
@@ -82,7 +82,7 @@
         if (!wrote) {
             [NSFileManager.defaultManager removeItemAtPath:stageDir error:nil];
             if (completion) dispatch_async(dispatch_get_main_queue(), ^{
-                completion(installed, @"写入主题缓存失败（空间不足）");
+                completion(installed, LCUC_L(@"写入主题缓存失败（空间不足）"));
             });
             return;
         }
@@ -97,7 +97,7 @@
             completion:(void (^)(LCUCThemeSnapshot *snapshot, NSString *errorMsg))completion {
     if (!LCUCThemeIsPermitted(themeId)) {
         if (completion) dispatch_async(dispatch_get_main_queue(), ^{
-            completion(nil, @"暂不支持该主题");
+            completion(nil, LCUC_L(@"暂不支持该主题"));
         });
         return;
     }
@@ -110,7 +110,7 @@
     LCUCThemeApprovedSource src = {0};
     if (!LCUCThemeGetApprovedSource(themeId, &src)) {
         if (completion) dispatch_async(dispatch_get_main_queue(), ^{
-            completion(nil, @"该主题暂无经批准的下载源");
+            completion(nil, LCUC_L(@"该主题暂无经批准的下载源"));
         });
         return;
     }
@@ -130,22 +130,22 @@
 
     if ([self _availableDiskBytes] < 30ULL * 1024 * 1024) {
         if (completion) dispatch_async(dispatch_get_main_queue(), ^{
-            completion(installed, @"设备可用存储空间不足（< 30 MB），已停止下载");
+            completion(installed, LCUC_L(@"设备可用存储空间不足（< 30 MB），已停止下载"));
         });
         return;
     }
 
-    if (progress) dispatch_async(dispatch_get_main_queue(), ^{ progress(@"正在校验主题清单…", 0, 6); });
+    if (progress) dispatch_async(dispatch_get_main_queue(), ^{ progress(LCUC_L(@"正在校验主题清单…"), 0, 6); });
     [self _fetchURLString:src.manifestURL completion:^(NSData *mData, NSInteger mCode, NSError *mErr) {
         if (mErr || mCode >= 400 || !mData.length) {
             if (completion) dispatch_async(dispatch_get_main_queue(), ^{
-                completion(installed, mErr.localizedDescription ?: [NSString stringWithFormat:@"拉取清单失败 (HTTP %ld)", (long)mCode]);
+                completion(installed, mErr.localizedDescription ?: [NSString stringWithFormat:LCUC_L(@"拉取清单失败 (HTTP %ld)"), (long)mCode]);
             });
             return;
         }
         if (src.manifestSHA256.length && ![[LCUCSHA256Hex(mData) lowercaseString] isEqualToString:src.manifestSHA256.lowercaseString]) {
             if (completion) dispatch_async(dispatch_get_main_queue(), ^{
-                completion(installed, @"主题清单 SHA-256 摘要不匹配，已拒绝切换");
+                completion(installed, LCUC_L(@"主题清单 SHA-256 摘要不匹配，已拒绝切换"));
             });
             return;
         }
@@ -153,22 +153,22 @@
         LCUCThemeSnapshot *snap = [LCUCThemeSnapshot snapshotWithThemeId:themeId jsonData:mData error:&parseErr];
         if (!snap || ![snap.version isEqualToString:src.version]) {
             if (completion) dispatch_async(dispatch_get_main_queue(), ^{
-                completion(installed, parseErr ?: @"主题清单版本与批准锁定版本不一致");
+                completion(installed, parseErr ?: LCUC_L(@"主题清单版本与批准锁定版本不一致"));
             });
             return;
         }
 
-        if (progress) dispatch_async(dispatch_get_main_queue(), ^{ progress(@"正在下载授权与署名文件…", 1, 6); });
+        if (progress) dispatch_async(dispatch_get_main_queue(), ^{ progress(LCUC_L(@"正在下载授权与署名文件…"), 1, 6); });
         [self _fetchURLString:src.licenseURL completion:^(NSData *licData, NSInteger licCode, NSError *licErr) {
             if (licErr || licCode >= 400 || !licData.length) {
                 if (completion) dispatch_async(dispatch_get_main_queue(), ^{
-                    completion(installed, @"拉取主题 LICENSE 署名失败");
+                    completion(installed, LCUC_L(@"拉取主题 LICENSE 署名失败"));
                 });
                 return;
             }
             if (src.licenseSHA256.length && ![[LCUCSHA256Hex(licData) lowercaseString] isEqualToString:src.licenseSHA256.lowercaseString]) {
                 if (completion) dispatch_async(dispatch_get_main_queue(), ^{
-                    completion(installed, @"主题 LICENSE 摘要校验失败");
+                    completion(installed, LCUC_L(@"主题 LICENSE 摘要校验失败"));
                 });
                 return;
             }

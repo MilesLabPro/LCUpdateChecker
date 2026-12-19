@@ -93,18 +93,18 @@ static NSArray<NSDictionary*> *AnimDownloadedItems(void);
 static NSString *AnimKnownTitle(NSInteger p,NSString *aid){
     NSDictionary *saved=SafeDict([UD() objectForKey:@"LCUC.animTitles"]);
     NSString *t=SafeString(saved[[NSString stringWithFormat:@"%@:%@",AnimProjectKey(p),aid]]);
-    if(t.length)return t;
+    if(t.length)return LCUCStoredTitle(t);
     if(p==1)for(NSDictionary *it in AnimCatalog(1))if([it[@"id"] isEqual:aid])return it[@"title"];
-    NSDictionary *whale=@{@"idle":@"陪你发一会儿呆",@"working":@"今天也在努力呀",@"thinking":@"认真想一想",
-        @"rice":@"发现电饭煲啦",@"tail":@"把尾巴擦得亮晶晶",@"rain":@"撑着小伞去踩水",@"pool":@"泡在泳池里偷个懒",
-        @"conductor":@"大家一起来合奏",@"bus":@"搭上鲸鱼巴士去兜风",@"done":@"任务完成啦！",@"drag":@"被拎起来也要晃一晃",
-        @"notify":@"有件事要你确认哦",@"poke":@"戳我干嘛，哼！",@"error":@"报错也要被接住",
-        @"sleep-idle-to-dozing":@"慢慢钻进纸箱里",@"sleep-dozing-loop":@"在纸箱里轻轻呼吸",
-        @"sleep-dozing-to-cloud":@"从纸箱飘进云朵",@"sleep-idle-to-cloud":@"乘着云朵进入深睡",
-        @"sleep-cloud-loop":@"睡在软绵绵的云上",@"sleep-cloud-to-idle":@"睡饱啦，回来陪你",
-        @"mini-enter":@"从屏幕边探出头来",@"mini-idle":@"趴在屏幕边陪着你",@"mini-peek":@"撑起身子看看你",
-        @"mini-alert":@"叮！有事找你",@"mini-happy":@"砰！做完啦",@"mini-working":@"认真干饭中",
-        @"mini-sleep-enter":@"闭着眼也来陪你",@"mini-sleep-idle":@"趴在屏幕边睡着了",@"mini-sleep-peek":@"睡着也撑起身子"};
+    NSDictionary *whale=@{@"idle":LCUC_L(@"陪你发一会儿呆"),@"working":LCUC_L(@"今天也在努力呀"),@"thinking":LCUC_L(@"认真想一想"),
+        @"rice":LCUC_L(@"发现电饭煲啦"),@"tail":LCUC_L(@"把尾巴擦得亮晶晶"),@"rain":LCUC_L(@"撑着小伞去踩水"),@"pool":LCUC_L(@"泡在泳池里偷个懒"),
+        @"conductor":LCUC_L(@"大家一起来合奏"),@"bus":LCUC_L(@"搭上鲸鱼巴士去兜风"),@"done":LCUC_L(@"任务完成啦！"),@"drag":LCUC_L(@"被拎起来也要晃一晃"),
+        @"notify":LCUC_L(@"有件事要你确认哦"),@"poke":LCUC_L(@"戳我干嘛，哼！"),@"error":LCUC_L(@"报错也要被接住"),
+        @"sleep-idle-to-dozing":LCUC_L(@"慢慢钻进纸箱里"),@"sleep-dozing-loop":LCUC_L(@"在纸箱里轻轻呼吸"),
+        @"sleep-dozing-to-cloud":LCUC_L(@"从纸箱飘进云朵"),@"sleep-idle-to-cloud":LCUC_L(@"乘着云朵进入深睡"),
+        @"sleep-cloud-loop":LCUC_L(@"睡在软绵绵的云上"),@"sleep-cloud-to-idle":LCUC_L(@"睡饱啦，回来陪你"),
+        @"mini-enter":LCUC_L(@"从屏幕边探出头来"),@"mini-idle":LCUC_L(@"趴在屏幕边陪着你"),@"mini-peek":LCUC_L(@"撑起身子看看你"),
+        @"mini-alert":LCUC_L(@"叮！有事找你"),@"mini-happy":LCUC_L(@"砰！做完啦"),@"mini-working":LCUC_L(@"认真干饭中"),
+        @"mini-sleep-enter":LCUC_L(@"闭着眼也来陪你"),@"mini-sleep-idle":LCUC_L(@"趴在屏幕边睡着了"),@"mini-sleep-peek":LCUC_L(@"睡着也撑起身子")};
     return whale[aid]?:aid;
 }
 static void AnimRemember(NSDictionary *item,NSInteger p){
@@ -179,7 +179,7 @@ static NSArray<NSDictionary*> *AnimDownloadedItems(void){
             NSDictionary *prevBest=bestByKey[key];
             if(prevBest&&[prevBest[@"size"] unsignedLongLongValue]>=fsize)continue;
             bestByKey[key]=@{@"anim":@YES,@"project":@(p),@"id":aid,@"name":AnimKnownTitle(p,aid),
-                @"path":full,@"size":@(fsize),@"source":p==1?@"哈希仙人动画":@"鲸鱼娘动画"};
+                @"path":full,@"size":@(fsize),@"source":p==1?LCUC_L(@"哈希仙人动画"):LCUC_L(@"鲸鱼娘动画")};
         }
     }
     for(NSString *key in bestByKey){ [seen addObject:key]; [out addObject:bestByKey[key]]; }
@@ -194,7 +194,7 @@ static NSArray<NSDictionary*> *AnimDownloadedItems(void){
            [attrs[NSFileSize] unsignedLongLongValue]<1024)continue;
         [seen addObject:key];
         [out addObject:@{@"anim":@YES,@"project":@(p),@"id":aid,@"name":AnimKnownTitle(p,aid),
-            @"path":full,@"source":p==1?@"哈希仙人动画":@"鲸鱼娘动画"}];
+            @"path":full,@"source":p==1?LCUC_L(@"哈希仙人动画"):LCUC_L(@"鲸鱼娘动画")}];
     }
     [out sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"source" ascending:YES],
         [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES]]];
@@ -540,7 +540,7 @@ static void AnimCancelDownload(void){
 }
 static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double frac,long long doneBytes,long long totalBytes),void(^done)(BOOL ok,NSString *msg)){
     NSString *aid=SafeString(item[@"id"]);
-    if(!aid.length||p<0||p>1){if(done)done(NO,@"动画信息不完整");return;}
+    if(!aid.length||p<0||p>1){if(done)done(NO,LCUC_L(@"动画信息不完整"));return;}
     gAnimDLCancelled=NO;
     if(AnimCached(p,aid)){
         // 文件只在默认目录、当前指定文件夹时先复制过来，否则播放找不到黑屏
@@ -554,13 +554,13 @@ static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double f
                 unsigned long long dstSize=[[NSFileManager.defaultManager attributesOfItemAtPath:dst error:NULL][NSFileSize] unsignedLongLongValue];
                 if(!copied||dstSize!=srcSize||!AnimValidateFile(dst)){
                     [NSFileManager.defaultManager removeItemAtPath:dst error:NULL];
-                    if(done)done(NO,@"已下载文件复制到当前文件夹失败"); return;
+                    if(done)done(NO,LCUC_L(@"已下载文件复制到当前文件夹失败")); return;
                 }
             }
         if(!dst||![NSFileManager.defaultManager fileExistsAtPath:dst]||!AnimValidateFile(dst)){
-            if(done)done(NO,@"已下载文件损坏，请清理后重新下载"); return;}
+            if(done)done(NO,LCUC_L(@"已下载文件损坏，请清理后重新下载")); return;}
         AnimTouch(p,aid); AnimInvalidateFrames();
-        if(done){AnimRemember(item,p); done(YES,@"已下载");} return;}
+        if(done){AnimRemember(item,p); done(YES,LCUC_L(@"已下载"));} return;}
     NSString *urlStr=SafeString(item[@"url"]);
     if(!urlStr.length){
         // 哈希仙人：页面 JS 拼接素材地址，静态扫描扫不到。候选目录逐个探活：
@@ -581,13 +581,13 @@ static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double f
                 @"https://hash-sage-art.pages.dev/"];
             __block void (^probe)(NSUInteger);
             probe=^(NSUInteger i){
-                if(i>=bases.count){if(done)done(NO,@"未在项目页找到该动画文件，站点可能已改版");return;}
+                if(i>=bases.count){if(done)done(NO,LCUC_L(@"未在项目页找到该动画文件，站点可能已改版"));return;}
                 NSString *cand=[bases[i] stringByAppendingString:file];
-                if(gAnimDLCancelled){if(done)done(NO,@"已取消");return;}
+                if(gAnimDLCancelled){if(done)done(NO,LCUC_L(@"已取消"));return;}
                 NSMutableURLRequest *rq=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:cand]];
                 rq.timeoutInterval=15; [rq setValue:@"bytes=0-4095" forHTTPHeaderField:@"Range"];
                 NSURLSessionDataTask *probeTask=[NSURLSession.sharedSession dataTaskWithRequest:rq completionHandler:^(NSData *d,NSURLResponse *r,NSError *e){
-                    if(gAnimDLCancelled){if(done)done(NO,@"已取消");return;}
+                    if(gAnimDLCancelled){if(done)done(NO,LCUC_L(@"已取消"));return;}
                     NSInteger code=[r isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)r).statusCode:0;
                     BOOL png=d.length>8&&!memcmp(d.bytes,"\x89PNG\r\n\x1a\n",8);
                     BOOL actl=png&&[d rangeOfData:[@"acTL" dataUsingEncoding:NSASCIIStringEncoding]
@@ -604,7 +604,7 @@ static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double f
         return;
     }
     NSURL *url=[NSURL URLWithString:urlStr];
-    if(!url){if(done)done(NO,@"动画地址无效");return;}
+    if(!url){if(done)done(NO,LCUC_L(@"动画地址无效"));return;}
     NSURLSessionConfiguration *cfg=[NSURLSessionConfiguration ephemeralSessionConfiguration];
     cfg.timeoutIntervalForRequest=60; cfg.timeoutIntervalForResource=300;
     NSURLSession *ses=[NSURLSession sessionWithConfiguration:cfg];
@@ -617,11 +617,11 @@ static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double f
             unsigned long long size=[attrs[NSFileSize] unsignedLongLongValue];
             if(err)msg=err.localizedDescription;
             else if(code>=400)msg=[NSString stringWithFormat:@"HTTP %ld",(long)code];
-            else if(!loc||size<1024)msg=@"下载内容异常";
-            else if(size>45*1024*1024)msg=@"动画超过 45MB，已放弃";
+            else if(!loc||size<1024)msg=LCUC_L(@"下载内容异常");
+            else if(size>45*1024*1024)msg=LCUC_L(@"动画超过 45MB，已放弃");
             else{
                 size_t frames=AnimValidateFile(loc.path)?2:0;
-                if(frames<2)msg=@"下载内容不是原生动画";
+                if(frames<2)msg=LCUC_L(@"下载内容不是原生动画");
                 else{
                     NSString *dst=AnimFilePath(p,aid);
                     NSString *tmpDst=dst?[dst stringByAppendingFormat:@".part-%@",NSUUID.UUID.UUIDString]:nil;
@@ -635,11 +635,11 @@ static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double f
                     if(!ok&&tmpDst)[NSFileManager.defaultManager removeItemAtPath:tmpDst error:nil];
                     if(ok){AnimTouch(p,aid); AnimInvalidateDownloadedCache();
                         AnimRemember(item,p);
-                        msg=[NSString stringWithFormat:@"已下载 %.1f MB",size/1048576.0];}
-                    else msg=@"保存失败";
+                        msg=[NSString stringWithFormat:LCUC_L(@"已下载 %.1f MB"),size/1048576.0];}
+                    else msg=LCUC_L(@"保存失败");
                 }
             }
-        }@catch(NSException *e){msg=e.reason?:@"下载异常";}
+        }@catch(NSException *e){msg=e.reason?:LCUC_L(@"下载异常");}
         [obs invalidate]; obs=nil;
         if(gAnimDLTask==dtask)gAnimDLTask=nil;
         LCUC_LOG(@"anim download %@:%@ ok=%d %@",AnimProjectKey(p),aid,ok,msg?:@"-");
@@ -662,22 +662,22 @@ static NSArray<NSDictionary*> *AnimCatalog(NSInteger project){
     if(project==1){
         NSString *posterBase=@"https://hash-sage-art.pages.dev/progress/posters/";
         NSArray *defs=@[
-          @[@"idle",@"静立待机",@"71帧·7.5秒·4.1MB"],@[@"idle-cloud-play",@"指尖戏云",@"66帧·5.4秒·4.9MB"],
-          @[@"thinking",@"掐诀推演",@"185帧·15.4秒·12.2MB"],@[@"working",@"执笔制符",@"60帧·5秒·3.7MB"],
-          @[@"juggling",@"御剑·哈希符文",@"61帧·5秒·8.7MB"],@[@"busy",@"纸灵协作",@"120帧·10秒·7.5MB"],
-          @[@"attention",@"完成收功",@"61帧·5.1秒·5.3MB"],@[@"notification",@"小铃轻唤",@"60帧·5秒·3.7MB"],
-          @[@"error",@"怎么又炸了",@"41帧·3.4秒·3.1MB"],@[@"sweeping",@"拂尘引纸",@"48帧·4秒·3.5MB"],
-          @[@"carrying",@"牵云运匣",@"48帧·4秒·4.1MB"],@[@"yawning",@"哈欠入盹",@"61帧·5秒·3.4MB"],
-          @[@"dozing",@"托腮轻盹",@"61帧·5秒·3.3MB"],@[@"collapsing",@"云来安睡",@"73帧·6秒·5.1MB"],
-          @[@"dnd-sleep",@"直接安睡",@"49帧·4秒·3.4MB"],@[@"sleeping",@"云上代码梦",@"453帧·37.8秒·37MB"],
-          @[@"waking",@"伸懒腰醒来",@"65帧·5.4秒·5MB"],@[@"roam",@"乘云而行",@"60帧·5秒·4.9MB"],
-          @[@"roam-left",@"乘云而行·左",@"60帧·5秒·4.9MB"],@[@"react-drag",@"张手轻摆",@"67帧·5.6秒·4.1MB"],
-          @[@"react-surprise",@"小小吃惊",@"57帧·4.6秒·3.4MB"],@[@"react-annoyed",@"有点嫌弃",@"50帧·4秒·2.9MB"],
-          @[@"mini-idle",@"贴边呼吸",@"48帧·4秒·4.8MB"],@[@"mini-enter",@"从右侧走入",@"25帧·2秒·2.2MB"],
-          @[@"mini-peek",@"探出与呼吸",@"118帧·9.7秒·11.9MB"],@[@"mini-working",@"挥符验印",@"48帧·4秒·4.9MB"],
-          @[@"mini-working-left",@"挥符验印·左",@"48帧·4秒·4.9MB"],@[@"mini-happy",@"竖卷收功",@"40帧·3.3秒·4.1MB"],
-          @[@"mini-happy-left",@"竖卷收功·左",@"40帧·3.3秒·4.1MB"],@[@"mini-alert",@"摇铃金纹",@"48帧·4秒·5MB"],
-          @[@"mini-enter-sleep",@"闭眼梦游",@"49帧·4秒·4.1MB"],@[@"mini-sleep",@"贴墙安眠",@"48帧·4秒·4.8MB"],
+          @[@"idle",LCUC_L(@"静立待机"),LCUC_L(@"71帧·7.5秒·4.1MB")],@[@"idle-cloud-play",LCUC_L(@"指尖戏云"),LCUC_L(@"66帧·5.4秒·4.9MB")],
+          @[@"thinking",LCUC_L(@"掐诀推演"),LCUC_L(@"185帧·15.4秒·12.2MB")],@[@"working",LCUC_L(@"执笔制符"),LCUC_L(@"60帧·5秒·3.7MB")],
+          @[@"juggling",LCUC_L(@"御剑·哈希符文"),LCUC_L(@"61帧·5秒·8.7MB")],@[@"busy",LCUC_L(@"纸灵协作"),LCUC_L(@"120帧·10秒·7.5MB")],
+          @[@"attention",LCUC_L(@"完成收功"),LCUC_L(@"61帧·5.1秒·5.3MB")],@[@"notification",LCUC_L(@"小铃轻唤"),LCUC_L(@"60帧·5秒·3.7MB")],
+          @[@"error",LCUC_L(@"怎么又炸了"),LCUC_L(@"41帧·3.4秒·3.1MB")],@[@"sweeping",LCUC_L(@"拂尘引纸"),LCUC_L(@"48帧·4秒·3.5MB")],
+          @[@"carrying",LCUC_L(@"牵云运匣"),LCUC_L(@"48帧·4秒·4.1MB")],@[@"yawning",LCUC_L(@"哈欠入盹"),LCUC_L(@"61帧·5秒·3.4MB")],
+          @[@"dozing",LCUC_L(@"托腮轻盹"),LCUC_L(@"61帧·5秒·3.3MB")],@[@"collapsing",LCUC_L(@"云来安睡"),LCUC_L(@"73帧·6秒·5.1MB")],
+          @[@"dnd-sleep",LCUC_L(@"直接安睡"),LCUC_L(@"49帧·4秒·3.4MB")],@[@"sleeping",LCUC_L(@"云上代码梦"),LCUC_L(@"453帧·37.8秒·37MB")],
+          @[@"waking",LCUC_L(@"伸懒腰醒来"),LCUC_L(@"65帧·5.4秒·5MB")],@[@"roam",LCUC_L(@"乘云而行"),LCUC_L(@"60帧·5秒·4.9MB")],
+          @[@"roam-left",LCUC_L(@"乘云而行·左"),LCUC_L(@"60帧·5秒·4.9MB")],@[@"react-drag",LCUC_L(@"张手轻摆"),LCUC_L(@"67帧·5.6秒·4.1MB")],
+          @[@"react-surprise",LCUC_L(@"小小吃惊"),LCUC_L(@"57帧·4.6秒·3.4MB")],@[@"react-annoyed",LCUC_L(@"有点嫌弃"),LCUC_L(@"50帧·4秒·2.9MB")],
+          @[@"mini-idle",LCUC_L(@"贴边呼吸"),LCUC_L(@"48帧·4秒·4.8MB")],@[@"mini-enter",LCUC_L(@"从右侧走入"),LCUC_L(@"25帧·2秒·2.2MB")],
+          @[@"mini-peek",LCUC_L(@"探出与呼吸"),LCUC_L(@"118帧·9.7秒·11.9MB")],@[@"mini-working",LCUC_L(@"挥符验印"),LCUC_L(@"48帧·4秒·4.9MB")],
+          @[@"mini-working-left",LCUC_L(@"挥符验印·左"),LCUC_L(@"48帧·4秒·4.9MB")],@[@"mini-happy",LCUC_L(@"竖卷收功"),LCUC_L(@"40帧·3.3秒·4.1MB")],
+          @[@"mini-happy-left",LCUC_L(@"竖卷收功·左"),LCUC_L(@"40帧·3.3秒·4.1MB")],@[@"mini-alert",LCUC_L(@"摇铃金纹"),LCUC_L(@"48帧·4秒·5MB")],
+          @[@"mini-enter-sleep",LCUC_L(@"闭眼梦游"),LCUC_L(@"49帧·4秒·4.1MB")],@[@"mini-sleep",LCUC_L(@"贴墙安眠"),LCUC_L(@"48帧·4秒·4.8MB")],
         ];
         NSMutableArray *out=[NSMutableArray array];
         for(NSArray *d in defs){
@@ -755,11 +755,11 @@ static void AnimDiscoverAssets(NSInteger p,void(^done)(NSArray<NSString*>*urls))
     }] resume];
 }
 static NSString *AnimTitleForFile(NSString *file){
-    NSDictionary *known=@{@"idle":@"待机发呆",@"working":@"认真敲键盘",@"conductor":@"指挥乐队",
-        @"done":@"完成举对勾",@"drag":@"拖拽挣扎",@"error":@"报错小剧场",@"mini-peek":@"迷你探头",
-        @"thinking":@"思考",@"reading":@"读书",@"eating":@"干饭",@"rice":@"捧饭",@"sleep":@"睡觉",
-        @"sleeping":@"安睡",@"mini-idle":@"迷你待机",@"mini-sleep":@"迷你睡觉",@"alert":@"提醒",
-        @"notification":@"举单提醒",@"happy":@"开心",@"wave":@"挥手"};
+    NSDictionary *known=@{@"idle":LCUC_L(@"待机发呆"),@"working":LCUC_L(@"认真敲键盘"),@"conductor":LCUC_L(@"指挥乐队"),
+        @"done":LCUC_L(@"完成举对勾"),@"drag":LCUC_L(@"拖拽挣扎"),@"error":LCUC_L(@"报错小剧场"),@"mini-peek":LCUC_L(@"迷你探头"),
+        @"thinking":LCUC_L(@"思考"),@"reading":LCUC_L(@"读书"),@"eating":LCUC_L(@"干饭"),@"rice":LCUC_L(@"捧饭"),@"sleep":LCUC_L(@"睡觉"),
+        @"sleeping":LCUC_L(@"安睡"),@"mini-idle":LCUC_L(@"迷你待机"),@"mini-sleep":LCUC_L(@"迷你睡觉"),@"alert":LCUC_L(@"提醒"),
+        @"notification":LCUC_L(@"举单提醒"),@"happy":LCUC_L(@"开心"),@"wave":LCUC_L(@"挥手")};
     NSString *stem=file.lastPathComponent.stringByDeletingPathExtension;
     // 去掉尺寸/哈希后缀：idle-480.43339af0 -> idle
     stem=[[stem componentsSeparatedByString:@"."] firstObject];
@@ -785,17 +785,17 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
                 id root=[NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
                 NSDictionary *clips=SafeDict(SafeDict(root)[@"clips"]);
                 if(!clips.count)clips=SafeDict(root);
-                NSDictionary *names=@{@"idle":@"陪你发一会儿呆",@"working":@"今天也在努力呀",@"thinking":@"认真想一想",
-                    @"rice":@"发现电饭煲啦",@"tail":@"把尾巴擦得亮晶晶",@"rain":@"撑着小伞去踩水",
-                    @"pool":@"泡在泳池里偷个懒",@"conductor":@"大家一起来合奏",@"bus":@"搭上鲸鱼巴士去兜风",
-                    @"done":@"任务完成啦！",@"drag":@"被拎起来也要晃一晃",@"notify":@"有件事要你确认哦",
-                    @"poke":@"戳我干嘛，哼！",@"error":@"报错也要被接住",@"sleep-idle-to-dozing":@"慢慢钻进纸箱里",
-                    @"sleep-dozing-loop":@"在纸箱里轻轻呼吸",@"sleep-dozing-to-cloud":@"从纸箱飘进云朵",
-                    @"sleep-idle-to-cloud":@"乘着云朵进入深睡",@"sleep-cloud-loop":@"睡在软绵绵的云上",
-                    @"sleep-cloud-to-idle":@"睡饱啦，回来陪你",@"mini-enter":@"从屏幕边探出头来",
-                    @"mini-idle":@"趴在屏幕边陪着你",@"mini-peek":@"撑起身子看看你",@"mini-alert":@"叮！有事找你",
-                    @"mini-happy":@"砰！做完啦",@"mini-working":@"认真干饭中",@"mini-sleep-enter":@"闭着眼也来陪你",
-                    @"mini-sleep-idle":@"趴在屏幕边睡着了",@"mini-sleep-peek":@"睡着也撑起身子"};
+                NSDictionary *names=@{@"idle":LCUC_L(@"陪你发一会儿呆"),@"working":LCUC_L(@"今天也在努力呀"),@"thinking":LCUC_L(@"认真想一想"),
+                    @"rice":LCUC_L(@"发现电饭煲啦"),@"tail":LCUC_L(@"把尾巴擦得亮晶晶"),@"rain":LCUC_L(@"撑着小伞去踩水"),
+                    @"pool":LCUC_L(@"泡在泳池里偷个懒"),@"conductor":LCUC_L(@"大家一起来合奏"),@"bus":LCUC_L(@"搭上鲸鱼巴士去兜风"),
+                    @"done":LCUC_L(@"任务完成啦！"),@"drag":LCUC_L(@"被拎起来也要晃一晃"),@"notify":LCUC_L(@"有件事要你确认哦"),
+                    @"poke":LCUC_L(@"戳我干嘛，哼！"),@"error":LCUC_L(@"报错也要被接住"),@"sleep-idle-to-dozing":LCUC_L(@"慢慢钻进纸箱里"),
+                    @"sleep-dozing-loop":LCUC_L(@"在纸箱里轻轻呼吸"),@"sleep-dozing-to-cloud":LCUC_L(@"从纸箱飘进云朵"),
+                    @"sleep-idle-to-cloud":LCUC_L(@"乘着云朵进入深睡"),@"sleep-cloud-loop":LCUC_L(@"睡在软绵绵的云上"),
+                    @"sleep-cloud-to-idle":LCUC_L(@"睡饱啦，回来陪你"),@"mini-enter":LCUC_L(@"从屏幕边探出头来"),
+                    @"mini-idle":LCUC_L(@"趴在屏幕边陪着你"),@"mini-peek":LCUC_L(@"撑起身子看看你"),@"mini-alert":LCUC_L(@"叮！有事找你"),
+                    @"mini-happy":LCUC_L(@"砰！做完啦"),@"mini-working":LCUC_L(@"认真干饭中"),@"mini-sleep-enter":LCUC_L(@"闭着眼也来陪你"),
+                    @"mini-sleep-idle":LCUC_L(@"趴在屏幕边睡着了"),@"mini-sleep-peek":LCUC_L(@"睡着也撑起身子")};
                 NSArray *order=@[@"idle",@"working",@"thinking",@"rice",@"tail",@"rain",@"pool",@"conductor",@"bus",
                     @"done",@"drag",@"notify",@"poke",@"error",@"sleep-idle-to-dozing",@"sleep-dozing-loop",
                     @"sleep-dozing-to-cloud",@"sleep-idle-to-cloud",@"sleep-cloud-loop",@"sleep-cloud-to-idle",
@@ -814,7 +814,7 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
                     double dur=[c[@"durationMs"] doubleValue]/1000.0;
                     double mb=[mp4[@"bytes"] doubleValue]/1048576.0;
                     [out addObject:@{@"id":key,@"title":names[key]?:key,
-                        @"meta":[NSString stringWithFormat:@"%@帧·%.1f秒·%.1fMB",c[@"count"]?:@"",dur,mb],
+                        @"meta":[NSString stringWithFormat:LCUC_L(@"%@帧·%.1f秒·%.1fMB"),c[@"count"]?:@"",dur,mb],
                         @"file":file,
                         @"url":[@"https://whale.clawdondesk.com/media/" stringByAppendingString:file],
                         @"poster":pf.length?[@"https://whale.clawdondesk.com/media/" stringByAppendingString:pf]:@""}];
@@ -856,13 +856,13 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
 - (void)viewDidLoad{
     [super viewDidLoad];
     BOOL hash=self.project==1;
-    self.title=hash?@"哈希仙人动画":@"鲸鱼娘动画";
+    self.title=hash?LCUC_L(@"哈希仙人动画"):LCUC_L(@"鲸鱼娘动画");
     self.navigationItem.prompt=nil; // 顶部只留标题，署名放底部状态行，不挤导航栏
     self.collectionView.backgroundColor=LCUCGroupedBackground();
     [self.collectionView registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"anim"];
     self.thumbCache=[NSCache new]; self.thumbCache.countLimit=80;
     self.thumbTasks=[NSMutableDictionary dictionary];
-    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"清理"
+    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:LCUC_L(@"清理")
         style:UIBarButtonItemStylePlain target:self action:@selector(clearCache)];
     self.spinner=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     self.spinner.translatesAutoresizingMaskIntoConstraints=NO;
@@ -891,7 +891,7 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
 }
 - (void)refreshStatus{
     if(!self.items.count&&!self.fetchingCatalog){ self.fetchingCatalog=YES; // 防清单为空无限重拉
-        self.statusLabel.text=@"正在拉取动画清单…";
+        self.statusLabel.text=LCUC_L(@"正在拉取动画清单…");
         __weak typeof(self) weakSelf=self;
         AnimFetchCatalog(self.project,^(NSArray<NSDictionary*>*items){
             __strong typeof(weakSelf) self=weakSelf; if(!self)return;
@@ -901,9 +901,9 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
     NSUInteger downloaded=0;
     for(NSDictionary *it in AnimDownloadedItems())if([it[@"project"] integerValue]==self.project)downloaded++;
     self.statusLabel.text=self.items.count
-        ?[NSString stringWithFormat:@"共 %lu 个 · 已下载 %lu 个 · %.1f MB · © 鹿鹿",
+        ?[NSString stringWithFormat:LCUC_L(@"共 %lu 个 · 已下载 %lu 个 · %.1f MB · © 鹿鹿"),
             (unsigned long)self.items.count,(unsigned long)downloaded,sz/1048576.0]
-        :@"清单拉取失败，检查网络后重进";
+        :LCUC_L(@"清单拉取失败，检查网络后重进");
     [self.collectionView reloadData];
 }
 - (CGSize)collectionView:(UICollectionView*)cv layout:(UICollectionViewLayout*)l
@@ -959,15 +959,15 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
     NSDictionary *item=self.items[ip.row];
     self.selecting=YES; [self.spinner startAnimating];
     self.dlProgress.hidden=NO; self.dlProgress.progress=0;
-    self.statusLabel.text=[NSString stringWithFormat:@"正在下载 %@ … 0%%",item[@"title"]];
+    self.statusLabel.text=[NSString stringWithFormat:LCUC_L(@"正在下载 %@ … 0%%"),item[@"title"]];
     __weak typeof(self) weakSelf=self;
     DownloadAnim(self.project,item,^(double frac,long long dn,long long tot){
         __strong typeof(weakSelf) self=weakSelf; if(!self||!self.selecting)return;
         self.dlProgress.hidden=NO;
         if(tot>0){self.dlProgress.progress=(float)frac;
-            self.statusLabel.text=[NSString stringWithFormat:@"正在下载 %@ … %.1f/%.1f MB（%d%%）",
+            self.statusLabel.text=[NSString stringWithFormat:LCUC_L(@"正在下载 %@ … %.1f/%.1f MB（%d%%）"),
                 item[@"title"],dn/1048576.0,tot/1048576.0,(int)(frac*100)];}
-        else self.statusLabel.text=[NSString stringWithFormat:@"正在下载 %@ … %.1f MB",
+        else self.statusLabel.text=[NSString stringWithFormat:LCUC_L(@"正在下载 %@ … %.1f MB"),
             item[@"title"],dn/1048576.0];
     },^(BOOL ok,NSString *msg){
         __strong typeof(weakSelf) self=weakSelf; if(!self)return;
@@ -982,27 +982,27 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
             gAnimFrames=nil; gAnimFramesKey=nil;
             [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
             [self.collectionView reloadData];
-            UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"桌面宠物已生效"
+            UIAlertController *ac=[UIAlertController alertControllerWithTitle:LCUC_L(@"桌面宠物已生效")
                 message:[NSString stringWithFormat:@"%@\n%@",item[@"title"],msg?:@""]
                 preferredStyle:UIAlertControllerStyleAlert];
-            [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+            [ac addAction:[UIAlertAction actionWithTitle:LCUC_L(@"好") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
                 [self.navigationController popViewControllerAnimated:YES];}]];
             [self presentViewController:ac animated:YES completion:nil];
         }else{
-            UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"下载失败"
-                message:[NSString stringWithFormat:@"%@\n%@",item[@"title"],msg?:@"请检查网络后重试"]
+            UIAlertController *ac=[UIAlertController alertControllerWithTitle:LCUC_L(@"下载失败")
+                message:[NSString stringWithFormat:@"%@\n%@",item[@"title"],msg?:LCUC_L(@"请检查网络后重试")]
                 preferredStyle:UIAlertControllerStyleAlert];
-            [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+            [ac addAction:[UIAlertAction actionWithTitle:LCUC_L(@"好") style:UIAlertActionStyleCancel handler:nil]];
             [self presentViewController:ac animated:YES completion:nil];
         }
     });
 }
 - (void)clearCache{
     unsigned long long size=AnimProjectDownloadedBytes(self.project);
-    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"清理已下载动画？"
-        message:[NSString stringWithFormat:@"将删除全部已下载动画，共约 %.1f MB，清理后需重新下载。",size/1048576.0]
+    UIAlertController *ac=[UIAlertController alertControllerWithTitle:LCUC_L(@"清理已下载动画？")
+        message:[NSString stringWithFormat:LCUC_L(@"将删除全部已下载动画，共约 %.1f MB，清理后需重新下载。"),size/1048576.0]
         preferredStyle:UIAlertControllerStyleAlert];
-    [ac addAction:[UIAlertAction actionWithTitle:@"全部清理" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
+    [ac addAction:[UIAlertAction actionWithTitle:LCUC_L(@"全部清理") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
         AnimClearProject(self.project);
         [UD() removeObjectForKey:[@"LCUC.animLRU." stringByAppendingString:AnimProjectKey(self.project)]];
         NSString *sel=SafeString([UD() objectForKey:kAnimSelected]);
@@ -1015,7 +1015,7 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
         [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
         [self refreshStatus];
     }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[UIAlertAction actionWithTitle:LCUC_L(@"取消") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:ac animated:YES completion:nil];
 }
 @end

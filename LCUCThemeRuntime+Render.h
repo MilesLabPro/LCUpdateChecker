@@ -157,7 +157,7 @@
     if (!_isControllingButton || !_stateMachine) return;
     _currentClipStartMs = LCUCNowMs(); // 从当前帧续播，不跳帧追赶
     _frameLink.paused = NO;
-    [self _applyDecision:[_stateMachine currentDecisionAtMs:LCUCNowMs()]];
+    [self _applyDecision:[_stateMachine advanceToMs:LCUCNowMs()]]; // 消费设置期间过期过渡，防冻在靠边帧
 }
 - (void)_ensureDisplayLinkRunning {
     if (_suspendedForSettings) return;

@@ -97,7 +97,7 @@ static LCUCThemeSnapshot *LCUCCodexSnapshot(NSDictionary *pet) {
         @"mini-alert":@[LCUCCodexRowFile(5)], @"mini-happy":@[LCUCCodexRowFile(4)],
         @"mini-peek":@[LCUCCodexRowFile(3)], @"mini-sleep":@[LCUCCodexRowFile(0)]};
     NSDictionary *root = @{@"schemaVersion":@1, @"name":pet[@"displayName"], @"version":[pet[@"spriteVersionNumber"] stringValue],
-        @"author":@"Codex Pets", @"license":@"作者及使用条款请查看 codex-pets.net 上的作品页面。",
+        @"author":@"Codex Pets", @"license":LCUC_L(@"作者及使用条款请查看 codex-pets.net 上的作品页面。"),
         @"viewBox":box, @"states":states, @"reactions":@{@"drag":@{@"file":LCUCCodexRowFile(1)}},
         @"layout":@{@"contentBox":box}, @"miniMode":@{@"supported":@YES,@"offsetRatio":@0.6,@"viewBox":box,@"states":mini}};
     return [LCUCThemeSnapshot snapshotWithThemeId:pet[@"id"] jsonData:[NSJSONSerialization dataWithJSONObject:root options:0 error:NULL] error:NULL];

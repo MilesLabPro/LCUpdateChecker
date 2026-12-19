@@ -44,14 +44,14 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"下载主题";
+    self.title = LCUC_L(@"下载主题");
     self.view.backgroundColor = LCUCGroupedBackground();
     _previews = [NSMutableDictionary dictionary];
     _previewOrder = [NSMutableArray array];
     _previewQueue = [NSMutableArray array];
     _previewLoading = [NSMutableSet set];
 
-    _source = [[UISegmentedControl alloc] initWithItems:@[@"Codex Pets", @"鲸鱼娘", @"哈希仙人"]];
+    _source = [[UISegmentedControl alloc] initWithItems:@[@"Codex Pets", LCUC_L(@"鲸鱼娘"), LCUC_L(@"哈希仙人")]];
     _source.selectedSegmentIndex = 0;
     [_source setTitleTextAttributes:@{NSFontAttributeName:LCUCFontSegmented()}
                            forState:UIControlStateNormal];
@@ -122,13 +122,13 @@
     // 三来源右上角同形式文字按钮：Codex 刷新 / 鲸鱼·哈希 清理；下载中变取消
     if (_task || _busy) {
         self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-            initWithTitle:@"取消" style:UIBarButtonItemStylePlain target:self action:@selector(_cancel)];
+            initWithTitle:LCUC_L(@"取消") style:UIBarButtonItemStylePlain target:self action:@selector(_cancel)];
     } else if ([self _src] == 0) {
         self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-            initWithTitle:@"刷新" style:UIBarButtonItemStylePlain target:self action:@selector(_refreshCatalog)];
+            initWithTitle:LCUC_L(@"刷新") style:UIBarButtonItemStylePlain target:self action:@selector(_refreshCatalog)];
     } else {
         self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-            initWithTitle:@"清理" style:UIBarButtonItemStylePlain target:self action:@selector(_clearAnim)];
+            initWithTitle:LCUC_L(@"清理") style:UIBarButtonItemStylePlain target:self action:@selector(_clearAnim)];
     }
 }
 
@@ -178,13 +178,13 @@
     NSInteger s = [self _src];
     if (_busy || _task) return; // 下载进度文案优先
     if (!items.count) {
-        _statusLabel.text = _failure ?: @"正在拉取清单…";
+        _statusLabel.text = _failure ?: LCUC_L(@"正在拉取清单…");
         return;
     }
     NSUInteger downloaded = 0;
     for (NSDictionary *it in items) if ([self _isDownloaded:it]) downloaded++;
-    NSString *credit = s == 0 ? @"codex-pets.net" : (s == 1 ? @"© ZipZipPipe、上善无形、鹿鹿" : @"© 鹿鹿");
-    _statusLabel.text = [NSString stringWithFormat:@"共 %lu 个 · 已下载 %lu 个 · %@",
+    NSString *credit = s == 0 ? @"codex-pets.net" : (s == 1 ? LCUC_L(@"© ZipZipPipe、上善无形、鹿鹿") : LCUC_L(@"© 鹿鹿"));
+    _statusLabel.text = [NSString stringWithFormat:LCUC_L(@"共 %lu 个 · 已下载 %lu 个 · %@"),
         (unsigned long)items.count, (unsigned long)downloaded, credit];
 }
 - (void)_setStatus:(NSString *)status {
@@ -203,7 +203,7 @@
         __strong typeof(weakSelf) self = weakSelf; if (!self) return;
         [self->_spinner stopAnimating];
         if (items.count) self->_anim[s-1] = items;
-        else self->_failure = @"清单拉取失败，检查网络后切回重试";
+        else self->_failure = LCUC_L(@"清单拉取失败，检查网络后切回重试");
         if ([self _src] == s) { [self->_grid reloadData]; [self _refreshStatus]; }
     });
 }
@@ -218,7 +218,7 @@
     parts.queryItems = @[[NSURLQueryItem queryItemWithName:@"page" value:[@(page) stringValue]],
         [NSURLQueryItem queryItemWithName:@"pageSize" value:@"24"], [NSURLQueryItem queryItemWithName:@"sort" value:@"new"],
         [NSURLQueryItem queryItemWithName:@"q" value:@""]];
-    if (!parts.URL) { _failure = @"目录地址无效"; [self _refreshStatus]; return; }
+    if (!parts.URL) { _failure = LCUC_L(@"目录地址无效"); [self _refreshStatus]; return; }
     __weak typeof(self) weakSelf = self;
     _catalog = [NSURLSession.sharedSession dataTaskWithURL:parts.URL
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
@@ -238,7 +238,7 @@
                 self->_codex = merged;
                 self->_page = page;
                 self->_totalPages = [parsed[@"totalPages"] integerValue];
-            } else self->_failure = error.localizedDescription ?: @"目录不可用，点刷新重试";
+            } else self->_failure = error.localizedDescription ?: LCUC_L(@"目录不可用，点刷新重试");
             if ([self _src] == 0) { [self->_grid reloadData]; [self _refreshStatus]; }
         });
     }];
@@ -409,11 +409,11 @@
     info.textColor = LCUCColorRowDetail();
     info.textAlignment = NSTextAlignmentCenter;
     info.numberOfLines = 1;
-    NSString *sourceName = @[@"Codex Pets", @"鲸鱼娘动画", @"哈希仙人动画"][s];
+    NSString *sourceName = @[@"Codex Pets", LCUC_L(@"鲸鱼娘动画"), LCUC_L(@"哈希仙人动画")][s];
     info.text = [NSString stringWithFormat:@"%@ · %@", sourceName,
-        using ? @"使用中" : (downloaded ? @"已下载" : @"未下载")];
+        using ? LCUC_L(@"使用中") : (downloaded ? LCUC_L(@"已下载") : LCUC_L(@"未下载"))];
     UIButton *action = [UIButton buttonWithType:UIButtonTypeSystem];
-    [action setTitle:using ? @"使用中" : (downloaded ? @"启用" : @"下载") forState:UIControlStateNormal];
+    [action setTitle:using ? LCUC_L(@"使用中") : (downloaded ? LCUC_L(@"启用") : LCUC_L(@"下载")) forState:UIControlStateNormal];
     action.titleLabel.font = LCUCFontButton();
     action.backgroundColor = using ? UIColor.systemGrayColor
         : (downloaded ? UIColor.systemGreenColor : UIColor.systemBlueColor);
@@ -454,6 +454,7 @@
         options:UIViewAnimationOptionAutoreverse | UIViewAnimationOptionRepeat |
                 UIViewAnimationOptionAllowUserInteraction
         animations:^{ image.transform = CGAffineTransformMakeTranslation(0, -8); } completion:nil];
+    page.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
     [self.navigationController pushViewController:page animated:YES];
 }
 
@@ -491,18 +492,18 @@
                     folder = curDir;
                 else { // 复制失败/校验不过不假成功：清半成品、保留原选择
                     if (copied) [NSFileManager.defaultManager removeItemAtPath:dstPath error:NULL];
-                    [self _alert:@"启用失败" message:@"复制到当前下载文件夹失败，请检查文件夹可写后重试。"];
+                    [self _alert:LCUC_L(@"启用失败") message:LCUC_L(@"复制到当前下载文件夹失败，请检查文件夹可写后重试。")];
                     return;
                 }
             } else if (dstPath && [NSFileManager.defaultManager fileExistsAtPath:dstPath]) {
-                [self _alert:@"启用失败" message:@"当前文件夹已有同名残缺主题，请先移走该文件夹后重试。"];
+                [self _alert:LCUC_L(@"启用失败") message:LCUC_L(@"当前文件夹已有同名残缺主题，请先移走该文件夹后重试。")];
                 return;
             }
         }
         NSDictionary *validated = folder ? [store entryForFolder:
             [folder stringByAppendingPathComponent:item[@"id"]]] : nil;
         LCUCThemeSnapshot *snap = validated[@"snapshot"];
-        if (!snap) { [self _alert:@"主题不可用" message:@"请检查清单和素材后重试。"]; return; }
+        if (!snap) { [self _alert:LCUC_L(@"主题不可用") message:LCUC_L(@"请检查清单和素材后重试。")]; return; }
         if (validated) store.localEntry = validated;
         [UD() setObject:validated ? [folder stringByAppendingPathComponent:item[@"id"]] : @""
                  forKey:kLCUCThemeFolder];
@@ -524,13 +525,13 @@
                 unsigned long long dstSize = [[NSFileManager.defaultManager attributesOfItemAtPath:dst error:NULL][NSFileSize] unsignedLongLongValue];
                 if (!copied || dstSize != srcSize) {
                     if (copied) [NSFileManager.defaultManager removeItemAtPath:dst error:NULL];
-                    [self _alert:@"启用失败" message:@"复制到当前下载文件夹失败，请检查文件夹可写后重试。"];
+                    [self _alert:LCUC_L(@"启用失败") message:LCUC_L(@"复制到当前下载文件夹失败，请检查文件夹可写后重试。")];
                     return;
                 }
                 haveFile = YES;
             }
         }
-        if (!haveFile) { [self _alert:@"主题不可用" message:@"已下载文件不存在，请重新下载。"]; return; }
+        if (!haveFile) { [self _alert:LCUC_L(@"主题不可用") message:LCUC_L(@"已下载文件不存在，请重新下载。")]; return; }
         AnimTouch(p, item[@"id"]);
         [UD() setObject:[NSString stringWithFormat:@"%@:%@", AnimProjectKey(p), item[@"id"]]
                  forKey:@"LCUC.animSelected"];
@@ -540,7 +541,7 @@
     }
     [UD() synchronize];
     [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
-    if (self.statusChanged) self.statusChanged(@"已启用", YES);
+    if (self.statusChanged) self.statusChanged(LCUC_L(@"已启用"), YES);
     [self _refreshDownloadedKeys];
     [_grid reloadData];
     [self _refreshStatus];
@@ -556,16 +557,16 @@
     NSUInteger gen = ++_dlGen;
     [self _updateNavButton];
     _progress.hidden = NO; _progress.progress = 0;
-    [self _setStatus:[NSString stringWithFormat:@"正在下载 %@ … 0%%", item[@"title"]]];
+    [self _setStatus:[NSString stringWithFormat:LCUC_L(@"正在下载 %@ … 0%%"), item[@"title"]]];
     __weak typeof(self) weakSelf = self;
     DownloadAnim(p, item, ^(double frac, long long dn, long long tot) {
         __strong typeof(weakSelf) self = weakSelf; if (!self || !self->_busy || gen != self->_dlGen) return;
         self->_progress.hidden = NO;
         if (tot > 0) {
             self->_progress.progress = (float)frac;
-            [self _setStatus:[NSString stringWithFormat:@"正在下载 %@ … %.1f/%.1f MB（%d%%）",
+            [self _setStatus:[NSString stringWithFormat:LCUC_L(@"正在下载 %@ … %.1f/%.1f MB（%d%%）"),
                 item[@"title"], dn/1048576.0, tot/1048576.0, (int)(frac*100)]];
-        } else [self _setStatus:[NSString stringWithFormat:@"正在下载 %@ … %.1f MB",
+        } else [self _setStatus:[NSString stringWithFormat:LCUC_L(@"正在下载 %@ … %.1f MB"),
             item[@"title"], dn/1048576.0]];
     }, ^(BOOL ok, NSString *msg) {
         __strong typeof(weakSelf) self = weakSelf; if (!self || gen != self->_dlGen) return;
@@ -577,22 +578,22 @@
             [self->_grid reloadData]; [self _refreshStatus];
         } else if (ok) {
             [self _enableItem:item source:s];
-            [self _alert:@"桌面宠物已生效" message:item[@"title"]];
+            [self _alert:LCUC_L(@"桌面宠物已生效") message:item[@"title"]];
         } else {
             [self->_grid reloadData]; [self _refreshStatus];
-            [self _alert:@"下载失败" message:msg ?: @"请检查网络后重试"];
+            [self _alert:LCUC_L(@"下载失败") message:msg ?: LCUC_L(@"请检查网络后重试")];
         }
     });
 }
 - (void)_clearAnim {
     NSInteger p = [self _src] - 1;
     unsigned long long size = AnimProjectDownloadedBytes(p);
-    NSString *name = p == 1 ? @"哈希仙人" : @"鲸鱼娘";
+    NSString *name = p == 1 ? LCUC_L(@"哈希仙人") : LCUC_L(@"鲸鱼娘");
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:
-        [NSString stringWithFormat:@"清理已下载%@？", name]
-        message:[NSString stringWithFormat:@"将删除全部已下载%@动画，共约 %.1f MB，清理后需重新下载。", name, size/1048576.0]
+        [NSString stringWithFormat:LCUC_L(@"清理已下载%@？"), name]
+        message:[NSString stringWithFormat:LCUC_L(@"将删除全部已下载%@动画，共约 %.1f MB，清理后需重新下载。"), name, size/1048576.0]
         preferredStyle:UIAlertControllerStyleAlert];
-    [ac addAction:[UIAlertAction actionWithTitle:@"全部清理" style:UIAlertActionStyleDestructive
+    [ac addAction:[UIAlertAction actionWithTitle:LCUC_L(@"全部清理") style:UIAlertActionStyleDestructive
         handler:^(UIAlertAction *a) {
             AnimClearProject(p); // 指定+默认+缓存根全清，不留副本
             [UD() removeObjectForKey:[@"LCUC.animLRU." stringByAppendingString:AnimProjectKey(p)]];
@@ -606,12 +607,12 @@
             }
             [UD() synchronize];
             [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
-            if (self.statusChanged) self.statusChanged(@"已清理", YES);
+            if (self.statusChanged) self.statusChanged(LCUC_L(@"已清理"), YES);
             [self _refreshDownloadedKeys];
             [self->_grid reloadData];
             [self _refreshStatus];
         }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[UIAlertAction actionWithTitle:LCUC_L(@"取消") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:ac animated:YES completion:nil];
 }
 
@@ -619,7 +620,7 @@
 - (void)_downloadCodex:(NSDictionary *)entry {
     if (_task || _busy || ![entry[@"id"] length]) return;
     NSURL *entryURL = [NSURL URLWithString:entry[@"url"] ?: @""];
-    if (!entryURL) { [self _alert:@"下载失败" message:@"主题地址无效，请刷新目录后重试。"]; return; }
+    if (!entryURL) { [self _alert:LCUC_L(@"下载失败") message:LCUC_L(@"主题地址无效，请刷新目录后重试。")]; return; }
     LCUCThemeCacheStore *store = LCUCSharedThemeStore();
     NSString *folder = LCUCThemeDirectory();
     NSFileManager *manager = NSFileManager.defaultManager;
@@ -628,7 +629,7 @@
            withIntermediateDirectories:YES attributes:nil error:NULL];
     _destination = [store directoryPath:folder];
     if (!_destination || ![manager isWritableFileAtPath:_destination]) {
-        [self _alert:@"下载失败" message:@"下载文件夹不可写，请在宠物形象页的存储里重新指定。"];
+        [self _alert:LCUC_L(@"下载失败") message:LCUC_L(@"下载文件夹不可写，请在宠物形象页的存储里重新指定。")];
         return;
     }
     NSString *existing=[_destination stringByAppendingPathComponent:entry[@"id"]];
@@ -652,7 +653,7 @@
     _task = [session downloadTaskWithURL:entryURL];
     [self _updateNavButton];
     _progress.hidden = NO; _progress.progress = 0;
-    [self _setStatus:[NSString stringWithFormat:@"正在下载 %@ … 0%%", entry[@"name"]]];
+    [self _setStatus:[NSString stringWithFormat:LCUC_L(@"正在下载 %@ … 0%%"), entry[@"name"]]];
     [_task resume];
     [session finishTasksAndInvalidate];
 }
@@ -675,9 +676,9 @@
     if (installed && _selected) { /* unreachable, enable below */ }
     [_grid reloadData];
     [self _refreshStatus];
-    if (self.statusChanged) self.statusChanged(installed ? @"下载完成" : @"下载失败", installed);
+    if (self.statusChanged) self.statusChanged(installed ? LCUC_L(@"下载完成") : LCUC_L(@"下载失败"), installed);
     if (failure && self.viewIfLoaded.window && !self.presentedViewController)
-        [self _alert:@"下载失败" message:failure];
+        [self _alert:LCUC_L(@"下载失败") message:failure];
 }
 - (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task
     didWriteData:(int64_t)delta totalBytesWritten:(int64_t)total totalBytesExpectedToWrite:(int64_t)expected {
@@ -685,7 +686,7 @@
     int64_t limit = 20 * 1024 * 1024;
     if (total > limit || expected > limit) {
         [task cancel];
-        [self _finishCodex:@"文件大小异常，请刷新目录后重试。" installed:NO];
+        [self _finishCodex:LCUC_L(@"文件大小异常，请刷新目录后重试。") installed:NO];
         return;
     }
     NSInteger percent = expected > 0 ? total * 100 / expected : 0;
@@ -693,8 +694,8 @@
     _percent = percent;
     _progress.progress = percent / 100.0;
     [self _setStatus:expected > 0
-        ? [NSString stringWithFormat:@"正在下载 %@ … %ld%%", _selected[@"name"], (long)percent]
-        : [NSString stringWithFormat:@"正在下载 %@ … %.1f MB", _selected[@"name"], total/1048576.0]];
+        ? [NSString stringWithFormat:LCUC_L(@"正在下载 %@ … %ld%%"), _selected[@"name"], (long)percent]
+        : [NSString stringWithFormat:LCUC_L(@"正在下载 %@ … %.1f MB"), _selected[@"name"], total/1048576.0]];
 }
 - (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task
     didFinishDownloadingToURL:(NSURL *)location {
@@ -702,7 +703,7 @@
     if (self.cancelled) { [self _finishCodex:nil installed:NO]; return; }
     NSInteger code = [task.response isKindOfClass:NSHTTPURLResponse.class] ? [(NSHTTPURLResponse *)task.response statusCode] : 0;
     if (code != 200) {
-        [self _finishCodex:[NSString stringWithFormat:@"下载服务器返回 HTTP %ld。", (long)code] installed:NO];
+        [self _finishCodex:[NSString stringWithFormat:LCUC_L(@"下载服务器返回 HTTP %ld。"), (long)code] installed:NO];
         return;
     }
     NSURL *zip = [NSURL fileURLWithPath:[NSTemporaryDirectory()
@@ -713,7 +714,7 @@
         return;
     }
     _installing = YES;
-    [self _setStatus:@"校验并解压中…"];
+    [self _setStatus:LCUC_L(@"校验并解压中…")];
     NSString *directory = _destination;
     NSDictionary *entry = _selected;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -732,10 +733,10 @@
         dispatch_async(dispatch_get_main_queue(), ^{
             NSDictionary *doneEntry = entry;
             [self _finishCodex:ok || self.cancelled ? nil
-                : (error.localizedDescription ?: @"主题解压失败。") installed:ok];
+                : (error.localizedDescription ?: LCUC_L(@"主题解压失败。")) installed:ok];
             if (ok && !self.cancelled) {
                 [self _enableItem:doneEntry source:0];
-                [self _alert:@"桌面宠物已生效" message:doneEntry[@"name"]];
+                [self _alert:LCUC_L(@"桌面宠物已生效") message:doneEntry[@"name"]];
             }
         });
     });
@@ -743,14 +744,14 @@
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
     didCompleteWithError:(NSError *)error {
     if (task != _task || _installing) return;
-    [self _finishCodex:self.cancelled ? nil : (error.localizedDescription ?: @"下载中断，请重试。")
+    [self _finishCodex:self.cancelled ? nil : (error.localizedDescription ?: LCUC_L(@"下载中断，请重试。"))
         installed:NO];
 }
 - (void)_alert:(NSString *)title message:(NSString *)message {
     if (!self.viewIfLoaded.window || self.presentedViewController) return;
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:title message:message
         preferredStyle:UIAlertControllerStyleAlert];
-    [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[UIAlertAction actionWithTitle:LCUC_L(@"好") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:ac animated:YES completion:nil];
 }
 @end

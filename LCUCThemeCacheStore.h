@@ -517,7 +517,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
 
 - (LCUCThemeSnapshot *)loadInstalledSnapshotForThemeId:(NSString *)themeId error:(NSString **)outError {
     if (!LCUCThemeIsPermitted(themeId)) {
-        if (outError) *outError = @"暂不支持该主题";
+        if (outError) *outError = LCUC_L(@"暂不支持该主题");
         return nil;
     }
     LCUCThemeSnapshot *direct = self.localEntry[@"snapshot"];
@@ -543,7 +543,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
             return snap;
         }
     }
-    if (outError) *outError = @"本地尚无已就绪的主题缓存";
+    if (outError) *outError = LCUC_L(@"本地尚无已就绪的主题缓存");
     return nil;
 }
 
@@ -551,7 +551,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
     NSURL *u = [NSURL URLWithString:urlStr ?: @""];
     if (!u || ![u.scheme.lowercaseString isEqualToString:@"https"]) {
         completion(nil, 0, [NSError errorWithDomain:@"LCUCTheme" code:-1
-                                           userInfo:@{NSLocalizedDescriptionKey: @"仅允许经批准的 HTTPS 下载源"}]);
+                                           userInfo:@{NSLocalizedDescriptionKey: LCUC_L(@"仅允许经批准的 HTTPS 下载源")}]);
         return;
     }
     if (self.customFetcher) {
