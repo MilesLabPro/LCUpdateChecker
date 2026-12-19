@@ -1,5 +1,5 @@
 #pragma once
-// LCUCAnimGallery.h — 鲸鱼娘动画 / 哈希仙人单选下载画廊（恢复 0.6.9 行为）
+// LCUCAnimGallery.h — 鲸鱼娘 / 哈希仙人 / Muse 单选下载画廊（恢复 0.6.9 行为）
 // 选哪个下哪个原生动画，不限个数（存指定下载文件夹）；已缓存点选直接启用。
 // 不再整主题下载（鲸鱼娘 157MB / 哈希仙人 180MB 整包已从下载目录下架）。
 #import <UIKit/UIKit.h>
@@ -56,9 +56,19 @@ static UIImage *PredecodedFrame(CGImageRef cg){
 // 授权：鲸鱼娘 © ZipZipPipe、上善无形、鹿鹿 rullerzhou-afk，CC BY-NC-SA 4.0；
 // 哈希仙人 © 鹿鹿 rullerzhou-afk（clawd-themes），致谢见 README。
 static NSString *AnimSelectedTitle(void){return SafeString(SharedOrUD(kAnimSelectedTitle));}
-static NSString *AnimProjectKey(NSInteger p){return p==1?@"hash":@"whale";}
+static NSString *AnimProjectKey(NSInteger p){return p==2?@"mutu":(p==1?@"hash":@"whale");}
+static NSInteger AnimProjectFromKey(NSString *key){
+    if([key isEqualToString:@"mutu"])return 2;
+    if([key isEqualToString:@"hash"])return 1;
+    return 0;
+}
+static NSString *AnimProjectSourceName(NSInteger p){
+    if(p==2)return LCUC_L(@"Muse动画");
+    if(p==1)return LCUC_L(@"哈希仙人动画");
+    return LCUC_L(@"鲸鱼娘动画");
+}
 static NSString *AnimCacheDir(NSInteger p){
-    // 指定了下载文件夹就下载到该文件夹（<文件夹>/whale|hash）并从该文件夹使用；
+    // 指定了下载文件夹就下载到该文件夹（<文件夹>/whale|hash|mutu）并从该文件夹使用；
     // 未指定才用默认 Documents/LCUCAnimCache。旧版写死默认目录，指定文件夹对单选动画没作用。
     NSString *root=LCUCDownloadFolderPath();
     if(!root){NSString *docs=LCUCDocuments(); if(!docs)return nil;
@@ -69,7 +79,7 @@ static NSString *AnimCacheDir(NSInteger p){
 }
 static NSString *AnimFilePath(NSInteger p,NSString *aid){
     NSString *d=AnimCacheDir(p); if(!d||!aid.length)return nil;
-    return [d stringByAppendingPathComponent:[AnimSafeFileName(aid) stringByAppendingString:(p==1?@".apng":@".mp4")]]; // 保留真实扩展名：无扩展名 AVFoundation 认不出 mp4，下载校验/解码全失败
+    return [d stringByAppendingPathComponent:[AnimSafeFileName(aid) stringByAppendingString:(p==0?@".mp4":@".apng")]]; // 保留真实扩展名：无扩展名 AVFoundation 认不出 mp4，下载校验/解码全失败
 }
 static NSArray<NSString*> *AnimLRU(NSInteger p){
     return SafeArray([UD() objectForKey:[@"LCUC.animLRU." stringByAppendingString:AnimProjectKey(p)]]);
@@ -93,7 +103,12 @@ static NSArray<NSDictionary*> *AnimDownloadedItems(void);
 static NSString *AnimKnownTitle(NSInteger p,NSString *aid){
     NSDictionary *saved=SafeDict([UD() objectForKey:@"LCUC.animTitles"]);
     NSString *t=SafeString(saved[[NSString stringWithFormat:@"%@:%@",AnimProjectKey(p),aid]]);
-    if(t.length)return LCUCStoredTitle(t);
+    if(t.length){
+        // Muse 标题下载时中英双存（\x1f 分隔），切语言后已下载列表跟着切
+        NSArray *pair=[t componentsSeparatedByString:@"\x1f"];
+        if(pair.count==2)return LCUCLanguage()==1?(SafeString(pair[1]).length?pair[1]:pair[0]):pair[0];
+        return LCUCStoredTitle(t);
+    }
     if(p==1)for(NSDictionary *it in AnimCatalog(1))if([it[@"id"] isEqual:aid])return it[@"title"];
     NSDictionary *whale=@{@"idle":LCUC_L(@"陪你发一会儿呆"),@"working":LCUC_L(@"今天也在努力呀"),@"thinking":LCUC_L(@"认真想一想"),
         @"rice":LCUC_L(@"发现电饭煲啦"),@"tail":LCUC_L(@"把尾巴擦得亮晶晶"),@"rain":LCUC_L(@"撑着小伞去踩水"),@"pool":LCUC_L(@"泡在泳池里偷个懒"),
@@ -111,7 +126,11 @@ static void AnimRemember(NSDictionary *item,NSInteger p){
     NSMutableDictionary *titles=[SafeDict([UD() objectForKey:@"LCUC.animTitles"]) mutableCopy];
     NSMutableDictionary *posters=[SafeDict([UD() objectForKey:@"LCUC.animPosters"]) mutableCopy];
     NSString *key=[NSString stringWithFormat:@"%@:%@",AnimProjectKey(p),item[@"id"]];
-    if(SafeString(item[@"title"]).length)titles[key]=item[@"title"];
+    if(SafeString(item[@"titleZh"]).length||SafeString(item[@"titleEn"]).length)
+        titles[key]=[NSString stringWithFormat:@"%@\x1f%@",
+            SafeString(item[@"titleZh"]).length?item[@"titleZh"]:item[@"titleEn"],
+            SafeString(item[@"titleEn"]).length?item[@"titleEn"]:item[@"titleZh"]];
+    else if(SafeString(item[@"title"]).length)titles[key]=item[@"title"];
     if(SafeString(item[@"poster"]).length)posters[key]=item[@"poster"];
     [UD() setObject:titles forKey:@"LCUC.animTitles"];
     [UD() setObject:posters forKey:@"LCUC.animPosters"];
@@ -148,16 +167,18 @@ static NSArray<NSDictionary*> *AnimDownloadedItems(void){
             if([parts containsObject:@"themes"])continue; // 整主题素材不灌进单选分类
             NSString *file=rel.lastPathComponent;
             NSInteger p=-1;
-            // 只认插件管理目录（根下 whale/hash 子目录递归）或根顶层带前缀文件：
+            // 只认插件管理目录（根下 whale/hash/mutu 子目录递归）或根顶层带前缀文件：
             // 全根递归会把用户自己文件夹深处的 whale/movie.mp4 误认已下载并可误删。
             NSString *first=parts.firstObject;
-            if([first isEqual:@"hash"]||[first isEqual:@"hash-sage"]||
+            if([first isEqual:@"mutu"]||
+               (parts.count==1&&[file hasPrefix:@"mutu-"]))p=2;
+            else if([first isEqual:@"hash"]||[first isEqual:@"hash-sage"]||
                (parts.count==1&&[file hasPrefix:@"hash-sage-"]))p=1;
             else if([first isEqual:@"whale"]||[first isEqual:@"whale-chan"]||
                     (parts.count==1&&[file hasPrefix:@"whale-chan-"]))p=0;
             if(p<0)continue;
             NSString *ext=rel.pathExtension.lowercaseString;
-            BOOL ok=p==1?([ext isEqual:@"apng"]||[ext isEqual:@"png"]||[ext isEqual:@"gif"]||[ext isEqual:@"webp"])
+            BOOL ok=p!=0?([ext isEqual:@"apng"]||[ext isEqual:@"png"]||[ext isEqual:@"gif"]||[ext isEqual:@"webp"])
                         :([ext isEqual:@"mp4"]||[ext isEqual:@"mov"]||[ext isEqual:@"apng"]||[ext isEqual:@"gif"]);
             if(!ok)continue;
             NSString *full=[root stringByAppendingPathComponent:rel];
@@ -165,7 +186,7 @@ static NSArray<NSDictionary*> *AnimDownloadedItems(void){
             if(![attrs[NSFileType] isEqual:NSFileTypeRegular])continue;
             if([attrs[NSFileSize] unsignedLongLongValue]<1024)continue;
             NSString *aid=file.stringByDeletingPathExtension;
-            for(NSString *pre in @[@"hash-sage-",@"whale-chan-"])
+            for(NSString *pre in @[@"hash-sage-",@"whale-chan-",@"mutu-"])
                 if([aid hasPrefix:pre])aid=[aid substringFromIndex:pre.length];
             NSRange dot=[aid rangeOfString:@"." options:NSBackwardsSearch];
             if(dot.location!=NSNotFound&&aid.length-dot.location>7)
@@ -179,12 +200,12 @@ static NSArray<NSDictionary*> *AnimDownloadedItems(void){
             NSDictionary *prevBest=bestByKey[key];
             if(prevBest&&[prevBest[@"size"] unsignedLongLongValue]>=fsize)continue;
             bestByKey[key]=@{@"anim":@YES,@"project":@(p),@"id":aid,@"name":AnimKnownTitle(p,aid),
-                @"path":full,@"size":@(fsize),@"source":p==1?LCUC_L(@"哈希仙人动画"):LCUC_L(@"鲸鱼娘动画")};
+                @"path":full,@"size":@(fsize),@"source":AnimProjectSourceName(p)};
         }
     }
     for(NSString *key in bestByKey){ [seen addObject:key]; [out addObject:bestByKey[key]]; }
     // 下载登记兜底：下载完成写过 LRU 的 id，文件在当前落点就必须显示，扫描漏了也不许消失
-    for(NSInteger p=0;p<2;p++)for(NSString *aid in AnimLRU(p)){
+    for(NSInteger p=0;p<3;p++)for(NSString *aid in AnimLRU(p)){
         if(![aid isKindOfClass:NSString.class]||!aid.length)continue;
         NSString *key=[NSString stringWithFormat:@"%@:%@",AnimProjectKey(p),aid];
         if([seen containsObject:key])continue;
@@ -194,16 +215,18 @@ static NSArray<NSDictionary*> *AnimDownloadedItems(void){
            [attrs[NSFileSize] unsignedLongLongValue]<1024)continue;
         [seen addObject:key];
         [out addObject:@{@"anim":@YES,@"project":@(p),@"id":aid,@"name":AnimKnownTitle(p,aid),
-            @"path":full,@"source":p==1?LCUC_L(@"哈希仙人动画"):LCUC_L(@"鲸鱼娘动画")}];
+            @"path":full,@"source":AnimProjectSourceName(p)}];
     }
     [out sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"source" ascending:YES],
         [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES]]];
-    LCUC_LOG(@"anim downloaded scan roots=%lu whale=%lu hash=%lu",
+    LCUC_LOG(@"anim downloaded scan roots=%lu whale=%lu hash=%lu mutu=%lu",
         (unsigned long)roots.count,
         (unsigned long)[out filteredArrayUsingPredicate:
             [NSPredicate predicateWithFormat:@"project == 0"]].count,
         (unsigned long)[out filteredArrayUsingPredicate:
-            [NSPredicate predicateWithFormat:@"project == 1"]].count);
+            [NSPredicate predicateWithFormat:@"project == 1"]].count,
+        (unsigned long)[out filteredArrayUsingPredicate:
+            [NSPredicate predicateWithFormat:@"project == 2"]].count);
     gAnimDownloadedCache=[out copy]; gAnimDownloadedAt=NSDate.date.timeIntervalSince1970;
     return gAnimDownloadedCache;
   }
@@ -301,6 +324,37 @@ static NSArray<NSNumber*> *APNGDelays(NSData *data){
     }
     return out.count?out:nil;
 }
+// 预览动图：APNG/GIF/WebP 逐帧解码成 animated UIImage（与哈希仙人播放同链路：
+// ImageIO 帧 + fcTL 时长），预览页用；帧数封顶 120 防内存峰值。单帧/失败返回 nil。
+static UIImage *AnimAnimatedImageFromData(NSData *data,CGFloat maxPx){
+    if(data.length<1024)return nil;
+    CGImageSourceRef src=CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);
+    if(!src)return nil;
+    size_t count=CGImageSourceGetCount(src);
+    if(count<2){CFRelease(src);return nil;}
+    NSArray<NSNumber*> *apng=APNGDelays(data);
+    double total=0;
+    for(size_t i=0;i<count;i++){
+        double d=AnimFrameDelay(src,i);
+        if(d<=0&&i<apng.count)d=apng[i].doubleValue;
+        total+=d>0?d:0.08;
+    }
+    size_t step=count>120?(size_t)ceil(count/120.0):1;
+    NSMutableArray<UIImage*> *frames=[NSMutableArray array];
+    for(size_t i=0;i<count;i+=step){
+        @autoreleasepool{
+            NSDictionary *opts=@{(id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+                (id)kCGImageSourceThumbnailMaxPixelSize:@(maxPx),
+                (id)kCGImageSourceCreateThumbnailWithTransform:@YES};
+            CGImageRef cg=CGImageSourceCreateThumbnailAtIndex(src,i,(__bridge CFDictionaryRef)opts);
+            if(!cg)cg=CGImageSourceCreateImageAtIndex(src,i,NULL);
+            if(cg){[frames addObject:AnimStripWhiteBackground([UIImage imageWithCGImage:cg])];CGImageRelease(cg);}
+        }
+    }
+    CFRelease(src);
+    if(frames.count<2||total<=0)return nil;
+    return [UIImage animatedImageWithImages:frames duration:total];
+}
 static NSArray<UIImage*> *gAnimFrames; static NSString *gAnimFramesKey; static NSTimeInterval gAnimInterval=0.08;
 static void AnimInvalidateFrames(void){ gAnimFrames=nil; gAnimFramesKey=nil; AnimInvalidateDownloadedCache(); }
 // 单来源清理清全部落点（指定文件夹+默认+主题缓存根），旧版只删当前目录，
@@ -314,10 +368,10 @@ static NSArray<NSString*> *AnimProjectPaths(NSInteger p){
         [roots addObject:[docs stringByAppendingPathComponent:@"LCUCAnimCache"]];} // 旧位置未迁完也扫/清
     NSString *storeRoot=LCUCSharedThemeStore().animCacheRootDir;
     if(storeRoot&&![roots containsObject:storeRoot]&&![storeRoot isEqual:sel])[roots addObject:storeRoot];
-    NSArray *subs=p==1?@[@"hash",@"hash-sage"]:@[@"whale",@"whale-chan"];
-    NSString *prefix=p==1?@"hash-sage-":@"whale-chan-";
+    NSArray *subs=p==2?@[@"mutu"]:(p==1?@[@"hash",@"hash-sage"]:@[@"whale",@"whale-chan"]);
+    NSString *prefix=p==2?@"mutu-":(p==1?@"hash-sage-":@"whale-chan-");
     NSFileManager *fm=NSFileManager.defaultManager;
-    // 插件自有根：整子目录清理。指定下载文件夹是用户目录，绝不整删 whale/hash 目录，
+    // 插件自有根：整子目录清理。指定下载文件夹是用户目录，绝不整删 whale/hash/mutu 目录，
     // 只删已扫描认定的条目文件（下方），用户自己的同名目录/文件保留。
     for(NSString *root in roots){
         if(sel&&[root isEqual:sel])continue;
@@ -384,7 +438,7 @@ static void AnimFramesAsync(void(^done)(NSArray<UIImage*>*frames,NSTimeInterval 
     NSString *sel=SafeString(SharedOrUD(kAnimSelected));
     NSArray *parts=[sel componentsSeparatedByString:@":"];
     if(parts.count!=2){if(done)dispatch_async(dispatch_get_main_queue(),^{done(nil,0);});return;}
-    NSInteger p=[parts[0] isEqualToString:@"hash"]?1:0;
+    NSInteger p=AnimProjectFromKey(parts[0]); // mutu 与 hash 同走 APNG 逐帧解码链路
     NSString *path=AnimFilePath(p,parts[1]);
     // 当前落点文件缺失/过小时用扫描到的最佳副本（异根好副本不被坏副本遮住）
     unsigned long long curSize=path?[[NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL][NSFileSize] unsignedLongLongValue]:0;
@@ -540,7 +594,7 @@ static void AnimCancelDownload(void){
 }
 static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double frac,long long doneBytes,long long totalBytes),void(^done)(BOOL ok,NSString *msg)){
     NSString *aid=SafeString(item[@"id"]);
-    if(!aid.length||p<0||p>1){if(done)done(NO,LCUC_L(@"动画信息不完整"));return;}
+    if(!aid.length||p<0||p>2){if(done)done(NO,LCUC_L(@"动画信息不完整"));return;}
     gAnimDLCancelled=NO;
     if(AnimCached(p,aid)){
         // 文件只在默认目录、当前指定文件夹时先复制过来，否则播放找不到黑屏
@@ -562,6 +616,7 @@ static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double f
         AnimTouch(p,aid); AnimInvalidateFrames();
         if(done){AnimRemember(item,p); done(YES,LCUC_L(@"已下载"));} return;}
     NSString *urlStr=SafeString(item[@"url"]);
+    if(!urlStr.length&&p!=1){if(done)done(NO,LCUC_L(@"动画信息不完整"));return;}
     if(!urlStr.length){
         // 哈希仙人：页面 JS 拼接素材地址，静态扫描扫不到。候选目录逐个探活：
         // Range 取头部验 PNG 签名+acTL（APNG 标志），命中才下全文件，不盲猜。
@@ -689,7 +744,7 @@ static NSArray<NSDictionary*> *AnimCatalog(NSInteger project){
         }
         return out;
     }
-    return @[]; // 鲸鱼娘：运行时拉动画站清单（见 AnimFetchCatalog）
+    return @[]; // 鲸鱼娘 / Muse：运行时拉清单（见 AnimFetchCatalog）
 }
 static NSMutableDictionary<NSNumber*,NSArray<NSString*>*> *gAnimAssetURLs;
 static void AnimDiscoverAssets(NSInteger p,void(^done)(NSArray<NSString*>*urls)){
@@ -771,6 +826,55 @@ static NSString *AnimTitleForFile(NSString *file){
 }
 static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*items)){
     if(p==1){done(AnimCatalog(1));return;}
+    if(p==2){
+        // Muse：运行时拉 catalog.json（JSON 数组，id/title/titleEn/meta/file/url/poster），
+        // url 为 APNG 直链、poster 为 PNG；标题按当前语言选 title/titleEn。失败 done(@[])，
+        // 调用方显示「清单拉取失败」提示，切回重试。
+        NSURL *u=[NSURL URLWithString:@"https://raw.githubusercontent.com/githubdulong/mutu-pet-themes/main/catalog.json"];
+        NSMutableURLRequest *rq=[NSMutableURLRequest requestWithURL:u];
+        rq.timeoutInterval=20;
+        [[NSURLSession.sharedSession dataTaskWithRequest:rq completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
+            NSMutableArray *out=[NSMutableArray array];
+            @try{
+                NSInteger code=[resp isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)resp).statusCode:0;
+                id root=(!err&&code==200&&data.length)
+                    ?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
+                NSMutableSet *seen=[NSMutableSet set];
+                for(id entry in SafeArray(root)){
+                    NSDictionary *e=SafeDict(entry); if(!e.count)continue;
+                    NSString *aid=SafeString(e[@"id"]);
+                    NSString *titleZh=SafeString(e[@"title"]);
+                    NSString *titleEn=SafeString(e[@"titleEn"]);
+                    NSString *url=SafeString(e[@"url"]);
+                    NSString *poster=SafeString(e[@"poster"]);
+                    // id 须能原样作文件名/选中键（无路径与冒号），url/poster 只认 https raw 直链
+                    if(!aid.length||[seen containsObject:aid]||
+                       ![AnimSafeFileName(aid) isEqual:aid]||[aid containsString:@":"])continue;
+                    NSURL *uu=[NSURL URLWithString:url];
+                    if(![uu.scheme.lowercaseString isEqual:@"https"]||
+                       !([uu.host.lowercaseString hasSuffix:@"githubusercontent.com"]||
+                         [uu.host.lowercaseString isEqual:@"github.com"]))continue;
+                    NSURL *pu=poster.length?[NSURL URLWithString:poster]:nil;
+                    if(poster.length&&(![pu.scheme.lowercaseString isEqual:@"https"]||
+                       !([pu.host.lowercaseString hasSuffix:@"githubusercontent.com"]||
+                         [pu.host.lowercaseString isEqual:@"github.com"])))poster=@"";
+                    [seen addObject:aid];
+                    NSString *meta=SafeString(e[@"meta"]);
+                    if(!meta.length&&[e[@"meta"] isKindOfClass:NSNumber.class])
+                        meta=[e[@"meta"] stringValue];
+                    [out addObject:@{@"id":aid,
+                        @"title":LCUCLanguage()==1?(titleEn.length?titleEn:(titleZh.length?titleZh:aid))
+                                                  :(titleZh.length?titleZh:(titleEn.length?titleEn:aid)),
+                        @"titleZh":titleZh,@"titleEn":titleEn,@"meta":meta,
+                        @"file":SafeString(e[@"file"]).length?e[@"file"]:[NSString stringWithFormat:@"mutu-%@.apng",aid],
+                        @"url":url,@"poster":poster}];
+                }
+            }@catch(NSException *e){LCUC_LOG(@"mutu catalog parse %@",e);}
+            LCUC_LOG(@"mutu anim catalog %lu items (catalog.json)",(unsigned long)out.count);
+            dispatch_async(dispatch_get_main_queue(),^{done([out copy]);});
+        }] resume];
+        return;
+    }
     // 鲸鱼娘动画：拉 clips.js 解析全部 29 段（中文名映射，480档mp4+poster）
     NSURL *u=[NSURL URLWithString:@"https://whale.clawdondesk.com/clips.js"];
     [[NSURLSession.sharedSession dataTaskWithURL:u completionHandler:^(NSData *data,NSURLResponse *resp,NSError *err){
@@ -855,8 +959,7 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
 }
 - (void)viewDidLoad{
     [super viewDidLoad];
-    BOOL hash=self.project==1;
-    self.title=hash?LCUC_L(@"哈希仙人动画"):LCUC_L(@"鲸鱼娘动画");
+    self.title=AnimProjectSourceName(self.project);
     self.navigationItem.prompt=nil; // 顶部只留标题，署名放底部状态行，不挤导航栏
     self.view.backgroundColor=LCUCGroupedBackground();
     self.collectionView.backgroundColor=LCUCGroupedBackground();
@@ -901,9 +1004,10 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
     unsigned long long sz=AnimDirSize(AnimCacheDir(self.project));
     NSUInteger downloaded=0;
     for(NSDictionary *it in AnimDownloadedItems())if([it[@"project"] integerValue]==self.project)downloaded++;
+    NSString *credit=self.project==2?LCUC_L(@"© Mutu / githubdulong · 由 Muse 生成"):LCUC_L(@"© 鹿鹿");
     self.statusLabel.text=self.items.count
-        ?[NSString stringWithFormat:LCUC_L(@"共 %lu 个 · 已下载 %lu 个 · %.1f MB · © 鹿鹿"),
-            (unsigned long)self.items.count,(unsigned long)downloaded,sz/1048576.0]
+        ?[NSString stringWithFormat:LCUC_L(@"共 %lu 个 · 已下载 %lu 个 · %.1f MB · %@"),
+            (unsigned long)self.items.count,(unsigned long)downloaded,sz/1048576.0,credit]
         :LCUC_L(@"清单拉取失败，检查网络后重进");
     [self.collectionView reloadData];
 }

@@ -1,7 +1,7 @@
 #pragma once
 #import <UIKit/UIKit.h>
 
-// 单选动画画廊：0=鲸鱼娘动画 1=哈希仙人动画，选哪个下哪个，不限个数。
+// 单选动画画廊：0=鲸鱼娘动画 1=哈希仙人动画 2=Muse 动画，选哪个下哪个，不限个数。
 @interface LCUCAnimGalleryVC : UICollectionViewController
 @property (nonatomic) NSInteger project;
 @end
@@ -12,6 +12,9 @@ static NSArray<UIImage*> *AnimFramesCached(NSTimeInterval *intervalOut);
 NSUInteger AnimCachedCount(NSInteger project);
 
 static NSString *AnimProjectKey(NSInteger p);
+static NSInteger AnimProjectFromKey(NSString *key);
+static NSString *AnimProjectSourceName(NSInteger p);
+static UIImage *AnimAnimatedImageFromData(NSData *data, CGFloat maxPx);
 static NSString *AnimFilePath(NSInteger p, NSString *aid);
 static void AnimTouch(NSInteger p, NSString *aid);
 static NSArray<NSString *> *AnimLRU(NSInteger p);

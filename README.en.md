@@ -65,8 +65,8 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 - **Desktop pet by default**: the desktop pet is the default trigger; tap the pet to open Settings. Drag it to the middle of the screen and it stays there; near a side edge it docks after the configured delay, peeks out at the configured interval, and a tap or drag restores it.
 - **Exactly one pet**: the pet shows on the LiveContainer home screen and inside other apps, and always as a single pet — never duplicated.
 - **Pet appearance**: the default is a program-drawn animated Doraemon; you can also use a custom image or download animated pets. See [Desktop Pet Parameters](#8-desktop-pet-parameters).
-- **Three download sources**: “Download Themes” offers Codex Pets, Whale-chan animations, and Hash Sage. Each source lists everything; download only the one you pick — tap the Download badge to download directly, or tap the card to preview first. Downloaded pets play as native animation, with no cache limit.
-- **Downloaded library**: downloaded pets appear on the Pet Appearance page grouped by Codex Pets / Whale-chan / Hash Sage / Custom in expandable cards; tap to enable, swipe left or long-press to delete, and “Clear Downloaded” asks for confirmation before removing everything.
+- **Five download sources**: “Download Themes” offers Codex Pets, Whale-chan, Hash Sage, Clawd Official, and Muse. Each source lists everything; download only the one you pick — tap the Download badge to download directly, or tap the card to preview first. Downloaded pets play as native animation, with no cache limit.
+- **Downloaded library**: downloaded pets appear on the Pet Appearance page grouped by Codex Pets / Whale-chan / Hash Sage / Clawd Themes / Muse Animations / Custom in expandable cards; tap to enable, swipe left or long-press to delete, and “Clear Downloaded” asks for confirmation before removing everything.
 - **State flashes**: app updates make the pet flash yellow; local IPA / local source updates or self-updates make it flash red.
 - **Other triggers**: multi-finger tap (2 / 3 / 4 / 5 fingers), multi-finger long press, or shake, selectable under “Open Method” in Settings; Settings only shows options relevant to the selected trigger.
 
@@ -197,19 +197,21 @@ LCUpdateChecker checks the latest GitHub Release of `githubdulong/LCUpdateChecke
 
 Set “Open Method” to “Desktop Pet” (the default) and open “Pet Appearance” to choose a pet. The default pet is a program-drawn Doraemon (full-body animation on a transparent background, waving, blinking, breathing and floating, tilting while dragged and peeking while docked). You can also tap “Custom Image” and enter a PNG / JPG direct link, or download animated pets from “Download Themes”.
 
-#### Download Themes (three sources — download only what you pick)
+#### Download Themes (five sources — download only what you pick)
 
-Open “Pet Appearance” → “Download Themes” and switch between three sources at the top:
+Open “Pet Appearance” → “Download Themes” and switch between five sources at the top:
 
 | Source | Content |
 | --- | --- |
 | Codex Pets | Community pets from [codex-pets.net](https://codex-pets.net), searchable by keyword, with preview image, name, and author |
 | Whale-chan animations | Whale-chan animations from [whale.clawdondesk.com](https://whale.clawdondesk.com), fully listed |
 | Hash Sage | Hash Sage animations from [hash-sage-art.pages.dev/progress](https://hash-sage-art.pages.dev/progress), fully listed |
+| Clawd Official | The official Clawd theme catalog, fully listed |
+| Muse | 48 APNG desktop-pet animations by Mutu (githubdulong), generated with Muse; catalog from [githubdulong/mutu-pet-themes](https://github.com/githubdulong/mutu-pet-themes), fully listed — download only what you pick |
 
 - Every entry in a source is listed; **download only the one you pick** — nothing is downloaded as a whole pack.
 - **Tap the Download badge to download directly**, with progress shown; **tap the card itself to preview** the pet and its animation before deciding.
-- Downloaded pets play as **native animation** (Codex Pets are frame-sliced from their native spritesheet; Whale-chan / Hash Sage play their original animation) — not static images, and without cross-fade ghosting.
+- Downloaded pets play as **native animation** (Codex Pets are frame-sliced from their native spritesheet; Whale-chan / Hash Sage / Muse play their original animation frame by frame, and the Muse preview animates too) — not static images, and without cross-fade ghosting.
 - **No cache limit**: download as many as you like from each source; earlier downloads are never overwritten or auto-deleted. Remove unwanted pets manually from “Downloaded”.
 - A failed download shows a clear error; tap again to retry, and avoid tapping an entry repeatedly while it is downloading.
 
@@ -219,7 +221,7 @@ Local themes support PNG, APNG, WebP and SVG. SVG playback supports common CSS k
 
 Downloaded pets all appear in the “Downloaded” area of the Pet Appearance page:
 
-- Grouped by **Codex Pets / Whale-chan / Hash Sage / Custom** in card sections that expand and collapse (collapsed by default; tap to expand), so the page stays tidy.
+- Grouped by **Codex Pets / Whale-chan / Hash Sage / Clawd Themes / Muse Animations / Custom** in card sections that expand and collapse (collapsed by default; tap to expand), so the page stays tidy.
 - **Tap a pet to enable it** as the current pet, with a live preview of the active pet; switching takes effect immediately, no restart needed.
 - **Swipe left or long-press** a downloaded pet and confirm deletion. For a local theme, this deletes its entire folder. Deleting the active pet restores the default Doraemon.
 - “**Clear Downloaded**” asks for confirmation first and then removes everything; cancelling deletes nothing.
@@ -274,8 +276,8 @@ Downloaded pets all appear in the “Downloaded” area of the Pet Appearance pa
 | Diagnostics | Shows the latest check log |
 | Restore Defaults | Separate red card below Diagnostics, with confirmation; all settings and the pet return to defaults, downloaded animations / folder / token / bindings / sources / ignore list are kept |
 | Check Now | Runs a full check immediately |
-| Pet Appearance | Default Doraemon, custom image, and downloaded Codex Pets / Whale-chan / Hash Sage / Custom groups (expandable cards, tap to enable, swipe left or long-press to delete) |
-| Download Themes | Codex Pets / Whale-chan / Hash Sage fully listed; download only what you pick — Download badge downloads, card previews; native animation, no cache limit |
+| Pet Appearance | Default Doraemon, custom image, and downloaded Codex Pets / Whale-chan / Hash Sage / Clawd Themes / Muse Animations / Custom groups (expandable cards, tap to enable, swipe left or long-press to delete) |
+| Download Themes | Codex Pets / Whale-chan / Hash Sage / Clawd Official / Muse fully listed; download only what you pick — Download badge downloads, card previews; native animation, no cache limit |
 | Storage | Choose a download folder (path shown), restore default storage `Documents/LCUpdateChecker/`, clear downloaded pets (with confirmation) |
 | Desktop Pet Size | 24–120 slider, default 85 |
 | Docked Opacity | 10%–90% slider, default 20% |
@@ -341,7 +343,7 @@ After installing a new version, the tweak validates the installed version and im
 
 ### Where do I enable or delete a downloaded animated pet?
 
-After downloading, return to Pet Appearance and expand the Codex Pets / Whale-chan / Hash Sage / Custom groups under “Downloaded”; tap to enable, swipe left or long-press to delete one pet, or use “Clear Downloaded” (with confirmation) to remove everything. The download location can be changed in Storage; restoring default storage returns to `Documents/LCUpdateChecker/`.
+After downloading, return to Pet Appearance and expand the Codex Pets / Whale-chan / Hash Sage / Clawd Themes / Muse Animations / Custom groups under “Downloaded”; tap to enable, swipe left or long-press to delete one pet, or use “Clear Downloaded” (with confirmation) to remove everything. The download location can be changed in Storage; restoring default storage returns to `Documents/LCUpdateChecker/`.
 
 ## Build
 
@@ -373,6 +375,7 @@ Frameworks: `UIKit`, `Foundation`, `Security`, `QuartzCore`, `CoreGraphics`, `Us
 - **Whale-chan animations**: from [whale.clawdondesk.com](https://whale.clawdondesk.com), by ZipZipPipe, 上善无形 and 鹿鹿, licensed [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (non-commercial use only, share alike). Downloaded on demand and cached locally; no assets are bundled, and this project is not affiliated with or endorsed by DeepSeek.
 - **Hash Sage**: animations from [hash-sage-art.pages.dev/progress](https://hash-sage-art.pages.dev/progress), by 鹿鹿. Downloaded on demand and cached locally; no assets are bundled.
 - **Codex Pets**: pets from the [codex-pets.net](https://codex-pets.net) community, downloaded on demand and played as native animation; each pet remains the copyright of its author.
+- **Muse**: 48 desktop-pet animations by Mutu (githubdulong), generated with Muse; catalog and assets from [githubdulong/mutu-pet-themes](https://github.com/githubdulong/mutu-pet-themes). Downloaded on demand and cached locally; no assets are bundled.
 - **Doraemon**: a program-drawn non-commercial fan tribute; character © Fujiko F. Fujio / Fujiko Productions / Shogakukan. No official assets are bundled.
 - [LiveContainer](https://github.com/LiveContainer/LiveContainer): provides Tweak loading, the module-loading toggle, and app installation; a required dependency.
 - [Getipa](https://github.com/sngxpro3/Getipa): reference project for IPA sources and update management; not a runtime dependency.

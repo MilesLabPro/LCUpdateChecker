@@ -4,13 +4,16 @@
 #import "LCUCSharedStorage.h"
 
 typedef NS_ENUM(NSInteger, LCUCPetKind) {
-    LCUCPetCodex, LCUCPetWhaleAnimation, LCUCPetHashAnimation, LCUCPetClawd, LCUCPetCustom
+    LCUCPetCodex, LCUCPetWhaleAnimation, LCUCPetHashAnimation, LCUCPetClawd, LCUCPetMuseAnimation, LCUCPetCustom
 };
 
 static LCUCPetKind LCUCDownloadedPetKind(NSDictionary *entry) {
     if ([entry[@"custom"] boolValue]) return LCUCPetCustom;
-    if ([entry[@"anim"] boolValue])
-        return [entry[@"project"] integerValue] == 0 ? LCUCPetWhaleAnimation : LCUCPetHashAnimation;
+    if ([entry[@"anim"] boolValue]) {
+        NSInteger project = [entry[@"project"] integerValue];
+        return project == 2 ? LCUCPetMuseAnimation
+             : (project == 1 ? LCUCPetHashAnimation : LCUCPetWhaleAnimation);
+    }
     return [entry[@"codex"] boolValue] ? LCUCPetCodex : LCUCPetClawd;
 }
 
@@ -575,7 +578,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
     if (!projects) return nil;
     for (NSString *project in projects) {
         NSString *directory = [root stringByAppendingPathComponent:project];
-        if ((!LCUCThemeIsPermitted(project) && ![@[@"whale", @"hash"] containsObject:project]) ||
+        if ((!LCUCThemeIsPermitted(project) && ![@[@"whale", @"hash", @"mutu"] containsObject:project]) ||
             !LCUCThemeIsDirectory(directory) ||
             hasLocalThemeMarkers(directory) || isProtected(directory)) continue;
         NSString *themes = [directory stringByAppendingPathComponent:@"themes"];
@@ -605,7 +608,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
             }
             if (enumerationError) { if (outError) *outError = enumerationError; return nil; }
         }
-        if (![@[@"whale", @"hash"] containsObject:project]) continue;
+        if (![@[@"whale", @"hash", @"mutu"] containsObject:project]) continue;
         NSArray *clips = [manager contentsOfDirectoryAtPath:directory error:outError];
         if (!clips) return nil;
         for (NSString *name in clips) {

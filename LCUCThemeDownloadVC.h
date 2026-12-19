@@ -3,7 +3,7 @@
 #import "LCUCAnimGalleryVC.h"
 #import "LCUCDesign.h"
 
-// 下载主题（0.7.4 统一版）：Codex Pets / 鲸鱼娘 / 哈希仙人 / Clawd 官方四来源同一页、同一网格、
+// 下载主题（0.7.4 统一版）：Codex Pets / 鲸鱼娘 / 哈希仙人 / Clawd 官方 / Muse 五来源同一页、同一网格、
 // 同一徽标、同一状态栏、同一预览页。旧版 Codex 是列表、另两个是画廊 push 页，排版三套。
 @interface LCUCThemeDownloadVC : UIViewController <NSURLSessionDownloadDelegate,
     UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UISearchBarDelegate>
@@ -12,7 +12,7 @@
 @end
 
 @implementation LCUCThemeDownloadVC {
-    UISegmentedControl *_source;      // 0 Codex 1 鲸鱼娘 2 哈希仙人 3 Clawd 官方
+    UISegmentedControl *_source;      // 0 Codex 1 鲸鱼娘 2 哈希仙人 3 Clawd 官方 4 Muse
     UISearchBar *_search;
     NSString *_query;
     NSLayoutConstraint *_gridBelowSearch;
@@ -24,7 +24,7 @@
     UIActivityIndicatorView *_spinner;
     NSArray<NSDictionary *> *_codex;
     NSArray<NSDictionary *> *_clawd;
-    NSArray<NSDictionary *> *_anim[2];
+    NSArray<NSDictionary *> *_anim[3]; // 按 project 索引：0 鲸鱼娘 1 哈希仙人 2 Muse
     NSMutableDictionary<NSString *, UIImage *> *_previews;
     NSMutableArray<NSString *> *_previewOrder; // LRU 顺序，淘汰最旧不全清
     NSMutableSet<NSString *> *_previewLoading;
@@ -42,11 +42,13 @@
 }
 
 - (NSInteger)_src { return _source.selectedSegmentIndex; }
+// 分段 -> 单选动画 project：1 鲸鱼娘=0、2 哈希仙人=1、4 Muse=2（3 是 Clawd 主题）
+- (NSInteger)_animProjectForSource:(NSInteger)s { return s == 4 ? 2 : s - 1; }
 - (NSArray<NSDictionary *> *)_items {
     NSInteger s = [self _src];
     if (s == 0) return _codex ?: @[];
     if (s == 3) return _clawd ?: @[];
-    return _anim[s-1] ?: @[];
+    return _anim[[self _animProjectForSource:s]] ?: @[];
 }
 
 - (void)viewDidLoad {
@@ -58,12 +60,13 @@
     _previewQueue = [NSMutableArray array];
     _previewLoading = [NSMutableSet set];
 
-    _source = [[UISegmentedControl alloc] initWithItems:@[@"Codex Pets", LCUC_L(@"鲸鱼娘"), LCUC_L(@"哈希仙人"), LCUC_L(@"Clawd 官方")]];
-    _source.apportionsSegmentWidthsByContent = NO;
+    _source = [[UISegmentedControl alloc] initWithItems:@[@"Codex Pets", LCUC_L(@"鲸鱼娘"), LCUC_L(@"哈希仙人"), LCUC_L(@"Clawd 官方"), @"Muse"]];
+    _source.apportionsSegmentWidthsByContent = NO; // 五等宽，窄屏也不溢出
     _source.selectedSegmentIndex = 0;
-    [_source setTitleTextAttributes:@{NSFontAttributeName:LCUCFontSegmented()}
+    // 五段时最宽的 Codex Pets 在窄屏每段约 68pt，字号降到 11.5 防截断（其余分段控件不受影响）
+    [_source setTitleTextAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:11.5]}
                            forState:UIControlStateNormal];
-    [_source setTitleTextAttributes:@{NSFontAttributeName:LCUCFontSegmented()}
+    [_source setTitleTextAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:11.5 weight:UIFontWeightMedium]}
                            forState:UIControlStateSelected];
     [_source addTarget:self action:@selector(_sourceChanged) forControlEvents:UIControlEventValueChanged];
     _search = [UISearchBar new];
@@ -104,7 +107,7 @@
         [_source.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:16],
         [_source.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],
         [_source.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:8],
-        [_source.heightAnchor constraintEqualToConstant:40], // 四按钮等宽，窄屏也不越出安全区域
+        [_source.heightAnchor constraintEqualToConstant:40], // 五按钮等宽，窄屏也不越出安全区域
         [_search.leadingAnchor constraintEqualToAnchor:_source.leadingAnchor],
         [_search.trailingAnchor constraintEqualToAnchor:_source.trailingAnchor],
         [_search.topAnchor constraintEqualToAnchor:_source.bottomAnchor constant:8],
@@ -138,7 +141,7 @@
 
 - (void)_updateNavButton {
     _search.userInteractionEnabled = !_task && !_busy;
-    // 四来源右上角同形式文字按钮：目录来源刷新，动画来源清理；下载中变取消
+    // 五来源右上角同形式文字按钮：目录来源刷新，动画来源清理；下载中变取消
     if (_task || _busy) {
         self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
             initWithTitle:LCUC_L(@"取消") style:UIBarButtonItemStylePlain target:self action:@selector(_cancel)];
@@ -179,7 +182,7 @@
     if (!text.length && _query.length) [self _refreshCatalog];
 }
 
-    // 已下载口径统一：Codex/Clawd 主题（指定文件夹+默认 pets）+ 鲸鱼/哈希单选动画，一次扫描全页共用
+    // 已下载口径统一：Codex/Clawd 主题（指定文件夹+默认 pets）+ 鲸鱼/哈希/Muse 单选动画，一次扫描全页共用
 - (void)_refreshDownloadedKeys {
     NSMutableSet *keys = [NSMutableSet set];
     LCUCThemeCacheStore *store = LCUCSharedThemeStore();
@@ -207,7 +210,7 @@
     NSString *key;
     if (s == 0) key = [@"codex:" stringByAppendingString:item[@"id"] ?: @""];
     else if (s == 3) key = [@"clawd:" stringByAppendingString:item[@"id"] ?: @""];
-    else key = [NSString stringWithFormat:@"%@:%@", AnimProjectKey(s-1), item[@"id"]];
+    else key = [NSString stringWithFormat:@"%@:%@", AnimProjectKey([self _animProjectForSource:s]), item[@"id"]];
     return [_downloadedKeys containsObject:key];
 }
 - (BOOL)_isUsing:(NSDictionary *)item {
@@ -216,7 +219,7 @@
         [LCUCSelectedPermittedThemeId() isEqual:item[@"id"]];
     NSString *sel = [UD() stringForKey:@"LCUC.animSelected"];
     return [UD() integerForKey:@"LCUC.floatStyle"] == 6 &&
-        [sel isEqual:[NSString stringWithFormat:@"%@:%@", AnimProjectKey(s-1), item[@"id"]]];
+        [sel isEqual:[NSString stringWithFormat:@"%@:%@", AnimProjectKey([self _animProjectForSource:s]), item[@"id"]]];
 }
 
 - (void)_refreshStatus {
@@ -231,7 +234,8 @@
     NSUInteger downloaded = 0;
     for (NSDictionary *it in items) if ([self _isDownloaded:it]) downloaded++;
     NSString *credit = s == 0 ? @"codex-pets.net" : (s == 1 ? LCUC_L(@"© ZipZipPipe、上善无形、鹿鹿") :
-        (s == 2 ? LCUC_L(@"© 鹿鹿") : LCUC_L(@"Clawd 官方目录")));
+        (s == 2 ? LCUC_L(@"© 鹿鹿") : (s == 4 ? LCUC_L(@"© Mutu / githubdulong · 由 Muse 生成")
+                                              : LCUC_L(@"Clawd 官方目录"))));
     _statusLabel.text = [NSString stringWithFormat:LCUC_L(@"共 %lu 个 · 已下载 %lu 个 · %@"),
         (unsigned long)items.count, (unsigned long)downloaded, credit];
 }
@@ -246,14 +250,15 @@
         else { [_grid reloadData]; [self _refreshStatus]; }
         return;
     }
-    if (_anim[s-1].count) { [_grid reloadData]; [self _refreshStatus]; return; }
+    NSInteger p = [self _animProjectForSource:s];
+    if (_anim[p].count) { [_grid reloadData]; [self _refreshStatus]; return; }
     _failure = nil;
     [self _refreshStatus];
     [_spinner startAnimating];
     __weak typeof(self) weakSelf = self;
-    AnimFetchCatalog(s-1, ^(NSArray<NSDictionary *> *items) {
+    AnimFetchCatalog(p, ^(NSArray<NSDictionary *> *items) {
         __strong typeof(weakSelf) self = weakSelf; if (!self) return;
-        if (items.count) self->_anim[s-1] = items;
+        if (items.count) self->_anim[p] = items;
         if ([self _src] != s) return;
         [self->_spinner stopAnimating];
         if (!items.count) self->_failure = LCUC_L(@"清单拉取失败，检查网络后切回重试");
@@ -487,6 +492,36 @@
                 if (img) dispatch_async(dispatch_get_main_queue(), ^{ image.image = img; });
             }] resume];
     }
+    // APNG 来源（哈希/Muse）预览也动：已下载读本地文件，未下载拉直链，逐帧解码播放；
+    // 失败保留 poster 静态图。鲸鱼娘 mp4 / 主题来源维持 poster。
+    if (s == 2 || s == 4) {
+        NSInteger p = [self _animProjectForSource:s];
+        NSString *localPath = nil;
+        for (NSDictionary *it in AnimDownloadedItems())
+            if ([it[@"project"] integerValue] == p && [it[@"id"] isEqual:item[@"id"]]) localPath = it[@"path"];
+        NSString *animURL = item[@"url"];
+        void (^showAnim)(NSData *) = ^(NSData *data) {
+            if (!data.length || data.length > 24*1024*1024) return;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                UIImage *anim = AnimAnimatedImageFromData(data, 360);
+                if (anim) dispatch_async(dispatch_get_main_queue(), ^{ image.image = anim; });
+            });
+        };
+        if (localPath) {
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                showAnim([NSData dataWithContentsOfFile:localPath]);
+            });
+        } else if ([animURL length]) {
+            NSMutableURLRequest *rq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:animURL]];
+            rq.timeoutInterval = 30;
+            [[NSURLSession.sharedSession dataTaskWithRequest:rq
+                completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+                    NSInteger code = [resp isKindOfClass:NSHTTPURLResponse.class]
+                        ? ((NSHTTPURLResponse *)resp).statusCode : 0;
+                    if (!err && code == 200) showAnim(data);
+                }] resume];
+        }
+    }
     UILabel *name = [UILabel new];
     name.text = page.title;
     name.font = LCUCFontPreviewName();
@@ -496,10 +531,12 @@
     info.font = LCUCFontRowDetail();
     info.textColor = LCUCColorRowDetail();
     info.textAlignment = NSTextAlignmentCenter;
-    info.numberOfLines = 1;
-    NSString *sourceName = @[@"Codex Pets", LCUC_L(@"鲸鱼娘动画"), LCUC_L(@"哈希仙人动画"), LCUC_L(@"Clawd 官方")][s];
+    info.numberOfLines = 2;
+    NSString *sourceName = @[@"Codex Pets", LCUC_L(@"鲸鱼娘动画"), LCUC_L(@"哈希仙人动画"), LCUC_L(@"Clawd 官方"), LCUC_L(@"Muse动画")][s];
     info.text = [NSString stringWithFormat:@"%@ · %@", sourceName,
         using ? LCUC_L(@"使用中") : (downloaded ? LCUC_L(@"已下载") : LCUC_L(@"未下载"))];
+    if (s == 4) info.text = [info.text stringByAppendingFormat:@"\n%@",
+        LCUC_L(@"Mutu / githubdulong · 由 Muse 生成")];
     UIButton *action = [UIButton buttonWithType:UIButtonTypeSystem];
     [action setTitle:using ? LCUC_L(@"使用中") : (downloaded ? LCUC_L(@"启用") : LCUC_L(@"下载")) forState:UIControlStateNormal];
     action.titleLabel.font = LCUCFontButton();
@@ -605,7 +642,7 @@
         [UD() setObject:@"theme" forKey:kLCUCStyle8Mode];
         [UD() setInteger:8 forKey:@"LCUC.floatStyle"];
     } else {
-        NSInteger p = s - 1;
+        NSInteger p = [self _animProjectForSource:s];
         // 文件在默认目录时先复制到当前指定文件夹再启用，复制结果必须校验
         NSString *dst = AnimFilePath(p, item[@"id"]);
         BOOL haveFile = dst && [NSFileManager.defaultManager fileExistsAtPath:dst];
@@ -640,11 +677,11 @@
     [self _refreshStatus];
 }
 
-// ---------- 鲸鱼/哈希下载 ----------
+// ---------- 鲸鱼/哈希/Muse 下载 ----------
 - (void)_downloadAnim:(NSDictionary *)item source:(NSInteger)s {
     if (_busy || _task || ![item[@"id"] length]) return;
-    NSInteger p = s - 1;
-    if (p < 0 || p > 1) return;
+    NSInteger p = [self _animProjectForSource:s];
+    if (p < 0 || p > 2) return;
     self.cancelled = NO;
     _busy = YES;
     NSUInteger gen = ++_dlGen;
@@ -679,9 +716,9 @@
     });
 }
 - (void)_clearAnim {
-    NSInteger p = [self _src] - 1;
+    NSInteger p = [self _animProjectForSource:[self _src]];
     unsigned long long size = AnimProjectDownloadedBytes(p);
-    NSString *name = p == 1 ? LCUC_L(@"哈希仙人") : LCUC_L(@"鲸鱼娘");
+    NSString *name = p == 2 ? @"Muse" : (p == 1 ? LCUC_L(@"哈希仙人") : LCUC_L(@"鲸鱼娘"));
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:
         [NSString stringWithFormat:LCUC_L(@"清理已下载%@？"), name]
         message:[NSString stringWithFormat:LCUC_L(@"将删除全部已下载%@动画，共约 %.1f MB，清理后需重新下载。"), name, size/1048576.0]

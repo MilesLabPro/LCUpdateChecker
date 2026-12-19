@@ -100,7 +100,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     return paths;
 }
 
-// 清理已下载的完整清单：Codex 主题（指定文件夹+默认 pets）、鲸鱼/哈希动画
+// 清理已下载的完整清单：Codex 主题（指定文件夹+默认 pets）、鲸鱼/哈希/Muse 动画
 //（指定+默认 LCUCAnimCache+主题缓存根）、整主题缓存、自定义图片。
 // 只认插件管理落点，指定文件夹里用户自己的文件绝不碰。旧版只清主题缓存并保护
 // 本地主题，Codex/动画/自定义清完还在列表里，且大小口径只算缓存、为 0 时行禁用点不出确认。
@@ -145,7 +145,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
         [animRoots addObject:store.animCacheRootDir];
     for (NSString *root in animRoots) {
         if (selected.length && [root isEqual:selected]) continue; // 用户目录只删已扫描条目
-        for (NSString *sub in @[@"whale", @"hash", @"whale-chan", @"hash-sage"]) {
+        for (NSString *sub in @[@"whale", @"hash", @"mutu", @"whale-chan", @"hash-sage"]) {
             NSString *path = [root stringByAppendingPathComponent:sub];
             BOOL isDir = NO;
             if ([fm fileExistsAtPath:path isDirectory:&isDir] && isDir)
@@ -162,7 +162,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
             if ([fm fileExistsAtPath:themes isDirectory:&isDir] && isDir)
                 [paths addObject:themes.stringByStandardizingPath];
             NSString *file = [root stringByAppendingPathComponent:child];
-            if ([child hasPrefix:@"hash-sage-"] || [child hasPrefix:@"whale-chan-"]) {
+            if ([child hasPrefix:@"hash-sage-"] || [child hasPrefix:@"whale-chan-"] || [child hasPrefix:@"mutu-"]) {
                 BOOL fDir = NO;
                 if ([fm fileExistsAtPath:file isDirectory:&fDir] && !fDir)
                     [paths addObject:file.stringByStandardizingPath];
@@ -338,7 +338,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
 - (NSArray<NSDictionary *> *)_downloadedRows {
     if (_cachedRows) return _cachedRows;
     NSMutableArray *rows = [NSMutableArray array];
-    for (NSNumber *category in @[@(LCUCPetCodex), @(LCUCPetClawd), @(LCUCPetWhaleAnimation), @(LCUCPetHashAnimation), @(LCUCPetCustom)]) {
+    for (NSNumber *category in @[@(LCUCPetCodex), @(LCUCPetClawd), @(LCUCPetWhaleAnimation), @(LCUCPetHashAnimation), @(LCUCPetMuseAnimation), @(LCUCPetCustom)]) {
         LCUCPetKind k = category.integerValue;
         NSArray *list = [self _entriesOfKind:k];
         if (!list.count) continue;
@@ -582,14 +582,16 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
             // 单选动画当前生效：显示已下载动画首帧，不再只有爪印
             NSString *sel = [UD() stringForKey:@"LCUC.animSelected"];
             NSArray *parts = [sel componentsSeparatedByString:@":"];
-            NSInteger proj = parts.count == 2 && [parts[0] isEqual:@"hash"] ? 1 : 0;
+            NSInteger proj = parts.count == 2 ? AnimProjectFromKey(parts[0]) : 0;
             NSString *aid = parts.count == 2 ? parts[1] : @"";
             NSString *path = nil;
             for (NSDictionary *it in _entries) // 只读已扫描缓存，cell 渲染不扫盘
                 if (it[@"anim"] && [it[@"project"] integerValue] == proj && [it[@"id"] isEqual:aid]) path = it[@"path"];
             NSString *key = [@"anim|" stringByAppendingString:sel];
-            [self _row:cell title:AnimSelectedTitle().length ? LCUC_L(AnimSelectedTitle()) : AnimKnownTitle(proj, aid)
-             secondary:[NSString stringWithFormat:LCUC_L(@"%@ · 使用中"), proj == 1 ? LCUC_L(@"哈希仙人动画") : LCUC_L(@"鲸鱼娘动画")]
+            NSString *knownTitle = AnimKnownTitle(proj, aid);
+            [self _row:cell title:![knownTitle isEqual:aid] ? knownTitle
+                    : (AnimSelectedTitle().length ? LCUC_L(AnimSelectedTitle()) : knownTitle)
+             secondary:[NSString stringWithFormat:LCUC_L(@"%@ · 使用中"), AnimProjectSourceName(proj)]
                  image:_previewCache[key] symbol:@"pawprint.fill"];
             // 当前行预览放大到 72，与主题当前行一致
             UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
@@ -617,7 +619,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
         }
     } else if (kind == 1) {
         if (ip.row == 0) {
-            [self _row:cell title:LCUC_L(@"下载主题") secondary:LCUC_L(@"Codex Pets / 鲸鱼娘 / 哈希仙人 / Clawd 官方")
+            [self _row:cell title:LCUC_L(@"下载主题") secondary:LCUC_L(@"Codex Pets / 鲸鱼娘 / 哈希仙人 / Clawd 官方 / Muse")
                  image:nil symbol:@"arrow.down.circle"];
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else if (ip.row < 3) {
@@ -635,8 +637,8 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
         NSDictionary *row = ip.row < (NSInteger)rows.count ? rows[ip.row] : nil;
         if (!row[@"entry"]) { // 分类行：图标+名称+个数+展开箭头，和宠物/存储卡内行同款
             NSInteger cat = MAX(0, MIN(LCUCPetCustom, [row[@"cat"] integerValue]));
-            NSArray *names = @[@"Codex Pets", LCUC_L(@"鲸鱼娘"), LCUC_L(@"哈希仙人"), LCUC_L(@"Clawd 主题"), LCUC_L(@"自定义")];
-            NSArray *symbols = @[@"pawprint.fill", @"fish.fill", @"wand.and.stars", @"square.stack.3d.up.fill", @"photo"];
+            NSArray *names = @[@"Codex Pets", LCUC_L(@"鲸鱼娘"), LCUC_L(@"哈希仙人"), LCUC_L(@"Clawd 主题"), LCUC_L(@"Muse动画"), LCUC_L(@"自定义")];
+            NSArray *symbols = @[@"pawprint.fill", @"fish.fill", @"wand.and.stars", @"square.stack.3d.up.fill", @"sparkles", @"photo"];
             BOOL expanded = [_expandedKinds containsObject:@(cat)];
             // 分类封面=该分组第一张已下载的预览，不用丑系统图标
             NSArray *entries = [self _entriesOfKind:cat];
@@ -1000,7 +1002,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     if (!newFolder.length) return;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSFileManager *manager = NSFileManager.defaultManager;
-        for (NSString *project in @[@"whale", @"hash"]) {
+        for (NSString *project in @[@"whale", @"hash", @"mutu"]) {
             NSString *src = [oldAnimRoot stringByAppendingPathComponent:project];
             NSString *dst = [newFolder stringByAppendingPathComponent:project];
             if (!src.length || [src isEqual:dst]) continue;
@@ -1157,13 +1159,14 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     NSUInteger codex = [self _entriesOfKind:LCUCPetCodex].count;
     NSUInteger whale = [self _entriesOfKind:LCUCPetWhaleAnimation].count;
     NSUInteger hash = [self _entriesOfKind:LCUCPetHashAnimation].count;
+    NSUInteger muse = [self _entriesOfKind:LCUCPetMuseAnimation].count;
     NSUInteger clawd = [self _entriesOfKind:LCUCPetClawd].count;
     NSUInteger custom = [self _entriesOfKind:LCUCPetCustom].count;
     // 二次确认：写清删什么、当前形象回哆啦A梦、指定文件夹本身和用户文件保留
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCUC_L(@"清理全部已下载？")
         message:[NSString stringWithFormat:
-            LCUC_L(@"将删除 Codex Pets %lu 个、Clawd 主题 %lu 个、鲸鱼娘 %lu 个、哈希仙人 %lu 个、自定义 %lu 个及主题缓存，共约 %.1f MB。\n当前形象将恢复为哆啦A梦，清理后需重新下载。\n指定下载文件夹本身和里面的其他文件不会删除。"),
-            (unsigned long)codex, (unsigned long)clawd, (unsigned long)whale, (unsigned long)hash,
+            LCUC_L(@"将删除 Codex Pets %lu 个、Clawd 主题 %lu 个、鲸鱼娘 %lu 个、哈希仙人 %lu 个、Muse %lu 个、自定义 %lu 个及主题缓存，共约 %.1f MB。\n当前形象将恢复为哆啦A梦，清理后需重新下载。\n指定下载文件夹本身和里面的其他文件不会删除。"),
+            (unsigned long)codex, (unsigned long)clawd, (unsigned long)whale, (unsigned long)hash, (unsigned long)muse,
             (unsigned long)custom, _cacheBytes / 1048576.0]
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:LCUC_L(@"全部清理") style:UIAlertActionStyleDestructive
@@ -1204,7 +1207,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                 }
                 // 记录清干净：选中/登记/标题/自定义地址全清，形象回哆啦A梦
                 for (NSString *key in @[@"LCUC.animSelected", @"LCUC.animSelectedTitle",
-                                        @"LCUC.animLRU.whale", @"LCUC.animLRU.hash",
+                                        @"LCUC.animLRU.whale", @"LCUC.animLRU.hash", @"LCUC.animLRU.mutu",
                                         @"LCUC.animTitles", @"LCUC.animPosters",
                                         @"LCUC.floatCustomURL", kLCUCSelectedThemeId,
                                         kLCUCThemeFolder, @"LCUC.theme.selectedFolder",
