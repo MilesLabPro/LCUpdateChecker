@@ -190,7 +190,9 @@ LCUpdateChecker checks the latest GitHub Release of `githubdulong/LCUpdateChecke
 
 In Settings → Pet Appearance → Download Themes, switch between two sources at the top: **Clawd Official** (the official catalog with previews, versions, sizes and licenses) and **Codex Pets** ([codex-pets.net](https://codex-pets.net), browsable by newest with paging and search). Select an entry to download it; you can cancel while it downloads. The plugin verifies the ZIP and extracts it into your chosen theme directory. Return to Pet Appearance to activate a compatible theme. Existing folders are preserved.
 
-For manual installation, put each theme folder in LiveContainer’s `Documents/pets` with `theme.json` and `assets/` directly inside it. Reopen Pet Appearance to scan the directory. The player supports PNG, APNG and WebP themes with mini mode. SVG themes appear as unavailable. Check the license for each theme before use.
+For manual installation, put each theme folder in LiveContainer’s `Documents/pets` with `theme.json` and `assets/` directly inside it. Reopen Pet Appearance to scan the directory. The player supports PNG, APNG, WebP and SVG themes. SVG playback supports common CSS keyframe animations and skips scripts. Docked pets reuse the regular idle animation when a mini idle asset is missing. Themes that explicitly disable mini mode stay expanded. Check the license for each theme before use.
+
+Swipe left on a local theme in Pet Appearance and confirm to delete its entire folder. Deleting the active theme switches back to a built-in appearance.
 
 Codex Pets packages contain `pet.json` and a `spritesheet.webp` grid (8 columns × 9 or 11 rows, 192×208 per cell). The plugin slices frames directly and maps rows to idle, running, alert, error and other states; downloaded pets land in the theme directory and can be selected like any theme.
 

@@ -63,6 +63,15 @@ static NSString *LCUCCodexRowFile(NSUInteger row) {
 }
 
 static NSInteger LCUCCodexRow(NSString *file) {
+    if ([file hasPrefix:@"codex-pet-"]) {
+        NSDictionary *rows = @{@"codex-pet-idle-loop.svg":@0, @"codex-pet-idle-static.svg":@0,
+            @"codex-pet-drag-directional-loop.svg":@1, @"codex-pet-waving-loop.svg":@3,
+            @"codex-pet-waving-once.svg":@3, @"codex-pet-jumping-loop.svg":@4,
+            @"codex-pet-jumping-once.svg":@4, @"codex-pet-failed-loop.svg":@5,
+            @"codex-pet-waiting-loop.svg":@6, @"codex-pet-running-loop.svg":@7,
+            @"codex-pet-review-loop.svg":@8};
+        return rows[file] ? [rows[file] integerValue] : -1;
+    }
     for (NSInteger row = 0; row < 9; row++) if ([file isEqual:LCUCCodexRowFile(row)]) return row;
     return -1;
 }
@@ -107,7 +116,7 @@ static LCUCThemeSnapshot *LCUCCodexSnapshot(NSDictionary *pet) {
 }
 
 @interface LCUCCodexClip : LCUCThemeRollingClip
-+ (instancetype)clipWithSheet:(CGImageRef)sheet row:(NSUInteger)row;
++ (instancetype)clipWithSheet:(CGImageRef)sheet row:(NSUInteger)row still:(BOOL)still;
 @end
 
 @implementation LCUCCodexClip {
@@ -116,12 +125,12 @@ static LCUCThemeSnapshot *LCUCCodexSnapshot(NSDictionary *pet) {
     NSArray<NSNumber *> *_delays;
     double _duration;
 }
-+ (instancetype)clipWithSheet:(CGImageRef)sheet row:(NSUInteger)row {
++ (instancetype)clipWithSheet:(CGImageRef)sheet row:(NSUInteger)row still:(BOOL)still {
     if (!sheet || row >= 9) return nil;
     LCUCCodexClip *clip = [self new];
     clip->_sheet = CGImageRetain(sheet);
     clip->_row = row;
-    clip->_delays = LCUCCodexDelays(row);
+    clip->_delays = still ? @[@1000] : LCUCCodexDelays(row);
     for (NSNumber *delay in clip->_delays) clip->_duration += delay.doubleValue;
     return clip;
 }
@@ -154,7 +163,7 @@ static LCUCThemeRollingClip *LCUCOpenThemeClip(NSString *path, NSString *file, C
     NSData *data = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:NULL];
     CGImageRef sheet = LCUCCopyCodexSheet(data, 1);
     if (!sheet) sheet = LCUCCopyCodexSheet(data, 2);
-    LCUCCodexClip *clip = [LCUCCodexClip clipWithSheet:sheet row:row];
+    LCUCCodexClip *clip = [LCUCCodexClip clipWithSheet:sheet row:row still:[file isEqual:@"codex-pet-idle-static.svg"]];
     if (sheet) CGImageRelease(sheet);
     return clip;
 }

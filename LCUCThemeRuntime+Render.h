@@ -13,6 +13,8 @@
 
     // 1. 仅对图像层水平翻转一次；按钮、角标、手势坐标系保持不变（文档 2.3）
     BOOL codex = [_activeStore.localEntry[@"codex"] boolValue];
+    CGPoint offset = dec.canvasCenterOffsetPt;
+    if (dec.imageMirrored && !codex) offset.x = -offset.x;
     CGAffineTransform imgTf = dec.imageMirrored && !codex ? CGAffineTransformMakeScale(-1.0, 1.0) : CGAffineTransformIdentity;
     if (!CGAffineTransformEqualToTransform(iv.transform, imgTf)) {
         iv.transform = imgTf;
@@ -24,7 +26,9 @@
         CGRect targetBounds = CGRectMake(0, 0, targetSz.width, targetSz.height);
         CGFloat clampedY = [self _clampCenterY:btn.center.y forCanvasHeight:targetSz.height];
         CGPoint targetCenter = CGPointMake(dec.targetCenterX, clampedY);
+        CGPoint imageCenter = CGPointMake(targetSz.width * 0.5 + offset.x, targetSz.height * 0.5 + offset.y);
         BOOL geometryChanged = !CGRectEqualToRect(btn.bounds, targetBounds) ||
+                               !CGPointEqualToPoint(iv.center, imageCenter) ||
                                !CGPointEqualToPoint(btn.center, targetCenter) ||
                                !CGAffineTransformIsIdentity(btn.transform) ||
                                fabs(btn.alpha - dec.alpha) > 0.0001;
@@ -32,7 +36,7 @@
             btn.transform = CGAffineTransformIdentity;
             btn.bounds = targetBounds;
             iv.bounds = targetBounds;
-            iv.center = CGPointMake(targetSz.width * 0.5, targetSz.height * 0.5);
+            iv.center = imageCenter;
             btn.center = targetCenter;
             btn.alpha = dec.alpha;
         };
@@ -59,9 +63,10 @@
                                        btn.center.y - dec.canvasSizePt.height * 0.5,
                                        dec.canvasSizePt.width,
                                        dec.canvasSizePt.height);
-    _activeHitRectInButton = LCUCThemeProjectHitRectInButton(projectedFrame, w.bounds,
-                                                             dec.viewBox, dec.hitBox,
-                                                             dec.onLeft, 44.0);
+    CGRect imageFrame = CGRectOffset(projectedFrame, offset.x, offset.y);
+    CGRect imageHit = LCUCThemeProjectHitRectInButton(imageFrame, w.bounds, dec.viewBox, dec.hitBox,
+                                                       dec.onLeft && !codex, 44.0);
+    _activeHitRectInButton = CGRectOffset(imageHit, offset.x, offset.y);
 
     // 4. 加载或按需下载目标动画片段（回调严格校验代次、主题版本、按钮实例）
     [self _ensureAndPlayAssetForDecision:dec];

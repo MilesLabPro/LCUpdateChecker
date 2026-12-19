@@ -73,19 +73,33 @@ static inline CGFloat LCUCThemeMiniPeekCenterX(CGFloat leftEdge,
     return LCUCPixelAlign(raw, screenScale);
 }
 
-// 普通展开态画布尺寸与角色中心对齐（文档 2.3）：
-// 若文件 viewBox 与 960 基准不同（如鲸鱼根框 1169.8、Hash juggling 1504），按 viewBox/960 等比放大按钮画布，
-// 使角色本体像素尺度与普通 idle (960x960) 保持一致，纵向锚点在展开/贴边切换时平滑限位。
-static inline CGSize LCUCThemeCanvasSizeForViewBox(CGRect vb, CGFloat baseFloatSize, BOOL mini, CGRect miniVB) {
-    CGFloat ref = mini ? (miniVB.size.width > 0 ? miniVB.size.width : 960.0) : 960.0;
-    if (ref <= 0) ref = 960.0;
-    CGFloat w = baseFloatSize * (vb.size.width / ref);
-    CGFloat h = baseFloatSize * (vb.size.height / ref);
-    // 安全上限防止超大异常 viewBox 撑满全屏
-    CGFloat cap = baseFloatSize * 2.2;
-    if (w > cap) { CGFloat k = cap / w; w = cap; h *= k; }
-    if (h > cap) { CGFloat k = cap / h; h = cap; w *= k; }
-    return CGSizeMake(MAX(16.0, w), MAX(16.0, h));
+static inline CGSize LCUCThemeCanvasSizeForViewBox(CGRect vb, CGFloat baseFloatSize, BOOL mini,
+                                                   LCUCThemeSnapshot *snapshot, NSString *file,
+                                                   CGPoint *centerOffset) {
+    LCUCThemeLayoutSpec layout = snapshot.layout;
+    BOOL normalized = !mini && layout.hasContentBox;
+    CGFloat reference = mini ? snapshot.miniViewBox.size.width : snapshot.viewBox.size.width;
+    CGFloat unit = baseFloatSize / reference;
+    if (normalized) {
+        CGFloat ratio = layout.hasVisibleHeightRatio ? layout.visibleHeightRatio : 0.58;
+        NSNumber *scale = file ? snapshot.fileScales[file] : nil;
+        unit = baseFloatSize * ratio * (scale ? scale.doubleValue : 1.0) / layout.contentBox.size.height;
+    }
+    unit = MIN(unit, 2.2 * baseFloatSize / MAX(vb.size.width, vb.size.height));
+    CGSize size = CGSizeMake(MAX(16.0, vb.size.width * unit), MAX(16.0, vb.size.height * unit));
+    if (centerOffset) {
+        *centerOffset = CGPointZero;
+        if (normalized) {
+            CGFloat centerX = layout.hasCenterX ? layout.centerX : CGRectGetMidX(layout.contentBox);
+            CGFloat baselineY = layout.hasBaselineY ? layout.baselineY : CGRectGetMaxY(layout.contentBox);
+            CGFloat bottom = layout.hasBaselineBottomRatio ? layout.baselineBottomRatio : 0.05;
+            CGFloat dx = (layout.centerXRatio - 0.5) * baseFloatSize + (CGRectGetMidX(vb) - centerX) * unit;
+            CGFloat dy = (0.5 - bottom) * baseFloatSize + (CGRectGetMidY(vb) - baselineY) * unit;
+            if (isfinite(dx) && isfinite(dy) && fabs(dx) <= baseFloatSize && fabs(dy) <= baseFloatSize)
+                *centerOffset = CGPointMake(dx, dy);
+        }
+    }
+    return size;
 }
 
 // 热区投影与窗口内补足（文档 2.3）：

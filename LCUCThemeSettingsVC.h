@@ -1,6 +1,7 @@
 #pragma once
 #import "LCUCThemeRuntime+Render.h"
 #import "LCUCThemeDownloadVC.h"
+#import "LCUCThemeDelete.h"
 
 @interface LCUCThemeSettingsVC : UITableViewController <UIDocumentPickerDelegate>
 @property (copy) void (^editCustomImage)(UIViewController *presenter);
@@ -81,7 +82,8 @@
             if (![manifest isKindOfClass:NSDictionary.class]) continue;
             NSDictionary *names = manifest[@"name"];
             NSString *title = [names isKindOfClass:NSDictionary.class] ? names[@"zh"] ?: names[@"en"] : manifest[@"displayName"];
-            [entries addObject:@{@"name":[title isKindOfClass:NSString.class] ? title : name, @"unsupported":@YES}];
+            [entries addObject:@{@"name":[title isKindOfClass:NSString.class] ? title : name, @"unsupported":@YES,
+                                 @"folder":folder, @"manifest":data}];
         }
         BOOL hasWhale = NO;
         for (NSDictionary *entry in local) {
@@ -294,7 +296,7 @@
         } else {
             NSDictionary *entry = _entries[ip.row - 3];
             if (entry[@"unsupported"]) {
-                [self _showError:@"主题暂不可用" message:@"请检查主题清单和素材。当前仅支持带贴边模式的 PNG、APNG 或 WebP 主题，暂不支持 SVG。"];
+                [self _showError:@"主题暂不可用" message:@"请检查主题清单和素材。"];
                 return;
             }
             if (![self _isCurrentEntry:entry]) [self _selectEntry:entry];
@@ -309,6 +311,64 @@
         picker.allowsMultipleSelection = NO;
         [self presentViewController:picker animated:YES completion:nil];
     }
+}
+
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
+    trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
+    if (ip.section != 1 || ip.row < 3 || ip.row - 3 >= (NSInteger)_entries.count ||
+        _busyTheme || _clearing || _scanning) return nil;
+    NSDictionary *entry = _entries[ip.row - 3];
+    NSString *folder = entry[@"folder"];
+    if (!folder.length) return nil;
+    __weak typeof(self) weakSelf = self;
+    UIContextualAction *remove = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
+        title:@"删除" handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self) { done(NO); return; }
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"删除主题？"
+                message:[NSString stringWithFormat:@"将删除文件夹「%@」及其全部内容，此操作无法撤销。", folder.lastPathComponent]
+                preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel
+                handler:^(UIAlertAction *choice) { done(NO); }]];
+            [alert addAction:[UIAlertAction actionWithTitle:@"删除" style:UIAlertActionStyleDestructive
+                handler:^(UIAlertAction *choice) { [self _deleteEntry:entry completion:done]; }]];
+            [self presentViewController:alert animated:YES completion:nil];
+        }];
+    UISwipeActionsConfiguration *actions = [UISwipeActionsConfiguration configurationWithActions:@[remove]];
+    actions.performsFirstActionWithFullSwipe = NO;
+    return actions;
+}
+
+- (void)_deleteEntry:(NSDictionary *)entry completion:(void (^)(BOOL))done {
+    if (_busyTheme || _clearing || _scanning || [_entries indexOfObjectIdenticalTo:entry] == NSNotFound) {
+        done(NO);
+        return;
+    }
+    LCUCThemeCacheStore *store = LCUCSharedThemeStore();
+    NSString *directory = LCUCThemeDirectory();
+    NSArray *protected = [self _protectedDirectoriesForStore:store];
+    NSString *folder = entry[@"folder"];
+    _busyTheme = folder;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSError *error = nil;
+        BOOL ok = LCUCDeleteThemeFolder(store, directory, entry, protected, &error);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_busyTheme = nil;
+            done(ok);
+            if (ok) {
+                if ([store.localEntry[@"folder"] isEqual:folder]) store.localEntry = nil;
+                if (LCUCClearDeletedThemeSelection(UD(), folder)) {
+                    self->_currentSnapshot = nil;
+                    self->_currentFolder = nil;
+                    [LCUCThemeRuntimeController.shared detachFromButton];
+                    [self _notifyThemeChange];
+                }
+            } else {
+                [self _showError:@"未能删除主题" message:error.localizedDescription ?: @"目录受保护或主题已变更，请刷新后重试。"];
+            }
+            [self _scanThemes];
+        });
+    });
 }
 
 - (void)_notifyThemeChange {

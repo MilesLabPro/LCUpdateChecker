@@ -149,7 +149,7 @@
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    return _failure ?: (_sources.selectedSegmentIndex == 1 ? @"codex-pets.net · 默认新上架。搜索后按键盘「搜索」，点末行加载更多。作品条款请查看作者页面。" : @"Clawd 官方目录 · 下载后返回「宠物形象」启用。SVG 暂不支持。");
+    return _failure ?: (_sources.selectedSegmentIndex == 1 ? @"codex-pets.net · 默认新上架。搜索后按键盘「搜索」，点末行加载更多。作品条款请查看作者页面。" : @"Clawd 官方目录 · 下载后返回「宠物形象」启用。");
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)index {

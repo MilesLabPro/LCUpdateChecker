@@ -53,6 +53,7 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 @property CGRect viewBox;
 @property CGRect hitBox;
 @property CGSize canvasSizePt;
+@property CGPoint canvasCenterOffsetPt;
 @property CGFloat alpha;
 @property double nextDeadlineMs; // <= 0 表示无定时截止
 @end
@@ -253,7 +254,7 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 }
 
 - (void)_scheduleDockFromMs:(double)nowMs {
-    if (_dockDelayMs > 0.0 && _positionStage == LCUCThemePosExpanded && !_inBackground && !_freeExpanded) {
+    if (_snapshot.miniSupported && _dockDelayMs > 0.0 && _positionStage == LCUCThemePosExpanded && !_inBackground && !_freeExpanded) {
         _dockDeadlineMs = nowMs + _dockDelayMs;
     } else {
         _dockDeadlineMs = 0.0;
@@ -428,7 +429,7 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 }
 
 - (LCUCThemeDisplayDecision *)enterMiniNowAtMs:(double)nowMs skipCrabwalk:(BOOL)skipCrabwalk {
-    if ([self _isMiniPosition] || _positionStage == LCUCThemePosDragging ||
+    if (!_snapshot.miniSupported || [self _isMiniPosition] || _positionStage == LCUCThemePosDragging ||
         _positionStage == LCUCThemePosExpanding) {
         return [self currentDecisionAtMs:nowMs];
     }
@@ -450,7 +451,7 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 
 // 进入时直接收起贴边：不做展开/入边过渡动画
 - (LCUCThemeDisplayDecision *)dockOnEnterAtMs:(double)nowMs {
-    if ([self _isMiniPosition] || _positionStage == LCUCThemePosDragging) {
+    if (!_snapshot.miniSupported || [self _isMiniPosition] || _positionStage == LCUCThemePosDragging) {
         return [self currentDecisionAtMs:nowMs];
     }
     [self _bumpGeneration];
@@ -520,7 +521,7 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
         }
     }
 
-    CGSize miniSz = LCUCThemeCanvasSizeForViewBox(_snapshot.miniViewBox, _floatSizePt, YES, _snapshot.miniViewBox);
+    CGSize miniSz = LCUCThemeCanvasSizeForViewBox(_snapshot.miniViewBox, _floatSizePt, YES, _snapshot, nil, NULL);
     LCUCThemeResolvedPeekMotion motion = LCUCThemeResolvePeekMotion(_snapshot, miniSz.width, sleeping);
 
     // 探头片段时长与位置移动互相独立（文档 2.4）
@@ -573,7 +574,7 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
         return [self currentDecisionAtMs:nowMs];
     }
 
-    CGSize miniSz = LCUCThemeCanvasSizeForViewBox(_snapshot.miniViewBox, _floatSizePt, YES, _snapshot.miniViewBox);
+    CGSize miniSz = LCUCThemeCanvasSizeForViewBox(_snapshot.miniViewBox, _floatSizePt, YES, _snapshot, nil, NULL);
     LCUCThemeResolvedPeekMotion motion = LCUCThemeResolvePeekMotion(_snapshot, miniSz.width, _peekWasSleeping);
     double backDur = motion.durationMs > 0.0 ? motion.durationMs : 200.0;
     _positionStage = LCUCThemePosPeekingBack;

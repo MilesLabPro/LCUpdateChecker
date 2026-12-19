@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 test_dir="$(mktemp -d "${TMPDIR:-/tmp}/lcuc-tests.XXXXXX")"
 trap 'rm -rf "$test_dir"' EXIT
-for suite in core resource; do
+for suite in core resource animation svg delete; do
   xcrun --sdk macosx clang -fobjc-arc \
     -framework Foundation -framework CoreGraphics -framework ImageIO -framework CoreServices \
     -lcompression -I. "tests/test_theme_${suite}.m" -o "$test_dir/test_theme_${suite}"

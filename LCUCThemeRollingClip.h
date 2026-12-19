@@ -2,6 +2,7 @@
 // LCUCThemeResource.h — 主题版本化下载缓存（隔离旧 AnimLRU）与逐帧流式滚动解码引擎
 #import "LCUCThemeCore.h"
 #import <ImageIO/ImageIO.h>
+#import "LCUCSVGDocument.h"
 #include <string.h>
 
 // 复用的帧时长提取（优先 ImageIO WebP/PNG/GIF 字典 UnclampedDelayTime -> DelayTime，缺失时回退 APNG fcTL 块）
@@ -49,7 +50,12 @@ static inline CGImageRef LCUCThemeCopyFirstFrame(NSData *data, NSString *expecte
     if (!data || data.length < 24 || data.length > 48 * 1024 * 1024) return NULL;
     const uint8_t *b = data.bytes;
     NSString *ext = expectedExt.lowercaseString;
-    if ([ext isEqualToString:@"webp"]) {
+    if ([ext isEqualToString:@"svg"]) {
+        LCUCSVGDocument *document = [[LCUCSVGDocument alloc] initWithData:data];
+        CGImageRef first = [document copyImageAtTime:0 pixels:pixels];
+        if (first && outFrameCount) *outFrameCount = document.frameCount;
+        return first;
+    } else if ([ext isEqualToString:@"webp"]) {
         if (memcmp(b, "RIFF", 4) != 0 || memcmp(b + 8, "WEBP", 4) != 0) return NULL;
     } else if ([ext isEqualToString:@"apng"] || [ext isEqualToString:@"png"]) {
         if (memcmp(b, "\x89PNG\r\n\x1a\n", 8) != 0) return NULL;
@@ -110,6 +116,7 @@ static inline void LCUCExcludePathFromBackup(NSString *path) {
 @implementation LCUCThemeRollingClip {
     NSData *_mappedData;
     CGImageSourceRef _imgSource;
+    LCUCSVGDocument *_svg;
     NSMutableDictionary<NSNumber *, id> *_ringCache; // @(idx) -> (__bridge id)CGImageRef
     dispatch_queue_t _decodeQueue;
     BOOL _prefetching;
@@ -123,17 +130,19 @@ static inline void LCUCExcludePathFromBackup(NSString *path) {
     if (!path.length) return nil;
     NSData *data = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil];
     if (!data.length) return nil;
-    CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
-    if (!src) return nil;
-    size_t cnt = CGImageSourceGetCount(src);
-    if (cnt == 0) { CFRelease(src); return nil; }
+    BOOL vector = [path.pathExtension.lowercaseString isEqual:@"svg"];
+    LCUCSVGDocument *svg = vector ? [[LCUCSVGDocument alloc] initWithData:data] : nil;
+    CGImageSourceRef src = vector ? NULL : CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (!src && !svg) return nil;
+    size_t cnt = svg ? svg.frameCount : CGImageSourceGetCount(src);
+    if (cnt == 0) { if (src) CFRelease(src); return nil; }
 
     NSArray<NSNumber *> *apngDelays = LCUCThemeParseAPNGDelaysSec(data);
     NSMutableArray<NSNumber *> *delays = [NSMutableArray arrayWithCapacity:cnt];
     NSMutableArray<NSNumber *> *cumEnds = [NSMutableArray arrayWithCapacity:cnt];
     double acc = 0.0;
     for (size_t i = 0; i < cnt; i++) {
-        double sec = LCUCThemeExtractFrameDelaySec(src, i);
+        double sec = svg ? 1.0 / 24.0 : LCUCThemeExtractFrameDelaySec(src, i);
         if (sec <= 0.0 && i < apngDelays.count) sec = apngDelays[i].doubleValue;
         if (sec <= 0.005) sec = (1.0 / 24.0);
         double ms = sec * 1000.0;
@@ -144,7 +153,8 @@ static inline void LCUCExcludePathFromBackup(NSString *path) {
 
     LCUCThemeRollingClip *c = [LCUCThemeRollingClip new];
     c->_filePath = [path copy];
-    c->_mappedData = data;
+    c->_svg = svg;
+    c->_mappedData = svg ? nil : data;
     c->_imgSource = src; // transfer ownership
     c->_frameCount = (NSUInteger)cnt;
     c->_totalDurationMs = acc;
@@ -159,7 +169,8 @@ static inline void LCUCExcludePathFromBackup(NSString *path) {
 - (NSUInteger)frameIndexForElapsedMs:(double)elapsedMs loop:(BOOL)loop didFinishOneShot:(BOOL *)outFinished {
     if (outFinished) *outFinished = NO;
     if (_frameCount <= 1 || _totalDurationMs <= 0.0) return 0;
-    double t = elapsedMs < 0.0 ? 0.0 : elapsedMs;
+    double t = fmax(0, elapsedMs);
+    if (_svg && loop) return (NSUInteger)floor(fmin(t, 1e15) * 24.0 / 1000.0);
     if (!loop && t >= _totalDurationMs) {
         if (outFinished) *outFinished = YES;
         return _frameCount - 1;
@@ -176,6 +187,7 @@ static inline void LCUCExcludePathFromBackup(NSString *path) {
 }
 
 - (CGImageRef)_decodeCGImageAtIndexLocked:(NSUInteger)idx {
+    if (_svg) return [_svg copyImageAtTime:idx / 24.0 pixels:lround(_maxPixelSize)];
     if (!_imgSource || idx >= _frameCount) return NULL;
     NSDictionary *opts = @{(id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
                            (id)kCGImageSourceThumbnailMaxPixelSize: @(lround(_maxPixelSize)),
@@ -199,7 +211,7 @@ static inline void LCUCExcludePathFromBackup(NSString *path) {
 }
 
 - (CGImageRef)copyFrameCGImageAtIndex:(NSUInteger)idx {
-    if (idx >= _frameCount) return NULL;
+    if (!_svg && idx >= _frameCount) return NULL;
     @synchronized (_ringCache) {
         id hit = _ringCache[@(idx)];
         if (hit) return CGImageRetain((__bridge CGImageRef)hit);
@@ -233,7 +245,7 @@ static inline void LCUCExcludePathFromBackup(NSString *path) {
         NSMutableSet<NSNumber *> *keep = [NSMutableSet setWithCapacity:win + 2];
         [keep addObject:@0]; // 首帧常留方便瞬切不空帧
         for (NSUInteger k = 0; k <= win; k++) {
-            NSUInteger target = (idx + k) % self->_frameCount;
+            NSUInteger target = self->_svg ? idx + k : (idx + k) % self->_frameCount;
             [keep addObject:@(target)];
             BOOL exists = NO;
             @synchronized (self->_ringCache) { exists = (self->_ringCache[@(target)] != nil); }

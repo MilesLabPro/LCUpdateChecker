@@ -1,5 +1,6 @@
 // test_theme_resource.m — 资源层与逐帧解码器离线单测（覆盖文档 2.5 & 3.1 步骤 3 验收条件）
 #import "LCUCThemeResource.h"
+#import "LCUCSVGAnimation.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -557,6 +558,19 @@ static NSData *MakeCodexZip(NSDictionary<NSString *, NSData *> *files, BOOL defl
     return zip;
 }
 
+static void TestSVGTiming(void) {
+    LCUCSVGAnimation *animation = [[LCUCSVGAnimation alloc] initWithCSS:@"@keyframes fade {from {opacity:0} to {opacity:1}}"];
+    id track = [animation trackForStyle:@{@"animation":@"fade 2s linear infinite", @"animation-delay":@"var(--delay, 0s)", @"--delay":@"500ms"}];
+    CHECK(track && animation.duration == 2.5 && ![animation attributesForTrack:track time:0.25][@"opacity"] &&
+          [[animation attributesForTrack:track time:1.5][@"opacity"] doubleValue] == 0.5, "Resolve custom delay and include it in cycle length");
+    [animation trackForStyle:@{@"animation":@"fade 1s var(--delay, 2s) infinite"}];
+    CHECK(animation.duration == 3, "Fallback delay extends the longest track");
+    [animation trackForStyle:@{@"animation":@"fade 4s -2s infinite"}];
+    CHECK(animation.duration == 4, "Negative delay does not truncate a cycle");
+    CHECK([LCUCSVGStaticTransform(@"scale(2)", @"10px 20px") isEqual:@"matrix(2 0 0 2 -10 -20)"],
+          "Static CSS uses the animation transform origin");
+}
+
 static void TestCodexResources(NSString *sandbox) {
     NSFileManager *manager = NSFileManager.defaultManager;
     NSString *root = [sandbox stringByAppendingPathComponent:@"codex-pets"];
@@ -633,6 +647,49 @@ static void TestCodexResources(NSString *sandbox) {
         CHECK(!LCUCInstallThemeArchive(zip,root,download,nil,&error), "CRC rejects corrupted payload without catalog SHA");
         [MakeCodexZip(files,NO,[NSSet setWithObject:@"spritesheet.webp"]) writeToURL:zip atomically:YES];
         CHECK(!LCUCInstallThemeArchive(zip,root,download,nil,&error), "Symlink sprite is never followed or installed");
+
+        NSString *assets = [folder stringByAppendingPathComponent:@"assets"];
+        NSString *sheetPath = [assets stringByAppendingPathComponent:@"spritesheet.webp"];
+        NSString *themePath = [folder stringByAppendingPathComponent:@"theme.json"];
+        NSString *idle = @"codex-pet-idle-loop.svg";
+        NSDictionary *states = @{@"idle":@[idle], @"thinking":@[@"codex-pet-review-loop.svg"],
+            @"sleeping":@[@"codex-pet-idle-static.svg"], @"working":@[@"codex-pet-running-loop.svg"]};
+        NSMutableDictionary *wrapper = [@{@"schemaVersion":@1, @"version":@"1.0.0", @"name":@"Wrapped Pet",
+            @"source":@{@"type":@"codex-pet", @"spriteVersionNumber":@(version), @"spritesheetPath":@"spritesheet.webp"},
+            @"viewBox":@{@"x":@0, @"y":@0, @"width":@192, @"height":@208}, @"states":states,
+            @"reactions":@{@"double":@{@"files":@[@"codex-pet-waving-once.svg"], @"duration":@700}},
+            @"miniMode":@{@"supported":@NO}} mutableCopy];
+        NSData *svg = [@"<svg><image href='spritesheet.webp'/></svg>" dataUsingEncoding:NSUTF8StringEncoding];
+        CHECK([manager createDirectoryAtPath:assets withIntermediateDirectories:YES attributes:nil error:NULL] &&
+              [svg writeToFile:[assets stringByAppendingPathComponent:idle] atomically:YES] &&
+              [json(wrapper) writeToFile:themePath atomically:YES], "Create Clawd wrapper without pet.json");
+        CHECK(![store entryForFolder:folder], "Reject wrapper without its atlas");
+        CHECK([sheet writeToFile:sheetPath atomically:YES] && [store selectLocalFolder:nil], "Install wrapper atlas");
+        entry = [store entryForFolder:folder];
+        snapshot = entry[@"snapshot"];
+        CHECK([entry[@"codex"] boolValue] && !snapshot.miniSupported && [snapshot.displayName isEqual:@"Wrapped Pet"] &&
+              [snapshot.version isEqual:@"1.0.0"], "Preserve wrapper metadata and disabled mini mode");
+        preview = [store copyPreviewForSnapshot:snapshot folder:folder];
+        CHECK(preview && CGImageGetWidth(preview)==192 && CGImageGetHeight(preview)==208 && !store.localEntry,
+              "Wrapped pet preview shows one native cell without selection");
+        if (preview) CGImageRelease(preview);
+        CHECK([store selectLocalFolder:folder], "Select Clawd wrapper");
+        CHECK(LCUCCodexRow([snapshot primaryFileForState:@"thinking" mini:NO])==8 &&
+              LCUCCodexRow([snapshot.reactionFiles[@"double"] firstObject])==3, "Map wrapper states and reactions");
+        for (NSString *file in [snapshot.allReferencedFiles arrayByAddingObjectsFromArray:@[LCUCCodexRowFile(1), LCUCCodexRowFile(2)]]) {
+            NSString *path = [store assetPathForFile:file themeId:themeId version:snapshot.version];
+            LCUCThemeRollingClip *clip = LCUCOpenThemeClip(path, file, 144);
+            NSUInteger count = [file isEqual:@"codex-pet-idle-static.svg"] ? 1 : LCUCCodexDelays(LCUCCodexRow(file)).count;
+            CHECK([path isEqual:sheetPath] && [clip isKindOfClass:LCUCCodexClip.class] && clip.frameCount==count,
+                  "Wrapper and drag files use native atlas frames");
+        }
+        wrapper[@"source"] = @{@"type":@"codex-pet", @"spriteVersionNumber":@(version==1?2:1)};
+        CHECK([json(wrapper) writeToFile:themePath atomically:YES] && ![store entryForFolder:folder], "Reject wrong wrapper atlas version");
+        [wrapper removeObjectForKey:@"source"];
+        [wrapper removeObjectForKey:@"miniMode"];
+        if (version==1) CHECK([json(wrapper) writeToFile:themePath atomically:YES] &&
+            [store selectLocalFolder:folder] && [store.localEntry[@"snapshot"] miniSupported], "Legacy wrapper defaults to mini support");
+        CHECK([store selectLocalFolder:nil] && [manager removeItemAtPath:folder error:NULL], "Remove synthetic wrapper");
     }
     CHECK([store scanThemeDirectory:root].count==0 && [manager contentsOfDirectoryAtPath:root error:NULL].count==0, "Failed installs leave no visible or staging directories");
 }
@@ -664,6 +721,7 @@ int main(void) {
         TestThemeDirectory([sandbox stringByAppendingPathComponent:@"Documents"], minWebP);
         TestDownloadCacheCleanup([sandbox stringByAppendingPathComponent:@"Cleanup"]);
         TestArchiveInstall(sandbox);
+        TestSVGTiming();
         TestCodexResources(sandbox);
         CHECK(LCUCThemeValidateAssetData(minWebP, @"webp", NULL), "Minimal synthetic WebP decodes cleanly");
         CHECK(!LCUCThemeValidateAssetData([@"<html>404 SPA</html>" dataUsingEncoding:NSUTF8StringEncoding], @"webp", NULL),

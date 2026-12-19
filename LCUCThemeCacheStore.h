@@ -152,10 +152,35 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
         return @{@"folder":folder,@"snapshot":snapshot,@"manifest":petData,@"codex":@YES};
     }
     NSData *manifest = LCUCReadThemeFile([path stringByAppendingPathComponent:@"theme.json"], 1024 * 1024);
-    LCUCThemeSnapshot *snapshot = [LCUCThemeSnapshot localSnapshotWithData:manifest folderName:name];
-    if (!snapshot || ![self versionDirForThemeId:snapshot.themeId version:snapshot.version]) return nil;
+    if (!manifest.length) return nil;
     NSString *assets = [path stringByAppendingPathComponent:@"assets"];
     if (!LCUCThemeIsDirectory(assets)) return nil;
+    NSDictionary *root = [NSJSONSerialization JSONObjectWithData:manifest options:0 error:NULL];
+    if (![root isKindOfClass:NSDictionary.class]) return nil;
+    NSDictionary *source = [root[@"source"] isKindOfClass:NSDictionary.class] ? root[@"source"] : nil;
+    NSDictionary *states = [root[@"states"] isKindOfClass:NSDictionary.class] ? root[@"states"] : nil;
+    BOOL wrapper = [source[@"type"] isEqual:@"codex-pet"] ||
+        ([name hasPrefix:@"codex-pet-"] && [states[@"idle"] isEqual:@[@"codex-pet-idle-loop.svg"]]);
+    NSData *snapshotData = manifest;
+    if (wrapper) {
+        double version = 1;
+        if (source[@"spriteVersionNumber"] && (!LCUCThemeParseFiniteNumber(source[@"spriteVersionNumber"], &version) ||
+            (version != 1 && version != 2))) return nil;
+        NSData *data = LCUCReadThemeFile([assets stringByAppendingPathComponent:@"spritesheet.webp"], 16 * 1024 * 1024);
+        CGImageRef sheet = LCUCCopyCodexSheet(data, version);
+        if (!sheet) return nil;
+        CGImageRelease(sheet);
+        NSMutableDictionary *adapted = [root mutableCopy];
+        if (!adapted[@"author"]) adapted[@"author"] = @"Codex Pets";
+        snapshotData = [NSJSONSerialization dataWithJSONObject:adapted options:0 error:NULL];
+    }
+    LCUCThemeSnapshot *snapshot = [LCUCThemeSnapshot localSnapshotWithData:snapshotData folderName:name];
+    if (!snapshot || ![self versionDirForThemeId:snapshot.themeId version:snapshot.version]) return nil;
+    if (wrapper) {
+        if (![[snapshot primaryFileForState:@"idle" mini:NO] isEqual:@"codex-pet-idle-loop.svg"]) return nil;
+        for (NSString *file in snapshot.allReferencedFiles) if (LCUCCodexRow(file) < 0) return nil;
+        return @{@"folder":folder, @"snapshot":snapshot, @"manifest":manifest, @"codex":@YES, @"wrapper":@YES};
+    }
     for (NSString *file in snapshot.coreBootstrapFiles) {
         @autoreleasepool {
             NSData *data = LCUCReadThemeFile([assets stringByAppendingPathComponent:file], 48 * 1024 * 1024);
@@ -189,14 +214,18 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
     NSString *directory = folder ? [self directoryPath:folder] :
         [self _installedDirectory:snapshot.themeId version:snapshot.version];
     NSString *assets = [directory stringByAppendingPathComponent:@"assets"];
-    if ([NSFileManager.defaultManager fileExistsAtPath:[directory stringByAppendingPathComponent:@"pet.json"]]) {
-        LCUCThemeRollingClip *clip = LCUCOpenThemeClip([directory stringByAppendingPathComponent:@"spritesheet.webp"], LCUCCodexRowFile(0), 144);
+    BOOL wrapper = [[snapshot primaryFileForState:@"idle" mini:NO] isEqual:@"codex-pet-idle-loop.svg"];
+    if (wrapper || [NSFileManager.defaultManager fileExistsAtPath:[directory stringByAppendingPathComponent:@"pet.json"]]) {
+        if (wrapper && !LCUCThemeIsDirectory(assets)) return NULL;
+        NSString *sheet = [(wrapper ? assets : directory) stringByAppendingPathComponent:@"spritesheet.webp"];
+        if (![[NSFileManager.defaultManager attributesOfItemAtPath:sheet error:NULL].fileType isEqual:NSFileTypeRegular]) return NULL;
+        LCUCThemeRollingClip *clip = LCUCOpenThemeClip(sheet, LCUCCodexRowFile(0), 144);
         return [clip copyFrameCGImageAtIndex:0];
     }
     if (!LCUCThemeIsDirectory(assets)) return NULL;
     for (NSString *state in @[@"mini-idle", @"idle"]) {
         NSString *file = [snapshot primaryFileForState:state mini:[state isEqual:@"mini-idle"]];
-        if (!LCUCThemeIsSafeAssetFileName(file, nil)) continue;
+        if (!file.length || !LCUCThemeIsSafeAssetFileName(file, nil)) continue;
         NSData *data = LCUCReadThemeFile([assets stringByAppendingPathComponent:file], 48 * 1024 * 1024);
         CGImageRef image = LCUCThemeCopyFirstFrame(data, LCUCThemeExpectedExtension(file), 144, NULL);
         if (image) return image;
@@ -327,6 +356,10 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
     if (!LCUCThemeIsSafeAssetFileName(fileName, nil)) return nil;
     NSString *vdir = [self _installedDirectory:themeId version:version];
     if ([self.localEntry[@"codex"] boolValue] && LCUCCodexRow(fileName) >= 0) {
+        if ([self.localEntry[@"wrapper"] boolValue]) {
+            vdir = [vdir stringByAppendingPathComponent:@"assets"];
+            if (!LCUCThemeIsDirectory(vdir)) return nil;
+        }
         NSString *sheet = [vdir stringByAppendingPathComponent:@"spritesheet.webp"];
         return [[NSFileManager.defaultManager attributesOfItemAtPath:sheet error:NULL].fileType isEqual:NSFileTypeRegular] ? sheet : nil;
     }
@@ -524,7 +557,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
         NSString *idle = [snap primaryFileForState:@"idle" mini:NO];
         NSString *mIdle = [snap primaryFileForState:@"mini-idle" mini:YES];
         if ([self isAssetReady:idle themeId:themeId version:snap.version] &&
-            [self isAssetReady:mIdle themeId:themeId version:snap.version]) {
+            (!snap.miniSupported || [self isAssetReady:mIdle themeId:themeId version:snap.version])) {
             return snap;
         }
     }

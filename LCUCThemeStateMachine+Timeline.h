@@ -388,7 +388,9 @@
     // 视图框与画布尺寸（crabwalk 按 bus/roam 的文件框处理，mini 按 miniMode.viewBox 等比缩放）
     BOOL vbMini = mini; // crabwalk 在入边前，fileViewBoxes 中有 bus/roam 覆盖，会自动命中
     CGRect vb = [_snapshot resolvedViewBoxForOriginalFile:origFile actualFile:actual mini:vbMini];
-    CGSize canvasSz = LCUCThemeCanvasSizeForViewBox(vb, _floatSizePt, mini, _snapshot.miniViewBox);
+    CGPoint centerOffset;
+    CGSize canvasSz = LCUCThemeCanvasSizeForViewBox(vb, _floatSizePt, mini, _snapshot, actual, &centerOffset);
+    d.canvasCenterOffsetPt = centerOffset;
     d.viewBox = vb;
     d.canvasSizePt = canvasSz;
 

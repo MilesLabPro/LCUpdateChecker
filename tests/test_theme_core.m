@@ -490,6 +490,32 @@ static void TestThemeCatalog(void) {
     }
 }
 
+static void TestNormalizedCanvas(void) {
+    NSMutableDictionary *root = [NSJSONSerialization JSONObjectWithData:SyntheticWhaleJSON()
+        options:NSJSONReadingMutableContainers error:NULL];
+    NSString *idle = @"whale-chan-idle.webp";
+    root[@"fileViewBoxes"][idle] = @{@"x":@(-20), @"y":@(-25), @"width":@50, @"height":@50};
+    root[@"layout"] = @{@"contentBox":@{@"x":@(-8), @"y":@(-12), @"width":@26, @"height":@30},
+                        @"visibleHeightRatio":@0.45, @"centerXRatio":@0.6, @"baselineBottomRatio":@0.1};
+    root[@"objectScale"] = @{@"fileScales":@{idle:@1.2}};
+    LCUCThemeSnapshot *(^parse)(void) = ^{
+        return [LCUCThemeSnapshot snapshotWithThemeId:kLCUCThemeIdWhale
+            jsonData:[NSJSONSerialization dataWithJSONObject:root options:0 error:NULL] error:NULL];
+    };
+    LCUCThemeStateMachine *machine = [[LCUCThemeStateMachine alloc] initWithSnapshot:parse() nowMs:0];
+    machine.floatSizePt = 100;
+    LCUCThemeDisplayDecision *decision = [machine currentDecisionAtMs:0];
+    CHECK_NEAR(decision.canvasSizePt.width, 90, 0.001, "File scale applies after normalizing a small viewBox");
+    CHECK_NEAR(decision.canvasCenterOffsetPt.x, 10, 0.001, "Content midpoint lands at centerXRatio");
+    CHECK_NEAR(decision.canvasCenterOffsetPt.y, 7.6, 0.001, "Negative viewBox origin preserves baseline");
+    root[@"layout"] = @{@"centerXRatio":@YES};
+    CHECK(!parse(), "Reject boolean centerXRatio");
+    [root removeObjectForKey:@"layout"];
+    LCUCThemeSnapshot *fallback = parse();
+    CGSize size = LCUCThemeCanvasSizeForViewBox(fallback.viewBox, 100, NO, fallback, nil, NULL);
+    CHECK_NEAR(size.width, 100, 0.001, "Missing layout falls back to root width");
+}
+
 static void TestCodexMetadata(void) {
     NSData *(^encode)(id) = ^NSData *(id value) { return [NSJSONSerialization dataWithJSONObject:value options:0 error:NULL]; };
     NSMutableDictionary *pet = [@{@"id":@"test-pet",@"displayName":@"Test Pet",@"spritesheetPath":@"spritesheet.webp"} mutableCopy];
@@ -527,6 +553,14 @@ static void TestCodexMetadata(void) {
     CHECK(snapshot && [snapshot primaryFileForState:@"working" mini:NO] && [snapshot primaryFileForState:@"mini-idle" mini:YES], "Codex snapshot supports expanded and docked states");
     LCUCThemeStateMachine *machine = [[LCUCThemeStateMachine alloc] initWithSnapshot:snapshot nowMs:0];
     CHECK([[machine currentDecisionAtMs:0].actualFile isEqual:LCUCCodexRowFile(0)], "Idle uses row zero");
+    machine.floatSizePt = 100;
+    LCUCThemeDisplayDecision *dock = [machine dockOnEnterAtMs:1];
+    CHECK_NEAR(dock.canvasSizePt.width, 100, 0.001, "Docked Codex keeps full mini width");
+    CHECK(CGPointEqualToPoint(dock.canvasCenterOffsetPt, CGPointZero), "Mini ignores expanded anchoring");
+    LCUCThemeDisplayDecision *drop = [machine endDragAtCenterX:200 nearEdge:NO nowMs:2];
+    CHECK_NEAR(drop.canvasSizePt.height, 58, 0.001, "Dropped Codex uses default content height");
+    CHECK_NEAR(drop.canvasSizePt.width, 58 * 192.0 / 208, 0.001, "Codex preserves sprite aspect");
+    CHECK_NEAR(drop.canvasCenterOffsetPt.y, 16, 0.001, "Default baseline leaves five percent bottom margin");
     [machine setChecking:YES nowMs:10];
     CHECK([[machine currentDecisionAtMs:10].actualFile isEqual:LCUCCodexRowFile(7)], "Checking uses running row");
     CHECK([[snapshot primaryFileForState:@"error" mini:NO] isEqual:LCUCCodexRowFile(5)] &&
@@ -538,6 +572,7 @@ int main(void) {
     @autoreleasepool {
         TestThemeCatalog();
         TestCodexMetadata();
+        TestNormalizedCanvas();
         // 1. 两套本地主题均可用；Hash 在线源尚未配置
         CHECK(LCUCThemeIsPermitted(kLCUCThemeIdWhale), "Whale must be supported");
         CHECK(LCUCThemeIsPermitted(kLCUCThemeIdHash), "Hash must be supported");

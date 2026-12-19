@@ -28,7 +28,7 @@
     NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
     if (![root isKindOfClass:NSDictionary.class]) return nil;
     NSString *folderId = [folderName isKindOfClass:NSString.class] ? folderName.lowercaseString : nil;
-    if (!LCUCThemeIsPermitted(folderId)) return nil;
+    if (!folderId || !LCUCThemeIsPermitted(folderId)) return nil;
     BOOL hasId = [root.allKeys containsObject:@"id"];
     BOOL hasThemeId = [root.allKeys containsObject:@"themeId"];
     NSString *themeId = folderId;
@@ -70,16 +70,14 @@
         return nil;
     }
     NSDictionary *miniDict = [root[@"miniMode"] isKindOfClass:NSDictionary.class] ? root[@"miniMode"] : nil;
-    if (!miniDict || ![miniDict[@"supported"] isKindOfClass:NSNumber.class] || ![miniDict[@"supported"] boolValue]) {
-        if (outError) *outError = @"主题不支持 miniMode";
-        return nil;
-    }
-    double miniOff = 0;
-    if (!LCUCThemeParseFiniteNumber(miniDict[@"offsetRatio"], &miniOff) || miniOff < 0.0 || miniOff >= 0.95) {
+    BOOL miniSupported = miniDict[@"supported"] != (__bridge id)kCFBooleanFalse;
+    if (!miniSupported) miniDict = nil;
+    double miniOff = 0.5;
+    if (miniDict[@"offsetRatio"] && (!LCUCThemeParseFiniteNumber(miniDict[@"offsetRatio"], &miniOff) || miniOff < 0.0 || miniOff >= 0.95)) {
         if (outError) *outError = @"miniMode.offsetRatio 越界或无效";
         return nil;
     }
-    CGRect miniVB = CGRectMake(0, 0, 960, 960);
+    CGRect miniVB = rootVB;
     if (miniDict[@"viewBox"] && miniDict[@"viewBox"] != NSNull.null) {
         if (!LCUCThemeParseBox(miniDict[@"viewBox"], &miniVB)) {
             if (outError) *outError = @"miniMode.viewBox 尺寸无效";
@@ -90,10 +88,15 @@
     NSString *ext = nil;
     NSDictionary *statesMap = nil, *miniStatesMap = nil;
     if (!LCUCThemeParseStateFilesMap(root[@"states"], ext, &statesMap, outError)) return nil;
-    if (!LCUCThemeParseStateFilesMap(miniDict[@"states"], ext, &miniStatesMap, outError)) return nil;
-    if (![statesMap[@"idle"] count] || ![miniStatesMap[@"mini-idle"] count]) {
-        if (outError) *outError = @"缺少核心待机状态 idle / mini-idle";
+    if (!LCUCThemeParseStateFilesMap(miniDict[@"states"] ?: @{}, ext, &miniStatesMap, outError)) return nil;
+    if (![statesMap[@"idle"] count]) {
+        if (outError) *outError = @"缺少核心待机状态 idle";
         return nil;
+    }
+    if (miniSupported && !miniStatesMap[@"mini-idle"]) {
+        NSMutableDictionary *fallback = [miniStatesMap mutableCopy];
+        fallback[@"mini-idle"] = statesMap[@"idle"];
+        miniStatesMap = [fallback copy];
     }
 
     NSMutableDictionary *reactionLists = [NSMutableDictionary dictionary];
@@ -250,13 +253,19 @@
     }
 
     // layout
-    LCUCThemeLayoutSpec lay = {0};
+    LCUCThemeLayoutSpec lay = {.centerXRatio = 0.5};
     if (root[@"layout"] && root[@"layout"] != NSNull.null) {
         if (![root[@"layout"] isKindOfClass:NSDictionary.class]) {
             if (outError) *outError = @"layout 结构无效";
             return nil;
         }
         NSDictionary *ld = root[@"layout"];
+        if (ld[@"centerXRatio"] && ld[@"centerXRatio"] != NSNull.null &&
+            (!LCUCThemeParseFiniteNumber(ld[@"centerXRatio"], &lay.centerXRatio) ||
+             lay.centerXRatio < 0 || lay.centerXRatio > 1)) {
+            if (outError) *outError = @"layout.centerXRatio 越界";
+            return nil;
+        }
         if (ld[@"contentBox"] && ld[@"contentBox"] != NSNull.null) {
             if (!LCUCThemeParseBox(ld[@"contentBox"], &lay.contentBox)) {
                 if (outError) *outError = @"layout.contentBox 尺寸无效";
@@ -293,6 +302,17 @@
                 return nil;
             }
             lay.hasBaselineBottomRatio = YES;
+        }
+    }
+
+    NSDictionary *objectScale = [root[@"objectScale"] isKindOfClass:NSDictionary.class] ? root[@"objectScale"] : nil;
+    NSDictionary *fileScales = objectScale[@"fileScales"];
+    if (![fileScales isKindOfClass:NSDictionary.class]) fileScales = nil;
+    for (NSString *file in fileScales) {
+        double scale = 0;
+        if (!LCUCThemeParseFiniteNumber(fileScales[file], &scale) || scale <= 0) {
+            if (outError) *outError = @"objectScale.fileScales 比例无效";
+            return nil;
         }
     }
 
@@ -347,8 +367,10 @@
     snap->_expectedExtension = [LCUCThemeExpectedExtension(defaultFile) copy];
     snap->_viewBox = rootVB;
     snap->_miniViewBox = miniVB;
+    snap->_miniSupported = miniSupported;
     snap->_miniOffsetRatio = miniOff;
     snap->_layout = lay;
+    snap->_fileScales = [fileScales copy];
     snap->_states = statesMap;
     snap->_miniStates = miniStatesMap;
     snap->_reactionFiles = reactionFiles;

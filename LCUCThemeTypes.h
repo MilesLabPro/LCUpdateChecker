@@ -25,7 +25,7 @@ static inline BOOL LCUCThemeIsPermitted(NSString *themeId) {
 static inline NSString *LCUCThemeExpectedExtension(NSString *fileName) {
     if (![fileName isKindOfClass:NSString.class]) return nil;
     NSString *ext = fileName.pathExtension.lowercaseString;
-    return [@[@"webp", @"apng", @"png"] containsObject:ext] ? ext : nil;
+    return [@[@"webp", @"apng", @"png", @"svg"] containsObject:ext] ? ext : nil;
 }
 
 // 批准的下载源与可信摘要（仅 HTTPS，锁定版本与 theme.json SHA-256）
@@ -170,6 +170,7 @@ typedef struct {
     CGRect contentBox;
     BOOL hasCenterX;
     double centerX;
+    double centerXRatio;
     BOOL hasBaselineY;
     double baselineY;
     BOOL hasVisibleHeightRatio;
@@ -189,8 +190,10 @@ typedef struct {
 
 @property (readonly) CGRect viewBox;
 @property (readonly) CGRect miniViewBox;
+@property (readonly) BOOL miniSupported;
 @property (readonly) double miniOffsetRatio;
 @property (readonly) LCUCThemeLayoutSpec layout;
+@property (readonly, copy) NSDictionary<NSString *, NSNumber *> *fileScales;
 
 @property (readonly, copy) NSDictionary<NSString *, NSArray<NSString *> *> *states;
 @property (readonly, copy) NSDictionary<NSString *, NSArray<NSString *> *> *miniStates;
