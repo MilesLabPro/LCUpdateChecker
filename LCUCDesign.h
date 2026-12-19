@@ -114,7 +114,7 @@ static inline void LCUCApplyBadge(UIButton *badge, LCUCBadgeState state){
 }
 
 // 网格卡（三来源共用）：3 列、间距 10、边距 12、格高=格宽+44、圆角 12
-// 结构：徽标右上 58×18 / 图（顶 26 给徽标让位）/ 名 12 Medium 1 行 / meta 10 1 行
+// 结构：徽标顶部居中 68×20 / 图（顶 34 给徽标让位）/ 名 11.5 1 行 / meta 10 1 行
 static inline UICollectionViewFlowLayout *LCUCGridLayout(void){
     UICollectionViewFlowLayout *fl=[UICollectionViewFlowLayout new];
     fl.minimumInteritemSpacing=12; fl.minimumLineSpacing=12;
@@ -155,7 +155,7 @@ static inline void LCUCGridCellViews(UICollectionViewCell *c, UIImageView **ivOu
         [c.contentView addSubview:meta]; [c.contentView addSubview:badge];
         [NSLayoutConstraint activateConstraints:@[
             [badge.topAnchor constraintEqualToAnchor:c.contentView.topAnchor constant:8],
-            [badge.trailingAnchor constraintEqualToAnchor:c.contentView.trailingAnchor constant:-8],
+            [badge.centerXAnchor constraintEqualToAnchor:c.contentView.centerXAnchor],
             [badge.widthAnchor constraintEqualToConstant:68],
             [badge.heightAnchor constraintEqualToConstant:20],
             [iv.leadingAnchor constraintEqualToAnchor:c.contentView.leadingAnchor constant:14],

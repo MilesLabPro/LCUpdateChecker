@@ -1,4 +1,4 @@
-// LCUCStrings.h — 中/英双语（0.7.29）；显示模式恒跟随系统
+// LCUCStrings.h — 中/英双语（0.7.30）；显示模式恒跟随系统
 // 中文原文作 key：中文模式 LCUC_L 原样返回，行为与旧版逐字一致；英文模式查表，缺失回退中文。
 #pragma once
 #if __has_include(<UIKit/UIKit.h>)
