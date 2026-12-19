@@ -451,15 +451,15 @@ static void TestDownloadCacheCleanup(NSString *sandbox) {
           [missing clearDownloadCacheProtectingDirectories:nil error:&error] && !error, "Missing cache is a successful no-op");
 }
 
-static NSData *MakeThemeZip(NSString *assetPath, uint16_t method, uint32_t declaredSize) {
+static NSData *MakeThemeZip(NSString *assetPath, NSData *asset, uint16_t method, uint32_t declaredSize) {
     NSMutableData *zip = [NSMutableData data], *central = [NSMutableData data];
     NSArray *names = @[@"pet/theme.json", assetPath, @"pet/assets/link"];
     NSArray *contents = @[(@"{\"schemaVersion\":1,\"version\":\"1\",\"id\":\"pet\",\"author\":\"test\","
                           "\"viewBox\":{\"x\":0,\"y\":0,\"width\":960,\"height\":960},"
-                          "\"states\":{\"idle\":[\"idle.webp\"]}}"), @"test asset", @"../../outside"];
+                          "\"states\":{\"idle\":[\"idle.webp\"]}}"), asset, @"../../outside"];
     for (NSUInteger index = 0; index < names.count; index++) {
         NSData *name = [names[index] dataUsingEncoding:NSUTF8StringEncoding];
-        NSData *raw = [contents[index] dataUsingEncoding:NSUTF8StringEncoding];
+        NSData *raw = index == 1 ? asset : [contents[index] dataUsingEncoding:NSUTF8StringEncoding];
         uint16_t compression = index == 1 ? method : 0;
         NSData *payload = raw;
         if (compression == 8) {
@@ -488,13 +488,24 @@ static NSData *MakeThemeZip(NSString *assetPath, uint16_t method, uint32_t decla
 }
 
 static void TestArchiveInstall(NSString *sandbox) {
+    CHECK(LCUCThemeDownloadLimit(@{@"codex":@YES}) == 20 * 1024 * 1024, "Codex keeps its independent cap");
+    CHECK(LCUCThemeDownloadLimit(@{@"bytes":@1}) == 1, "Minimum positive Clawd size");
+    CHECK((LCUCThemeDownloadLimit(@{@"codex":@NO, @"bytes":@188754321}) == 188754321),
+          "Clawd uses exact catalog bytes beyond the Codex cap");
+    CHECK(LCUCThemeDownloadLimit(@{@"bytes":@(256 * 1024 * 1024)}) == 256 * 1024 * 1024,
+          "Clawd maximum is inclusive");
+    CHECK(!LCUCThemeDownloadLimit(@{}), "Clawd requires catalog bytes");
+    for (id invalid in @[@0, @(-1), @YES, @"10", NSNull.null, @1.5, @(NAN), @(INFINITY), @(256 * 1024 * 1024 + 1)])
+        CHECK(!LCUCThemeDownloadLimit(@{@"bytes":invalid}), "Reject invalid catalog bytes");
     NSFileManager *manager = NSFileManager.defaultManager;
     NSURL *archive = [NSURL fileURLWithPath:[sandbox stringByAppendingPathComponent:@"download.zip"]];
     NSString *root = [sandbox stringByAppendingPathComponent:@"installed"];
     [manager createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:NULL];
     NSString *target = [root stringByAppendingPathComponent:@"pet"];
     NSString *name = @"pet/assets/idle.webp";
-    NSData *valid = MakeThemeZip(name, 8, 10);
+    NSData *webp = MakeSyntheticMinimalWebP();
+    uint32_t size = (uint32_t)webp.length;
+    NSData *valid = MakeThemeZip(name, webp, 8, size);
     NSMutableDictionary *entry = [@{@"id":@"pet", @"version":@"1"} mutableCopy];
     BOOL (^install)(NSData *, BOOL (^)(void)) = ^BOOL(NSData *data, BOOL (^cancel)(void)) {
         [data writeToURL:archive atomically:YES];
@@ -507,25 +518,36 @@ static void TestArchiveInstall(NSString *sandbox) {
     };
     for (NSString *unsafe in @[@"pet/../../outside", @"pet/../outside", @"pet/assets/../idle.webp",
                                 @"/tmp/outside", @"other/assets/idle.svg", @"pet/assets/..\\outside"]) {
-        CHECK(!install(MakeThemeZip(unsafe, 0, 10), nil), "Reject invalid archive path %s", unsafe.UTF8String);
+        CHECK(!install(MakeThemeZip(unsafe, webp, 0, size), nil), "Reject invalid archive path %s", unsafe.UTF8String);
     }
     CHECK(![manager fileExistsAtPath:[root stringByAppendingPathComponent:@"outside"]], "No traversal side effects");
-    CHECK(!install(MakeThemeZip(name, 99, 10), nil), "Reject unsupported compression");
-    CHECK(!install(MakeThemeZip(name, 8, 9), nil), "Reject output larger than the declared length");
-    CHECK(!install(MakeThemeZip(name, 0, 49 * 1024 * 1024), nil), "Reject oversized member");
+    CHECK(!install(MakeThemeZip(name, webp, 99, size), nil), "Reject unsupported compression");
+    CHECK(!install(MakeThemeZip(name, webp, 8, size - 1), nil), "Reject output larger than the declared length");
+    CHECK(!install(MakeThemeZip(name, webp, 0, 49 * 1024 * 1024), nil), "Reject oversized member");
     CHECK(!install([valid subdataWithRange:NSMakeRange(0, valid.length - 4)], nil), "Reject truncated archive");
-    CHECK(!install(MakeThemeZip(@"pet/README", 0, 10), nil), "Reject missing assets");
+    CHECK(!install(MakeThemeZip(@"pet/README", webp, 0, size), nil), "Reject missing assets");
+    CHECK(!install(MakeThemeZip(@"pet/assets/other.webp", webp, 0, size), nil), "Reject missing idle file");
+    NSMutableData *broken = [webp mutableCopy];
+    [broken resetBytesInRange:NSMakeRange(12, size - 12)];
+    CHECK(!install(MakeThemeZip(name, broken, 0, size), nil), "Reject undecodable WebP despite valid ZIP digest and RIFF header");
     entry[@"version"] = @"2";
     CHECK(!install(valid, nil), "Check theme version");
     entry[@"version"] = @"1";
+    for (NSNumber *mismatch in @[@(valid.length - 1), @(valid.length + 1), @(valid.length + 0.5)]) {
+        entry[@"bytes"] = mismatch;
+        CHECK(!LCUCInstallThemeArchive(archive, root, entry, nil, NULL), "Require exact integer ZIP size even with matching SHA");
+    }
+    entry[@"bytes"] = @(valid.length);
     entry[@"sha256"] = @"wrong";
     CHECK(!LCUCInstallThemeArchive(archive, root, entry, nil, NULL), "Reject SHA mismatch");
     __block NSUInteger checks = 0;
     CHECK(!install(valid, ^BOOL{ return ++checks >= 3; }), "Cancel partway through extraction");
+    checks = 0;
+    CHECK(!install(valid, ^BOOL{ return ++checks >= 6; }), "Cancel after core validation before moving staged theme");
     CHECK(![manager contentsOfDirectoryAtPath:root error:NULL].count, "No partial theme or staging folders");
     CHECK(install(valid, nil), "Install stored manifest and deflated asset");
     NSString *asset = [root stringByAppendingPathComponent:name];
-    CHECK([[NSString stringWithContentsOfFile:asset encoding:NSUTF8StringEncoding error:NULL] isEqual:@"test asset"],
+    CHECK([[NSData dataWithContentsOfFile:asset] isEqual:webp],
           "Extract exact asset contents");
     CHECK(![manager attributesOfItemAtPath:[target stringByAppendingPathComponent:@"assets/link"] error:NULL],
           "Skip symbolic links");

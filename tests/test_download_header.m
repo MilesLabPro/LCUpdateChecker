@@ -31,6 +31,27 @@ static void CheckDownloadedGroups(NSMutableString *report) {
     [defaults removePersistentDomainForName:suite];
 }
 
+static void CheckClawdCatalog(HeaderTestPage *page, NSMutableString *report) {
+    NSString *themeId = @"clawd-demo";
+    NSString *base = [NSString stringWithFormat:@"https://github.com/rullerzhou-afk/clawd-themes/releases/download/%@-v1.0.0/%@-1.0.0", themeId, themeId];
+    NSDictionary *raw = @{@"schemaVersion":@1, @"themes":@[@{
+        @"id":themeId, @"version":@"1.0.0", @"name":@{@"en":@"Clawd Demo"},
+        @"license":@{@"spdx":@"LicenseRef-Test"},
+        @"archive":@{@"url":[base stringByAppendingString:@".clawd-theme.zip"], @"bytes":@1234,
+            @"sha256":[@"ab" stringByPaddingToLength:64 withString:@"ab" startingAtIndex:0]},
+        @"preview":@{@"url":[base stringByAppendingString:@".preview.webp"]}
+    }]};
+    NSArray *catalog = LCUCParseThemeCatalog([NSJSONSerialization dataWithJSONObject:raw options:0 error:NULL]);
+    UISegmentedControl *tabs = [page valueForKey:@"source"];
+    [page setValue:catalog forKey:@"clawd"];
+    tabs.selectedSegmentIndex = 3;
+    [page _sourceChanged];
+    BOOL mapped = catalog.count == 1 && [[[page _items] firstObject][@"id"] isEqual:themeId] &&
+        [[[page _items] firstObject][@"bytes"] isEqual:@1234] &&
+        [kLCUCThemeCatalogURL containsString:@"catalog-v1.json"];
+    [report appendFormat:@"%@ Clawd catalog mapping\n", mapped ? @"PASS" : @"FAIL"];
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *directory = argc > 1 ? @(argv[1]) : NSTemporaryDirectory();
@@ -48,7 +69,7 @@ int main(int argc, char **argv) {
         for (NSNumber *width in @[@390, @320, @369, @600]) {
             page.view.frame = CGRectMake(0, 0, width.doubleValue, 680);
             [page.view layoutIfNeeded];
-            for (NSNumber *index in @[@0, @1, @2, @0]) {
+            for (NSNumber *index in @[@0, @1, @2, @3, @0]) {
                 tabs.selectedSegmentIndex = index.integerValue;
                 [page _sourceChanged];
                 [page.view setNeedsUpdateConstraints];
@@ -65,7 +86,7 @@ int main(int argc, char **argv) {
                     fabs(CGRectGetMinY(contentRect) - CGRectGetMaxY(codex ? searchRect : tabRect) - 4) <= 1 &&
                     (!codex || (searchRect.size.height >= 44 && CGRectGetMinY(searchRect) >= CGRectGetMaxY(tabRect) &&
                                 CGRectGetMinX(searchRect) >= 0 && CGRectGetMaxX(searchRect) <= width.doubleValue)) &&
-                    tabs.numberOfSegments == 3;
+                    tabs.numberOfSegments == 4;
                 [report appendFormat:@"%@ %@ %@ %@ %@\n", valid ? @"PASS" : @"FAIL", width, index,
                     NSStringFromCGRect(tabRect), NSStringFromCGRect(searchRect)];
                 if (width.integerValue == 369) {
@@ -77,6 +98,9 @@ int main(int argc, char **argv) {
                 }
             }
         }
+        CheckClawdCatalog(page, report);
+        tabs.selectedSegmentIndex = 0;
+        [page _sourceChanged];
         search.text = @"  cat & dog  ";
         [page searchBarSearchButtonClicked:search];
         BOOL filtered = [[page valueForKey:@"query"] isEqual:@"cat & dog"] && [[page valueForKey:@"page"] integerValue] == 0;

@@ -85,6 +85,7 @@ static void CheckLibrary(LCUCThemeCacheStore *store) {
     CHECK((LCUCDownloadedPetKind(@{@"codex":@YES, @"wrapper":@YES}) == LCUCPetCodex));
     CHECK((LCUCDownloadedPetKind(@{@"anim":@YES, @"project":@0}) == LCUCPetWhaleAnimation));
     CHECK((LCUCDownloadedPetKind(@{@"anim":@YES, @"project":@1}) == LCUCPetHashAnimation));
+    CHECK(LCUCDownloadedPetKind(@{@"snapshot":@{}}) == LCUCPetClawd);
     CHECK(LCUCDownloadedPetKind(@{@"custom":@YES}) == LCUCPetCustom);
     CHECK((![LCUCThemeEntryKey(@{@"id":@"cat"}) isEqual:LCUCThemeEntryKey(@{@"id":@"cat", @"codex":@YES})]));
 }

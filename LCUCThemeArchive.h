@@ -131,9 +131,22 @@ static BOOL LCUCExtractArchive(NSData *data, NSString *stage, NSString *themeId,
     return cursor == end || LCUCArchiveFailure(error, invalid);
 }
 
+static int64_t LCUCThemeDownloadLimit(NSDictionary *entry) {
+    if (![entry isKindOfClass:NSDictionary.class]) return 0;
+    NSNumber *codex = entry[@"codex"];
+    if (codex && ![codex isKindOfClass:NSNumber.class]) return 0;
+    if (codex.boolValue) return 20 * 1024 * 1024;
+    double bytes = 0;
+    if (!LCUCThemeParseFiniteNumber(entry[@"bytes"], &bytes) || bytes < 1 ||
+        bytes > 256 * 1024 * 1024 || floor(bytes) != bytes) return 0;
+    return (int64_t)bytes;
+}
+
 static BOOL LCUCInstallThemeArchive(NSURL *zip, NSString *directory, NSDictionary *entry,
                                    BOOL (^cancelled)(void), NSError **error) {
     NSFileManager *manager = NSFileManager.defaultManager;
+    int64_t limit = LCUCThemeDownloadLimit(entry);
+    if (!limit) return LCUCArchiveFailure(error, LCUC_L(@"主题压缩包大小异常。"));
     NSString *themeId = entry[@"id"];
     BOOL codex = [entry[@"codex"] boolValue];
     if (!LCUCThemeIsPermitted(themeId) || !directory.isAbsolutePath || !zip.isFileURL ||
@@ -145,8 +158,8 @@ static BOOL LCUCInstallThemeArchive(NSURL *zip, NSString *directory, NSDictionar
     if (cancelled && cancelled()) return LCUCArchiveFailure(error, LCUC_L(@"已取消下载。"));
     NSDictionary *info = [manager attributesOfItemAtPath:zip.path error:error];
     if (!info) return NO;
-    if (![info.fileType isEqual:NSFileTypeRegular] || info.fileSize > (codex ? 20 : 256) * 1024 * 1024 ||
-        (!codex && info.fileSize != [entry[@"bytes"] unsignedLongLongValue]))
+    if (![info.fileType isEqual:NSFileTypeRegular] || !info.fileSize ||
+        (codex ? info.fileSize > (uint64_t)limit : info.fileSize != (uint64_t)limit))
         return LCUCArchiveFailure(error, LCUC_L(@"主题压缩包大小异常。"));
     NSData *data = [NSData dataWithContentsOfURL:zip options:NSDataReadingMappedAlways error:error];
     if (!data) return NO;
@@ -179,8 +192,20 @@ static BOOL LCUCInstallThemeArchive(NSURL *zip, NSString *directory, NSDictionar
         if (![manifest isKindOfClass:NSDictionary.class] || ![manifest[@"version"] isEqual:entry[@"version"]] ||
             ![manifest[@"id"] ?: themeId isEqual:themeId] || ![manifest[@"themeId"] ?: themeId isEqual:themeId])
             return LCUCArchiveFailure(error, LCUC_L(@"主题清单与下载目录不匹配。"));
-        if (![LCUCThemeSnapshot localSnapshotWithData:json folderName:themeId])
+        LCUCThemeSnapshot *snapshot = [LCUCThemeSnapshot localSnapshotWithData:json folderName:themeId];
+        NSArray<NSString *> *core = snapshot.coreBootstrapFiles;
+        if (!core.count)
             return LCUCArchiveFailure(error, LCUC_L(@"主题清单无效，已取消安装。"));
+        for (NSString *file in core) {
+            if (cancelled && cancelled()) return LCUCArchiveFailure(error, LCUC_L(@"已取消下载。"));
+            BOOL valid = NO;
+            @autoreleasepool {
+                NSString *asset = [assets stringByAppendingPathComponent:file];
+                NSData *content = [NSData dataWithContentsOfFile:asset options:NSDataReadingMappedIfSafe error:NULL];
+                valid = LCUCThemeValidateAssetData(content, LCUCThemeExpectedExtension(file), NULL);
+            }
+            if (!valid) return LCUCArchiveFailure(error, LCUC_L(@"主题缺少有效的清单或素材。"));
+        }
         if (cancelled && cancelled()) return LCUCArchiveFailure(error, LCUC_L(@"已取消下载。"));
         return [manager moveItemAtPath:folder toPath:target error:error];
     } @finally {
