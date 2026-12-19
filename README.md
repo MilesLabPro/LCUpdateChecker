@@ -65,10 +65,9 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
 
 ### 触发方式与桌面宠物
 
-- **默认桌面宠物**：首次使用默认以桌面宠物触发，点按桌面宠物即可打开设置。
-- **形象选择**：哆啦A梦（默认，程序绘制多动作动态）、鲸鱼娘动画、哈希仙人动画，或填写透明图片直链使用自定义图片。
-- **在线动画**：鲸鱼娘动画 / 哈希仙人动画点开列表选择下载，按项目缓存原生动画（每项目最多 3 个，超了自动覆盖最旧），透明底循环播放，之后离线使用缓存。
-- **桌面宠物交互**：拖拽跟手并带倾斜反馈，松手自动吸边；靠边后保留约 40% 可见宽度，并每隔约 5 秒探头滑出；支持大小、靠边透明度、靠边隐藏延迟滑块，实时生效。
+- **默认桌面宠物**：收起时轻点展开，再点打开设置。拖到屏幕中间可以停在原处，靠近左右边缘才会按延迟设置收起。
+- **宠物形象**：可选内置哆啦A梦（默认）、自定义图片、在线获取的鲸鱼娘贴边主题，或导入本地主题。详见[桌面宠物参数](#8-桌面宠物参数)。
+- **贴边主题**：按住探头，松开收回。可以在设置里开启「自动探头」或调整「空闲动作频率」。
 - **状态闪烁**：有 App 更新时桌面宠物黄色闪烁；本地 IPA / 本地源更新或本体更新时红色闪烁。
 - **其他触发方式**：多指点按（2 / 3 / 4 / 5 指）、多指长按、摇一摇，可在设置中切换。
 
@@ -103,7 +102,7 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
 4. 回到 LiveContainer，在 Tweaks 列表中**点击该插件进行签名**。  
    **重要：必须签名后插件才会被加载，未签名不生效。**
 5. 完全退出并重新启动 LiveContainer。
-6. 启动后默认会出现桌面宠物，点按桌面宠物打开 LCUpdateChecker 设置。若想改用多指手势或摇一摇，可在设置页「触发方式」中切换。
+6. 启动后默认会出现桌面宠物，收起时先轻点展开，再点打开 LCUpdateChecker 设置。若想改用多指手势或摇一摇，可在设置页「触发方式」中切换。
 
 > 如果 LiveContainer 的 Tweaks 列表支持开关，请同时确认 `LCUpdateChecker` 已启用。
 
@@ -122,7 +121,7 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
 
 ### 1. 打开设置
 
-默认触发方式为**桌面宠物**，点按桌面宠物打开设置。也可以在设置里把触发方式改为：
+默认触发方式为**桌面宠物**，收起时先轻点展开，再点打开设置。也可以在设置里把触发方式改为：
 
 - 多指点按（默认 3 指，可改 2 / 4 / 5 指）
 - 多指长按
@@ -193,7 +192,21 @@ LCUpdateChecker 会检查 `githubdulong/LCUpdateChecker` 的 GitHub Release 最�
 
 ### 8. 桌面宠物参数
 
-在设置页「桌面宠物形象」中可选择哆啦A梦（默认）或自定义图片；「自定义形象地址」支持透明 PNG / JPG 直链（≤5MB），保存后自动下载并缓存。「鲸鱼娘动画」「哈希仙人动画」是独立入口，点开列表选择下载并缓存原生动画。
+将「触发方式」设为「桌面宠物」，打开「宠物形象」。可选择内置形象，点「自定义图片」填写 PNG / JPG 图片直链（≤5 MB），或点鲸鱼娘在线获取完整主题。
+
+**直接下载（0.7.0 起）**：进入「宠物形象」→「下载主题」，顶部可切换两个来源：「Clawd 官方」查看官方目录的预览、版本、大小和许可；「Codex Pets」浏览 [codex-pets.net](https://codex-pets.net)，按新上架分页、可搜索，列表显示预览图、名称和作者。点选即可下载，下载中可查看进度或取消。校验通过后，插件会把 ZIP 解压到当前主题目录并自动扫描。返回「宠物形象」点选启用。若已有同名文件夹，请先移走旧文件夹；下载失败后可重新点选。
+
+当前播放器支持带贴边模式的 PNG、APNG 和 WebP 主题。官方目录中的鲸鱼娘和哈希仙人可被识别；机器猫、克码人生和元气 Clawd 的当前版本使用 SVG，下载后显示「暂不可用」。内置哆啦A梦不受影响。使用主题前请查看相应许可。
+
+Codex Pets 的宠物是 8 列 × 9/11 行的 `spritesheet.webp`（每格 192×208，配 `pet.json`），由插件直接切帧播放并映射到待机、运行、提示、错误等状态；同样解压到当前主题目录，点选即可切换。
+
+**手动添加本地主题**：解压主题文件夹 → 拷进 `Documents/pets` → 打开设置，在「宠物形象」里点选。
+
+1. 从 [Clawd on Desk 官方清单](https://raw.githubusercontent.com/rullerzhou-afk/clawd-themes/main/catalog-v1.json) 的 `archive.url` 下载许可允许且支持贴边模式的主题 ZIP，或准备自己的主题。可在[发版记录](RELEASE_NOTES.md)查看下载和预览链接。
+2. 在 LiveContainer 的 `Documents` 下创建或打开 `pets`。每个主题放一个子目录，例如 `pets/whale-chan/theme.json` 和 `pets/whale-chan/assets/`。如果清单声明了主题 ID，目录名应与该 ID 一致。
+3. 重新进入「宠物形象」，插件会自动扫描并列出合规主题。点选即启用，无需修改代码或重新安装。若未显示，请检查是否多套了一层文件夹，以及 `miniMode.supported` 是否为 `true`、`idle` 和 `mini-idle` 素材是否齐全。
+
+也可以在「宠物形象」→「存储」→「主题目录」中用系统文件夹选择器指定其他上级目录。选包含各主题文件夹的目录，例如 `pets`，不要选里面的 `whale-chan`。「缓存目录」用于下载资源，清理下载缓存会保留本地主题。
 
 - **桌面宠物大小**：24–120 滑块（默认 85）
 - **靠边透明度**：10%–90% 滑块，决定靠边虚化后的不透明度（默认 20%）
@@ -227,14 +240,14 @@ LCUpdateChecker 会检查 `githubdulong/LCUpdateChecker` 的 GitHub Release 最�
 | 测试通知 | 安排一条测试通知 |
 | 诊断信息 | 查看最近一次检测日志 |
 | 立即检测 | 立即执行一次完整检测 |
-| 桌面宠物形象 | 哆啦A梦（默认）/ 自定义图片 |
-| 鲸鱼娘动画 | 点开列表选择下载原生动画缓存（每项目最多 3 个，自动覆盖最旧） |
-| 哈希仙人动画 | 点开列表选择下载原生动画缓存（每项目最多 3 个，自动覆盖最旧） |
-| 自定义形象地址 | 透明 PNG / JPG 图片直链，保存后下载缓存 |
+| 宠物形象 | 内置哆啦A梦、自定义图片、鲸鱼娘及本地主题 |
+| 宠物形象 → 下载主题 | 浏览 Clawd 官方目录与 Codex Pets（codex-pets.net），下载并自动解压到当前主题目录 |
+| 宠物形象 → 存储 | 选择主题目录、缓存目录或清理下载缓存 |
 | 桌面宠物大小 | 24–120 滑块 |
-| 靠边透明度 | 10%–90% 滑块 |
+| 靠边后透明度 | 10%–90% 滑块 |
 | 靠边隐藏延迟 | 0–60 秒滑块（0 = 不隐藏） |
-| 桌面宠物说明 | 桌面宠物交互与参数说明 |
+| 自动探头 / 空闲动作频率 | 仅贴边主题生效，频率可选低、中、高 |
+| 怎么用 | 桌面宠物交互说明 |
 | 检查本体更新 | 检查并下载插件自身新版本 |
 | 内置大源聚合 | 默认开启，聚合 SideStore Community / AltGallery / CyPwn / Quantum Source++ / WuXu 五个源，可关闭 |
 
@@ -311,8 +324,7 @@ IOS_SDK=/path/to/iPhoneOS.sdk ./build.sh
 
 ## 致谢
 
-- 鲸鱼娘动画来自 [whale.clawdondesk.com](https://whale.clawdondesk.com/)，作者 ZipZipPipe、上善无形、鹿鹿，授权 CC BY-NC-SA 4.0，点选后在线下载缓存。
-- 哈希仙人动画来自 [hash-sage-art.pages.dev/progress](https://hash-sage-art.pages.dev/progress/)，作者鹿鹿，点选后在线下载缓存。
+- 鲸鱼娘（Whale-chan）完整贴边主题：动画、特效与整理文字由鹿鹿（[rullerzhou-afk](https://github.com/rullerzhou-afk)）在有权授权范围内按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 许可发布（仅限非商业使用，相同方式共享）；原始参考素材署名 [ZipZipPipe](https://space.bilibili.com/4168597)、[上善无形](https://space.bilibili.com/4456176)，上游项目 [Neko3000/deepseek-whalechan](https://github.com/Neko3000/deepseek-whalechan)，主题来源 `rullerzhou-afk/clawd-on-desk` & `rullerzhou-afk/clawd-themes`。本插件非商业按需下载缓存原始透明动画，未打包主题素材，与 DeepSeek 无关联且未获其背书。
 - 哆啦A梦为程序绘制的非商业同人致敬形象，角色 © 藤子·F·不二雄 / 藤子制作 / 小学馆，未打包官方素材。
 - [LiveContainer](https://github.com/LiveContainer/LiveContainer)：提供 Tweak 加载与 App 安装能力。
 - [Getipa](https://github.com/sngxpro3/Getipa)：参考项目。

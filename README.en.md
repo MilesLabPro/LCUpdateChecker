@@ -62,10 +62,8 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 
 ### Triggers and Desktop Pet
 
-- **Desktop pet by default**: out of the box, tap the desktop pet to open Settings.
-- **Characters**: Doraemon (default, program-drawn multi-action animation), Whale-chan animations, Hash Sage animations, or a custom image.
-- **Online animations**: Whale-chan animations and Hash Sage animations open a list where you choose what to download; native animations are cached per project (up to 3, oldest auto-replaced) and loop transparently offline after downloading.
-- **Desktop pet interaction**: drag follows the finger with tilt feedback, snaps to the screen edge on release; when docked, about 40% remains visible and it peeks out every ~5 seconds. Sliders adjust size, dockside opacity, and hide delay, taking effect immediately.
+- **Pet appearance** lets you choose the built-in pet, a custom image or a theme. Select **Download Themes** to browse the official Clawd catalog.
+- **Dragging and docking** lets you leave the pet anywhere on screen. Near a side edge, it retracts after the configured delay. Tap to expand it, then tap again to open Settings.
 - **State flashes**: app updates make the pet flash yellow; local IPA / local source updates or self-updates make it flash red.
 - **Other triggers**: multi-finger tap (2 / 3 / 4 / 5 fingers), multi-finger long press, or shake, selectable in Settings.
 
@@ -190,7 +188,11 @@ LCUpdateChecker checks the latest GitHub Release of `githubdulong/LCUpdateChecke
 
 ### 8. Desktop Pet Parameters
 
-In Settings → “Desktop Pet Style”, choose Doraemon (default) or a custom image. “Custom Image URL” accepts a transparent PNG / JPG direct link (≤5 MB), which is downloaded and cached after saving. “Whale-chan Animations” and “Hash Sage Animations” are separate entries that open their lists for selecting and caching native animations.
+In Settings → Pet Appearance → Download Themes, switch between two sources at the top: **Clawd Official** (the official catalog with previews, versions, sizes and licenses) and **Codex Pets** ([codex-pets.net](https://codex-pets.net), browsable by newest with paging and search). Select an entry to download it; you can cancel while it downloads. The plugin verifies the ZIP and extracts it into your chosen theme directory. Return to Pet Appearance to activate a compatible theme. Existing folders are preserved.
+
+For manual installation, put each theme folder in LiveContainer’s `Documents/pets` with `theme.json` and `assets/` directly inside it. Reopen Pet Appearance to scan the directory. The player supports PNG, APNG and WebP themes with mini mode. SVG themes appear as unavailable. Check the license for each theme before use.
+
+Codex Pets packages contain `pet.json` and a `spritesheet.webp` grid (8 columns × 9 or 11 rows, 192×208 per cell). The plugin slices frames directly and maps rows to idle, running, alert, error and other states; downloaded pets land in the theme directory and can be selected like any theme.
 
 - **Desktop pet size**: 24–120 slider (default 85)
 - **Dockside opacity**: 10%–90% slider for opacity after docking (default 20%)
@@ -224,10 +226,9 @@ In Settings → “Desktop Pet Style”, choose Doraemon (default) or a custom i
 | Test Notification | Schedules a test notification |
 | Diagnostics | Shows the latest check log |
 | Check Now | Runs a full check immediately |
-| Desktop Pet Style | Doraemon (default) / custom image |
-| Whale-chan Animations | Opens the list to download and cache native animations (up to 3 cached; oldest auto-replaced) |
-| Hash Sage Animations | Opens the gallery to download and cache native animations (up to 3 cached; oldest auto-replaced) |
-| Custom Image URL | Transparent PNG / JPG direct link, downloaded and cached after saving |
+| Pet Appearance | Built-in pet, custom image or theme |
+| Download Themes | Browse the Clawd official catalog and Codex Pets (codex-pets.net) and install a ZIP |
+| Storage | Choose theme and cache directories or clear downloaded cache files |
 | Desktop Pet Size | 24–120 slider |
 | Dockside Opacity | 10%–90% slider |
 | Dockside Hide Delay | 0–60 second slider (0 = never hide) |
