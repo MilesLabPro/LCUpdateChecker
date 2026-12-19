@@ -234,7 +234,7 @@
     NSUInteger downloaded = 0;
     for (NSDictionary *it in items) if ([self _isDownloaded:it]) downloaded++;
     NSString *credit = s == 0 ? @"codex-pets.net" : (s == 1 ? LCUC_L(@"© ZipZipPipe、上善无形、鹿鹿") :
-        (s == 2 ? LCUC_L(@"© 鹿鹿") : (s == 4 ? LCUC_L(@"© Mutu / githubdulong · 由 Muse 生成")
+        (s == 2 ? LCUC_L(@"© 鹿鹿") : (s == 4 ? LCUC_L(@"© Mutu / githubdulong · 由 MuTu 利用 Muse app 制作")
                                               : LCUC_L(@"Clawd 官方目录"))));
     _statusLabel.text = [NSString stringWithFormat:LCUC_L(@"共 %lu 个 · 已下载 %lu 个 · %@"),
         (unsigned long)items.count, (unsigned long)downloaded, credit];
@@ -536,7 +536,7 @@
     info.text = [NSString stringWithFormat:@"%@ · %@", sourceName,
         using ? LCUC_L(@"使用中") : (downloaded ? LCUC_L(@"已下载") : LCUC_L(@"未下载"))];
     if (s == 4) info.text = [info.text stringByAppendingFormat:@"\n%@",
-        LCUC_L(@"Mutu / githubdulong · 由 Muse 生成")];
+        LCUC_L(@"Mutu / githubdulong · 由 MuTu 利用 Muse app 制作")];
     UIButton *action = [UIButton buttonWithType:UIButtonTypeSystem];
     [action setTitle:using ? LCUC_L(@"使用中") : (downloaded ? LCUC_L(@"启用") : LCUC_L(@"下载")) forState:UIControlStateNormal];
     action.titleLabel.font = LCUCFontButton();

@@ -601,7 +601,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     content.textProperties.color = LCUCColorRowTitle();
             cell.contentConfiguration = content;
             if (path) [self _loadPreviewForCell:cell key:key loader:^{ return AnimPreviewImage(path); }];
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator; // 单选动画也可点进授权页
         } else {
             NSString *title = style == 5 ? LCUC_L(@"自定义图片") : (style == 8 ? LCUC_L(@"未选择主题") : LCUC_L(@"哆啦A梦"));
             UIImage *img = style == 9 || style < 5 || style == 7 ? DoraemonFrames().firstObject : nil;
@@ -768,6 +768,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     NSInteger kind = [self _kindForSection:ip.section];
     if (kind == 0) {
         if (_currentSnapshot) [self _showAttribution];
+        else if ([UD() integerForKey:@"LCUC.floatStyle"] == 6) [self _showAnimAttribution];
     } else if (kind == 1) {
         if (ip.row == 0) {
             if (!_catalogPage) {
@@ -1131,6 +1132,45 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     _pickingFolder = 0;
 }
 
+// 五分组详细授权（中英双语，防侵权）：当前宠物授权页统一追加
+- (NSString *)_attributionDetailForSource:(NSString *)source {
+    if ([source isEqual:@"codex"]) return LCUC_L(@"\n\n【Codex Pets 授权】\n宠物来自 codex-pets.net 社区，版权归各宠物作者所有，本插件与作者不对素材主张任何权利。仅供个人非商业使用；转载、改编或再分发须经原作者许可并署名作者与来源 https://codex-pets.net 。素材按需下载、本地缓存播放，未打包进插件。与 OpenAI 无关联且未获其背书。如认为侵权，请通过插件仓库 Issues 联系，将及时下架。");
+    if ([source isEqual:@"clawd"]) return LCUC_L(@"\n\n【Clawd 官方主题授权】\n主题来自 Clawd 官方主题目录（clawd-themes），版权归各主题作者所有，许可见上方主题附带 LICENSE。本插件仅按需下载、本地缓存播放，未打包素材，不对主题主张任何权利。非商业转载或改编须署名原作者、注明修改，并按主题许可相同方式共享；商业使用须另行取得权利人书面授权。如认为侵权，请通过插件仓库 Issues 联系，将及时下架。");
+    if ([source isEqual:@"whale"]) return LCUC_L(@"\n\n【鲸鱼娘动画授权】\n素材来自 whale.clawdondesk.com，作者 ZipZipPipe、上善无形、鹿鹿，按 CC BY-NC-SA 4.0 许可：仅限非商业使用，转载或改编须署名作者、注明修改，并以相同许可发布改编内容。角色与素材权利归原作者所有，本插件按需下载、本地缓存播放，未打包素材，与 DeepSeek 无关联且未获其背书。如认为侵权，请通过插件仓库 Issues 联系，将及时下架。");
+    if ([source isEqual:@"hash"]) return LCUC_L(@"\n\n【哈希仙人授权】\n动画来自 hash-sage-art.pages.dev/progress，作者鹿鹿，版权归作者所有。仅供个人非商业使用；转载、改编或再分发须经作者许可并署名鹿鹿与来源。本插件按需下载、本地缓存播放，未打包素材，不对动画主张任何权利。如认为侵权，请通过插件仓库 Issues 联系，将及时下架。");
+    return LCUC_L(@"\n\n【Muse 授权】\n动画作者 MuTu（githubdulong），由 MuTu 利用 Muse app 制作，素材来自 github.com/githubdulong/mutu-pet-themes，按 CC BY-NC-SA 4.0 许可：仅限非商业使用，转载或改编须署名 MuTu、注明修改，并以相同许可发布改编内容。本插件按需下载、本地缓存播放，未打包素材。如认为侵权，请通过插件仓库 Issues 联系，将及时下架。");
+}
+
+- (void)_showAnimAttribution {
+    NSString *sel = [UD() stringForKey:@"LCUC.animSelected"];
+    NSArray *parts = [sel componentsSeparatedByString:@":"];
+    NSInteger proj = parts.count == 2 ? AnimProjectFromKey(parts[0]) : 0;
+    NSString *aid = parts.count == 2 ? parts[1] : @"";
+    NSString *title = AnimKnownTitle(proj, aid);
+    if ([title isEqual:aid] && AnimSelectedTitle().length) title = AnimSelectedTitle();
+    NSString *credits;
+    if (proj == 2) {
+        credits = [NSString stringWithFormat:LCUC_L(@"%@\n\n作者：MuTu（githubdulong）\n制作：MuTu 利用 Muse app 制作\n许可：CC BY-NC-SA 4.0\n\nMuse 动画由 MuTu 利用 Muse app 制作，素材来自 https://github.com/githubdulong/mutu-pet-themes 。本插件按需下载并本地缓存播放，未打包素材。非商业转载或改编时请署名 MuTu，注明修改，并以相同许可发布改编内容。\nhttps://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans"), LCUC_L(title)];
+    } else if (proj == 1) {
+        credits = [NSString stringWithFormat:LCUC_L(@"%@\n\n作者：鹿鹿（rullerzhou-afk）\n许可：CC BY-NC-SA 4.0\n\n哈希仙人动画来自 https://hash-sage-art.pages.dev/progress ，作者鹿鹿。本插件按需下载并本地缓存播放，未打包素材。非商业转载或改编时请署名鹿鹿，注明修改，并以相同许可发布改编内容。\nhttps://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans"), LCUC_L(title)];
+    } else {
+        credits = [NSString stringWithFormat:LCUC_L(@"%@\n\n作者：ZipZipPipe、上善无形、鹿鹿\n许可：CC BY-NC-SA 4.0\n\n鲸鱼娘动画素材来自 https://whale.clawdondesk.com ，作者 ZipZipPipe、上善无形、鹿鹿，按 CC BY-NC-SA 4.0 许可（仅限非商业使用，相同方式共享）。本插件按需下载并本地缓存播放，未打包素材，与 DeepSeek 无关联且未获其背书。\nhttps://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans"), LCUC_L(title)];
+    }
+    credits = [credits stringByAppendingString:[self _attributionDetailForSource:proj == 2 ? @"muse" : (proj == 1 ? @"hash" : @"whale")]];
+    UIViewController *page = [UIViewController new];
+    page.title = LCUC_L(@"授权与署名");
+    UITextView *body = [UITextView new];
+    body.editable = NO;
+    body.dataDetectorTypes = UIDataDetectorTypeLink;
+    body.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    body.adjustsFontForContentSizeCategory = YES;
+    body.textContainerInset = UIEdgeInsetsMake(16, 16, 32, 16);
+    body.text = credits;
+    page.view = body;
+    page.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
+    [self.navigationController pushViewController:page animated:YES];
+}
+
 - (void)_showAttribution {
     LCUCThemeSnapshot *snapshot = _currentSnapshot;
     if (!snapshot) return;
@@ -1138,6 +1178,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
         snapshot.author.length ? snapshot.author : LCUC_L(@"作者未署名"), snapshot.license.length ? snapshot.license : LCUC_L(@"许可信息随主题附带")];
     NSString *license = [LCUCSharedThemeStore() licenseTextForThemeId:snapshot.themeId version:snapshot.version];
     if (license.length) [credits appendFormat:@"\n\n%@", license];
+    [credits appendString:[self _attributionDetailForSource:[LCUCSharedThemeStore().localEntry[@"codex"] boolValue] ? @"codex" : @"clawd"]];
     UIViewController *page = [UIViewController new];
     page.title = LCUC_L(@"授权与署名");
     UITextView *body = [UITextView new];

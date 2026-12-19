@@ -1,3 +1,3 @@
-## LCUpdateChecker 0.9.3
+## LCUpdateChecker 0.9.5
 
-新增 Muse 主题来源（48 个桌面宠物动画）
+补充动画引用开源项目

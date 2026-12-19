@@ -210,7 +210,7 @@ LCUpdateChecker 会检查 `githubdulong/LCUpdateChecker` 的 GitHub Release 最�
 | 鲸鱼娘动画 | [whale.clawdondesk.com](https://whale.clawdondesk.com) 的鲸鱼娘动画，全部列出 |
 | 哈希仙人 | [hash-sage-art.pages.dev/progress](https://hash-sage-art.pages.dev/progress) 的哈希仙人动画，全部列出 |
 | Clawd 官方 | Clawd 官方主题目录，全部列出 |
-| Muse | 作者 Mutu（githubdulong）用 Muse 生成的 48 个 APNG 桌面宠物动画，目录来自 [githubdulong/mutu-pet-themes](https://github.com/githubdulong/mutu-pet-themes)，全部列出，选哪个下载哪个 |
+| Muse | 作者 Mutu（githubdulong）由 MuTu 利用 Muse app 制作的 48 个 APNG 桌面宠物动画，目录来自 [githubdulong/mutu-pet-themes](https://github.com/githubdulong/mutu-pet-themes)，全部列出，选哪个下载哪个 |
 
 - 点进来源后全部条目都列出来，**选哪个下载哪个**，只下载你点选的那一个，不会整包下载。
 - **点「下载」徽标直接下载**，下载时显示进度；**点卡片本身先预览**，看清形象和动画后再决定下不下载。
@@ -378,7 +378,8 @@ IOS_SDK=/path/to/iPhoneOS.sdk ./build.sh
 - **鲸鱼娘动画**：素材来自 [whale.clawdondesk.com](https://whale.clawdondesk.com)，作者 ZipZipPipe、上善无形、鹿鹿，按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 许可（仅限非商业使用，相同方式共享）。本插件按需下载并本地缓存播放，未打包素材，与 DeepSeek 无关联且未获其背书。
 - **哈希仙人**：动画来自 [hash-sage-art.pages.dev/progress](https://hash-sage-art.pages.dev/progress)，作者鹿鹿。本插件按需下载并本地缓存播放，未打包素材。
 - **Codex Pets**：宠物来自 [codex-pets.net](https://codex-pets.net) 社区作者，点选后在线下载并按原生动画播放；各宠物版权归其作者所有。
-- **Muse**：48 个桌面宠物动画作者 Mutu（githubdulong），由 Muse 生成，目录与素材来自 [githubdulong/mutu-pet-themes](https://github.com/githubdulong/mutu-pet-themes)。本插件按需下载并本地缓存播放，未打包素材。
+- **Clawd 官方**：主题来自 Clawd 官方主题目录（clawd-themes），版权归各主题作者所有，许可见各主题附带 LICENSE；本插件按需下载并本地缓存播放，未打包素材，非商业转载或改编须署名原作者并相同方式共享，商业使用须另行授权。如认为侵权，请通过仓库 Issues 联系，将及时下架。
+- **Muse**：48 个桌面宠物动画作者 Mutu（githubdulong），由 MuTu 利用 Muse app 制作，目录与素材来自 [githubdulong/mutu-pet-themes](https://github.com/githubdulong/mutu-pet-themes)。本插件按需下载并本地缓存播放，未打包素材。
 - **哆啦A梦**：为程序绘制的非商业同人致敬形象，角色 © 藤子·F·不二雄 / 藤子制作 / 小学馆，未打包官方素材。
 - [LiveContainer](https://github.com/LiveContainer/LiveContainer)：提供 Tweak 加载、模块加载开关与 App 安装能力，本插件的必需依赖。
 - [Getipa](https://github.com/sngxpro3/Getipa)：IPA 来源与更新管理思路的参考项目，非运行时依赖。

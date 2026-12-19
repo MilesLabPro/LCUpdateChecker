@@ -207,7 +207,7 @@ Open “Pet Appearance” → “Download Themes” and switch between five sour
 | Whale-chan animations | Whale-chan animations from [whale.clawdondesk.com](https://whale.clawdondesk.com), fully listed |
 | Hash Sage | Hash Sage animations from [hash-sage-art.pages.dev/progress](https://hash-sage-art.pages.dev/progress), fully listed |
 | Clawd Official | The official Clawd theme catalog, fully listed |
-| Muse | 48 APNG desktop-pet animations by Mutu (githubdulong), generated with Muse; catalog from [githubdulong/mutu-pet-themes](https://github.com/githubdulong/mutu-pet-themes), fully listed — download only what you pick |
+| Muse | 48 APNG desktop-pet animations by Mutu (githubdulong), made by MuTu using the Muse app; catalog from [githubdulong/mutu-pet-themes](https://github.com/githubdulong/mutu-pet-themes), fully listed — download only what you pick |
 
 - Every entry in a source is listed; **download only the one you pick** — nothing is downloaded as a whole pack.
 - **Tap the Download badge to download directly**, with progress shown; **tap the card itself to preview** the pet and its animation before deciding.
@@ -375,7 +375,8 @@ Frameworks: `UIKit`, `Foundation`, `Security`, `QuartzCore`, `CoreGraphics`, `Us
 - **Whale-chan animations**: from [whale.clawdondesk.com](https://whale.clawdondesk.com), by ZipZipPipe, 上善无形 and 鹿鹿, licensed [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (non-commercial use only, share alike). Downloaded on demand and cached locally; no assets are bundled, and this project is not affiliated with or endorsed by DeepSeek.
 - **Hash Sage**: animations from [hash-sage-art.pages.dev/progress](https://hash-sage-art.pages.dev/progress), by 鹿鹿. Downloaded on demand and cached locally; no assets are bundled.
 - **Codex Pets**: pets from the [codex-pets.net](https://codex-pets.net) community, downloaded on demand and played as native animation; each pet remains the copyright of its author.
-- **Muse**: 48 desktop-pet animations by Mutu (githubdulong), generated with Muse; catalog and assets from [githubdulong/mutu-pet-themes](https://github.com/githubdulong/mutu-pet-themes). Downloaded on demand and cached locally; no assets are bundled.
+- **Clawd Official**: themes from the official Clawd theme catalog (clawd-themes), copyright of their respective authors, licensed per each theme's bundled LICENSE; downloaded on demand and cached locally, no assets bundled. Non-commercial sharing or adaptation must credit the original author and share alike; commercial use requires separate permission. For takedown requests, contact us via repository Issues.
+- **Muse**: 48 desktop-pet animations by Mutu (githubdulong), made by MuTu using the Muse app; catalog and assets from [githubdulong/mutu-pet-themes](https://github.com/githubdulong/mutu-pet-themes). Downloaded on demand and cached locally; no assets are bundled.
 - **Doraemon**: a program-drawn non-commercial fan tribute; character © Fujiko F. Fujio / Fujiko Productions / Shogakukan. No official assets are bundled.
 - [LiveContainer](https://github.com/LiveContainer/LiveContainer): provides Tweak loading, the module-loading toggle, and app installation; a required dependency.
 - [Getipa](https://github.com/sngxpro3/Getipa): reference project for IPA sources and update management; not a runtime dependency.

@@ -1004,7 +1004,7 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
     unsigned long long sz=AnimDirSize(AnimCacheDir(self.project));
     NSUInteger downloaded=0;
     for(NSDictionary *it in AnimDownloadedItems())if([it[@"project"] integerValue]==self.project)downloaded++;
-    NSString *credit=self.project==2?LCUC_L(@"© Mutu / githubdulong · 由 Muse 生成"):LCUC_L(@"© 鹿鹿");
+    NSString *credit=self.project==2?LCUC_L(@"© Mutu / githubdulong · 由 MuTu 利用 Muse app 制作"):LCUC_L(@"© 鹿鹿");
     self.statusLabel.text=self.items.count
         ?[NSString stringWithFormat:LCUC_L(@"共 %lu 个 · 已下载 %lu 个 · %.1f MB · %@"),
             (unsigned long)self.items.count,(unsigned long)downloaded,sz/1048576.0,credit]
