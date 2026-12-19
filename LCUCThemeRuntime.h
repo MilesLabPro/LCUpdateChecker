@@ -35,6 +35,13 @@ static BOOL LCUCPathIsInsideDocuments(NSString *path) {
     return [candidate isEqual:docs] || [candidate hasPrefix:[docs stringByAppendingString:@"/"]];
 }
 
+// 已 startAccessing 的书签 URL 按 key 登记：同路径不重复 start，换路径先 stop 旧的。
+// 旧版每次解析都 start 永不 stop，作用域计数只增不减、换文件夹后旧目录权限泄漏。
+static NSMutableDictionary<NSString *, NSURL *> *LCUCScopedURLs(void) {
+    static NSMutableDictionary *urls; static dispatch_once_t once;
+    dispatch_once(&once, ^{ urls = [NSMutableDictionary dictionary]; });
+    return urls;
+}
 static NSString *LCUCResolveScopedPath(NSString *path, NSString *bookmarkKey, BOOL writable) {
     if (!path.length) return nil;
     if (!path.isAbsolutePath) return path;
@@ -43,14 +50,23 @@ static NSString *LCUCResolveScopedPath(NSString *path, NSString *bookmarkKey, BO
         BOOL stale = NO;
         NSURL *url = [NSURL URLByResolvingBookmarkData:bookmark options:0
                                           relativeToURL:nil bookmarkDataIsStale:&stale error:NULL];
-        if (url && [url startAccessingSecurityScopedResource] &&
-            LCUCPathIsDirectoryAndUsable(url.path, writable)) {
-            if (stale) {
-                NSData *fresh = [url bookmarkDataWithOptions:0
-                              includingResourceValuesForKeys:nil relativeToURL:nil error:NULL];
-                if (fresh) [UD() setObject:fresh forKey:bookmarkKey];
+        if (url) {
+            NSURL *held = LCUCScopedURLs()[bookmarkKey];
+            BOOL alreadyHeld = held && [held.path isEqual:url.path];
+            BOOL started = alreadyHeld || [url startAccessingSecurityScopedResource];
+            if (started && LCUCPathIsDirectoryAndUsable(url.path, writable)) {
+                if (!alreadyHeld) {
+                    if (held) [held stopAccessingSecurityScopedResource];
+                    LCUCScopedURLs()[bookmarkKey] = url;
+                }
+                if (stale) {
+                    NSData *fresh = [url bookmarkDataWithOptions:0
+                                  includingResourceValuesForKeys:nil relativeToURL:nil error:NULL];
+                    if (fresh) [UD() setObject:fresh forKey:bookmarkKey];
+                }
+                return url.path;
             }
-            return url.path;
+            if (started && !alreadyHeld) [url stopAccessingSecurityScopedResource];
         }
     }
     return LCUCPathIsDirectoryAndUsable(path, writable) ? path : nil;
@@ -61,8 +77,7 @@ static NSString *LCUCThemeDirectory(void) {
     if (!saved.length) return LCUCDefaultPetsRelative();
     NSString *resolved = LCUCResolveScopedPath(saved, kLCUCThemeDirectoryBookmark, NO);
     if (resolved.length) return resolved;
-    [UD() removeObjectForKey:kLCUCThemeDirectory];
-    [UD() removeObjectForKey:kLCUCThemeDirectoryBookmark];
+    // 暂时不可达（外置盘未挂/权限抖动）只回退默认，绝不永久清指定文件夹设置
     return LCUCDefaultPetsRelative();
 }
 
@@ -104,7 +119,25 @@ static BOOL LCUCSetThemeFolderURL(NSURL *url, BOOL cache) {
 }
 // 指定下载文件夹（统一）：单选动画、Codex 主题、主题缓存全部下载到该文件夹并从该文件夹使用。
 static BOOL LCUCSetDownloadFolderURL(NSURL *url) {
-    return LCUCSetThemeFolderURL(url, YES) && LCUCSetThemeFolderURL(url, NO);
+    // 两键同写：旧版分两次写，第二次失败会留 cache/dir 不一致的半套设置
+    if (!url.isFileURL || !url.path.length) return NO;
+    BOOL scoped = [url startAccessingSecurityScopedResource];
+    @try {
+        NSString *path = url.path.stringByStandardizingPath;
+        if (!LCUCPathIsDirectoryAndUsable(path, YES)) return NO;
+        NSData *bookmark = [url bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:NULL];
+        if (!bookmark.length && !LCUCPathIsInsideDocuments(path)) return NO;
+        for (NSString *key in @[kLCUCThemeCacheFolder, kLCUCThemeDirectory])
+            [UD() setObject:path forKey:key];
+        for (NSString *key in @[kLCUCThemeCacheBookmark, kLCUCThemeDirectoryBookmark]) {
+            if (bookmark) [UD() setObject:bookmark forKey:key];
+            else [UD() removeObjectForKey:key];
+        }
+        [UD() synchronize];
+        return YES;
+    } @finally {
+        if (scoped) [url stopAccessingSecurityScopedResource];
+    }
 }
 static NSString *LCUCDownloadFolderPath(void) {
     NSString *cache = [UD() stringForKey:kLCUCThemeCacheFolder];
@@ -132,13 +165,15 @@ static LCUCThemeCacheStore *LCUCSharedThemeStore(void) {
                     LCUCThemeStore = LCUCOpenThemeStore(path);
                 return LCUCThemeStore;
             }
-            if (![NSFileManager.defaultManager isReadableFileAtPath:docs]) {
-                if (!LCUCThemeStore) LCUCThemeStore = LCUCOpenThemeStore(nil);
-                return LCUCThemeStore;
+            // 暂时不可达只回退默认 store，保留指定文件夹设置待其恢复；
+            // 已在默认 store 时不重复弹 fallback 提示
+            BOOL alreadyDefault = LCUCThemeStore &&
+                [LCUCThemeStore.animCacheRootDir isEqual:LCUCAnimCacheRoot(LCUCDocuments())];
+            if (!alreadyDefault) {
+                LCUCThemeStore = LCUCOpenThemeStore(nil);
+                dispatch_async(dispatch_get_main_queue(), ^{ LCUCNotifyThemeCacheFallback(); });
             }
-            [defaults removeObjectForKey:kLCUCThemeCacheFolder];
-            LCUCThemeStore = nil;
-            dispatch_async(dispatch_get_main_queue(), ^{ LCUCNotifyThemeCacheFallback(); });
+            return LCUCThemeStore;
         }
         if (!LCUCThemeStore || ![LCUCThemeStore.animCacheRootDir isEqual:LCUCAnimCacheRoot(LCUCDocuments())])
             LCUCThemeStore = LCUCOpenThemeStore(nil);

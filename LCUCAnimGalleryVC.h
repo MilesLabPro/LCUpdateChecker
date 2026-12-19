@@ -22,6 +22,7 @@ static NSArray<UIImage *> *DoraemonFrames(void);
 static UIImage *FloatCustomImage(void);
 // 下载主题统一页用（实现在 LCUCAnimGallery.h，.m 后段才导入，故前置声明）
 static void AnimFetchCatalog(NSInteger p, void(^done)(NSArray<NSDictionary*>*items));
+static void AnimCancelDownload(void);
 static void DownloadAnim(NSInteger p, NSDictionary *item,
     void(^progress)(double frac,long long doneBytes,long long totalBytes),
     void(^done)(BOOL ok,NSString *msg));

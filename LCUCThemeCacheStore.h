@@ -146,10 +146,18 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
         NSDictionary *pet = LCUCParseCodexManifest(petData, name);
         if (!pet) return nil;
         // 轻校验：只查文件存在与大小，扫描时不整图解码（设置页慢主因）；启用/播放时再解码
+        NSString *sheetPath = [path stringByAppendingPathComponent:@"spritesheet.webp"];
         NSDictionary *sheetAttrs = [NSFileManager.defaultManager
-            attributesOfItemAtPath:[path stringByAppendingPathComponent:@"spritesheet.webp"] error:NULL];
+            attributesOfItemAtPath:sheetPath error:NULL];
         if (![sheetAttrs.fileType isEqual:NSFileTypeRegular] || sheetAttrs.fileSize < 24 ||
             sheetAttrs.fileSize > 16 * 1024 * 1024) return nil;
+        // 截断副本不遮好副本：RIFF 头声明长度必须与实际文件大小吻合（只读 16 字节）
+        NSFileHandle *sheetFH = [NSFileHandle fileHandleForReadingAtPath:sheetPath];
+        NSData *sheetHead = [sheetFH readDataOfLength:16]; [sheetFH closeFile];
+        const uint8_t *sb = sheetHead.bytes;
+        if (sheetHead.length < 16 || memcmp(sb, "RIFF", 4) || memcmp(sb + 8, "WEBP", 4)) return nil;
+        uint32_t riffSize = sb[4] | (sb[5] << 8) | (sb[6] << 16) | ((uint32_t)sb[7] << 24);
+        if ((uint64_t)riffSize + 8 > sheetAttrs.fileSize) return nil;
         LCUCThemeSnapshot *snapshot = LCUCCodexSnapshot(pet);
         if (!snapshot) return nil;
         return @{@"folder":folder,@"snapshot":snapshot,@"manifest":petData,@"codex":@YES};
@@ -265,13 +273,10 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
         if (LCUCThemeIsDirectory(legacy)) {
             NSString *parent = newRoot.stringByDeletingLastPathComponent;
             [NSFileManager.defaultManager createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:NULL];
-            NSString *legacyIndex = [[legacy stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"versions.json"];
-            NSString *newIndex = [[newRoot stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"versions.json"];
-            NSData *indexData = [NSData dataWithContentsOfFile:legacyIndex];
-            if ([NSFileManager.defaultManager moveItemAtPath:legacy toPath:newRoot error:NULL]) {
-                if (indexData) [indexData writeToFile:newIndex atomically:YES];
+            // versions.json 在主题根内（<themeId>/versions.json，与 _indexFilePath 一致），
+            // 整目录 move 一并带走；旧版读写父目录的 versions.json，路径错位留 stray 文件
+            if ([NSFileManager.defaultManager moveItemAtPath:legacy toPath:newRoot error:NULL])
                 return newRoot;
-            }
             return legacy;
         }
     }

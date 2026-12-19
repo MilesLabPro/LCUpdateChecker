@@ -1,6 +1,9 @@
 #pragma once
 #import <Foundation/Foundation.h>
 #include <stdlib.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 @interface NSUserDefaults (LCUCStorageAccess)
 + (NSUserDefaults *)lcUserDefaults;
@@ -131,61 +134,92 @@ static inline NSArray<NSString *> *LCUCSharedPlistPaths(void) {
 static NSDictionary *gLCUCSharedCache;
 static NSString *gLCUCSharedCacheKey;
 static NSTimeInterval gLCUCSharedCacheAt;
-static inline NSDictionary *LCUCSharedDict(void) {
-  @synchronized (NSUserDefaults.class) {
-    // TTL 0.4s：滚动刷 cell 时每行 stat 5 路径=掉帧；认领新鲜度 2.5s，0.4s 延迟无碍
-    if (gLCUCSharedCache && NSDate.date.timeIntervalSince1970 - gLCUCSharedCacheAt < 0.4)
-        return gLCUCSharedCache;
-    // 缓存：FloatStyle/FloatSize 等每次调用都读 3 份 plist，启动期主线程读盘拖首帧/看门狗。
-    // 以各文件 mtime+size 为键，未变直接返回缓存；guest 写心跳后 mtime 变自动失效。
-    NSMutableString *cacheKey = [NSMutableString string];
-    for (NSString *p in LCUCSharedPlistPaths()) {
-        NSDictionary *a = [NSFileManager.defaultManager attributesOfItemAtPath:p error:NULL];
-        [cacheKey appendFormat:@"%@|%@|%@;", p, a[NSFileModificationDate], a[NSFileSize]];
-    }
-    if (gLCUCSharedCache && [cacheKey isEqual:gLCUCSharedCacheKey]) return gLCUCSharedCache;
+// 新鲜合并全部共享文件（绕缓存）：逐 key 按时间戳取最新，__deleted 墓碑防已删 key 被旧表复活。
+static NSDictionary *LCUCSharedDictFresh(void) {
     NSMutableDictionary *best = [NSMutableDictionary dictionary];
     NSMutableDictionary *bestTs = [NSMutableDictionary dictionary];
+    NSMutableDictionary *deleted = [NSMutableDictionary dictionary];
     for (NSString *p in LCUCSharedPlistPaths()) {
         NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:p];
         if (![d isKindOfClass:NSDictionary.class]) continue;
         NSDate *m = [NSFileManager.defaultManager attributesOfItemAtPath:p error:NULL][NSFileModificationDate];
         double fileTs = m ? m.timeIntervalSince1970 : 0;
         NSDictionary *ts = [d[@"__ts"] isKindOfClass:NSDictionary.class] ? d[@"__ts"] : @{};
+        NSDictionary *del = [d[@"__deleted"] isKindOfClass:NSDictionary.class] ? d[@"__deleted"] : @{};
+        for (NSString *k in del) {
+            double t = [del[k] isKindOfClass:NSNumber.class] ? [del[k] doubleValue] : fileTs;
+            if (!deleted[k] || t > [deleted[k] doubleValue]) deleted[k] = @(t);
+        }
         for (NSString *k in d) {
-            if ([k isEqual:@"__ts"]) continue;
+            if ([k isEqual:@"__ts"] || [k isEqual:@"__deleted"]) continue;
             double t = [ts[k] isKindOfClass:NSNumber.class] ? [ts[k] doubleValue] : fileTs;
             if (!bestTs[k] || t >= [bestTs[k] doubleValue]) { best[k] = d[k]; bestTs[k] = @(t); }
         }
     }
+    for (NSString *k in [deleted.allKeys copy]) {
+        // 墓碑不旧于值才删；之后重新写入（ts 更新）的值保留
+        if (!bestTs[k] || [deleted[k] doubleValue] >= [bestTs[k] doubleValue]) {
+            [best removeObjectForKey:k]; [bestTs removeObjectForKey:k];
+        } else [deleted removeObjectForKey:k];
+    }
     if (bestTs.count) best[@"__ts"] = bestTs;
-    gLCUCSharedCache = [best copy];
+    if (deleted.count) best[@"__deleted"] = deleted;
+    return best;
+}
+static inline NSDictionary *LCUCSharedDict(void) {
+  @synchronized (NSUserDefaults.class) {
+    // TTL 0.4s：滚动刷 cell 时每行 stat 5 路径=掉帧；认领新鲜度 2.5s，0.4s 延迟无碍
+    if (gLCUCSharedCache && NSDate.date.timeIntervalSince1970 - gLCUCSharedCacheAt < 0.4)
+        return gLCUCSharedCache;
+    NSMutableString *cacheKey = [NSMutableString string];
+    for (NSString *p in LCUCSharedPlistPaths()) {
+        NSDictionary *a = [NSFileManager.defaultManager attributesOfItemAtPath:p error:NULL];
+        [cacheKey appendFormat:@"%@|%@|%@;", p, a[NSFileModificationDate], a[NSFileSize]];
+    }
+    if (gLCUCSharedCache && [cacheKey isEqual:gLCUCSharedCacheKey]) return gLCUCSharedCache;
+    gLCUCSharedCache = [LCUCSharedDictFresh() copy];
     gLCUCSharedCacheKey = [cacheKey copy];
     gLCUCSharedCacheAt = NSDate.date.timeIntervalSince1970;
     return gLCUCSharedCache;
   }
 }
 static inline id LCUCSharedValue(NSString *key) { return LCUCSharedDict()[key]; }
-static inline void LCUCSharedSetValues(NSDictionary *values) {
-    if (!values.count) return;
-    NSMutableDictionary *d = [LCUCSharedDict() mutableCopy];
+// 逐 key 合并写：写前绕缓存新鲜合并全部文件（防 guest 心跳整表覆盖冲掉新开关），
+// 同目录 flock 串行化跨进程写；任一落点写成即成功。返回是否至少一处写成。
+static inline BOOL LCUCSharedSetValues(NSDictionary *values) {
+    if (!values.count) return YES;
+    NSArray<NSString *> *paths = LCUCSharedPlistWritePaths();
+    int lockFd = -1;
+    for (NSString *p in paths) {
+        [NSFileManager.defaultManager createDirectoryAtPath:p.stringByDeletingLastPathComponent
+            withIntermediateDirectories:YES attributes:nil error:NULL];
+        NSString *lockPath = [p stringByAppendingString:@".lock"];
+        lockFd = open(lockPath.fileSystemRepresentation, O_CREAT | O_RDWR, 0644);
+        if (lockFd >= 0) { flock(lockFd, LOCK_EX); break; }
+    }
+    NSMutableDictionary *d = [LCUCSharedDictFresh() mutableCopy];
     NSMutableDictionary *ts = [d[@"__ts"] isKindOfClass:NSDictionary.class]
         ? [d[@"__ts"] mutableCopy] : [NSMutableDictionary dictionary];
+    NSMutableDictionary *deleted = [d[@"__deleted"] isKindOfClass:NSDictionary.class]
+        ? [d[@"__deleted"] mutableCopy] : [NSMutableDictionary dictionary];
     double now = NSDate.date.timeIntervalSince1970;
     for (NSString *k in values) {
         id v = values[k];
-        if (v == NSNull.null) { [d removeObjectForKey:k]; }
-        else d[k] = v;
-        ts[k] = @(now);
+        if (v == NSNull.null) { [d removeObjectForKey:k]; [ts removeObjectForKey:k]; deleted[k] = @(now); }
+        else { d[k] = v; ts[k] = @(now); [deleted removeObjectForKey:k]; }
     }
     d[@"__ts"] = ts;
-    for (NSString *p in LCUCSharedPlistWritePaths()) {
+    if (deleted.count) d[@"__deleted"] = deleted; else [d removeObjectForKey:@"__deleted"];
+    BOOL ok = NO;
+    for (NSString *p in paths) {
         [NSFileManager.defaultManager createDirectoryAtPath:p.stringByDeletingLastPathComponent
             withIntermediateDirectories:YES attributes:nil error:NULL];
-        [d writeToFile:p atomically:YES];
+        if ([d writeToFile:p atomically:YES]) ok = YES;
     }
-    @synchronized (NSUserDefaults.class) { gLCUCSharedCache = [d copy]; gLCUCSharedCacheKey = nil;
+    if (lockFd >= 0) { flock(lockFd, LOCK_UN); close(lockFd); }
+    if (ok) @synchronized (NSUserDefaults.class) { gLCUCSharedCache = [d copy]; gLCUCSharedCacheKey = nil;
         gLCUCSharedCacheAt = NSDate.date.timeIntervalSince1970; }
+    return ok;
 }
 
 // 旧散落文件迁移合并进 LCUpdateChecker/ 分类目录：同卷 rename，目录递归合并、
@@ -200,22 +234,38 @@ static BOOL LCUCMergeMove(NSString *src, NSString *dst) {
         return [fm moveItemAtPath:src toPath:dst error:NULL];
     }
     if (srcDir && dstDir) {
+        NSError *enumErr = nil;
+        NSArray *children = [fm contentsOfDirectoryAtPath:src error:&enumErr];
+        if (!children) return NO; // 枚举失败绝不当空目录：旧版 ?: @[] 后 removeItem 递归删源
         BOOL ok = YES;
-        for (NSString *child in [fm contentsOfDirectoryAtPath:src error:NULL] ?: @[])
+        for (NSString *child in children)
             ok = LCUCMergeMove([src stringByAppendingPathComponent:child],
                                [dst stringByAppendingPathComponent:child]) && ok;
-        if (ok) [fm removeItemAtPath:src error:NULL];
+        if (ok) {
+            // 只删已确认枚举为空的源目录，删前复查防并发新文件被递归带走
+            NSError *reErr = nil;
+            NSArray *remain = [fm contentsOfDirectoryAtPath:src error:&reErr];
+            if (!remain || remain.count) return NO;
+            [fm removeItemAtPath:src error:NULL];
+        }
         return ok && ![fm fileExistsAtPath:src];
     }
     if (srcDir != dstDir) return NO; // 类型冲突不乱删，留待人工/下次
     NSDate *sm = [fm attributesOfItemAtPath:src error:NULL][NSFileModificationDate];
     NSDate *dm = [fm attributesOfItemAtPath:dst error:NULL][NSFileModificationDate];
-    if (sm && dm && [sm compare:dm] == NSOrderedDescending) {
-        NSString *tmp = [dst stringByAppendingString:@".lcuc-tmp"];
-        [fm removeItemAtPath:tmp error:NULL];
-        if ([fm moveItemAtPath:src toPath:tmp error:NULL] &&
-            [fm removeItemAtPath:dst error:NULL] &&
-            [fm moveItemAtPath:tmp toPath:dst error:NULL]) return YES;
+    if (!sm || !dm) return NO; // mtime 读不到不判新旧，绝不删源，下次启动重试
+    if ([sm compare:dm] == NSOrderedDescending) {
+        // 唯一 tmp 名，不预删同名文件（可能是用户/上次残留数据）
+        NSString *tmp = [dst stringByAppendingFormat:@".lcuc-tmp-%@", NSUUID.UUID.UUIDString];
+        if (![fm moveItemAtPath:src toPath:tmp error:NULL]) return NO;
+        if (![fm removeItemAtPath:dst error:NULL]) {
+            [fm moveItemAtPath:tmp toPath:src error:NULL]; // 回滚：源原样恢复
+            return NO;
+        }
+        if ([fm moveItemAtPath:tmp toPath:dst error:NULL]) return YES;
+        // dst 已删、tmp 就位失败：把 tmp 挪回 dst，数据不丢在孤儿 tmp 里
+        if ([fm moveItemAtPath:tmp toPath:dst error:NULL]) return YES;
+        [fm moveItemAtPath:tmp toPath:src error:NULL];
         return NO;
     }
     return [fm removeItemAtPath:src error:NULL]; // 目标不旧于源，源是重复件
@@ -243,11 +293,13 @@ static void LCUCMigratePluginFiles(void) {
         if (!docs.length) return;
         NSString *root = LCUCPluginRoot(docs);
         // 先把共享表（含旧文件）读全写到新位置，写成后才删旧 LCUCShared.plist
-        NSDictionary *shared = LCUCSharedDict();
+        NSDictionary *shared = LCUCSharedDictFresh();
+        BOOL sharedMigrated = NO;
         if (shared.count) {
             NSMutableDictionary *vals = [shared mutableCopy];
             [vals removeObjectForKey:@"__ts"];
-            if (vals.count) LCUCSharedSetValues(vals);
+            [vals removeObjectForKey:@"__deleted"];
+            if (vals.count) sharedMigrated = LCUCSharedSetValues(vals);
         }
         NSArray *pairs = @[@[@"pets", @"pets"], @[@"LCUCAnimCache", @"cache"],
             @[@"LCUCThemesLocal", @"themes"], @[@"LCUCDownloads", @"downloads"],
@@ -258,7 +310,9 @@ static void LCUCMigratePluginFiles(void) {
                           [root stringByAppendingPathComponent:pair[1]]);
         NSString *newShared = [root stringByAppendingPathComponent:@"config/LCUCShared.plist"];
         NSString *oldShared = [docs stringByAppendingPathComponent:@"LCUCShared.plist"];
-        if ([NSFileManager.defaultManager fileExistsAtPath:newShared])
+        // 写失败/新文件不可读就不删旧：旧版只要新文件存在（可能是旧残留）就删旧表
+        if (sharedMigrated &&
+            [NSDictionary dictionaryWithContentsOfFile:newShared].count)
             [NSFileManager.defaultManager removeItemAtPath:oldShared error:NULL];
         // 存的路径引用改指新位置（已选动画/主题/指定目录/自定义图），UD 与共享表同步
         NSMutableDictionary *changed = [NSMutableDictionary dictionary];

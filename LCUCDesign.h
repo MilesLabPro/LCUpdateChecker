@@ -88,17 +88,21 @@ static inline void LCUCApplyBadge(UIButton *badge, LCUCBadgeState state){
     [badge setTitleColor:UIColor.whiteColor forState:UIControlStateHighlighted];
     [badge setTitleColor:UIColor.whiteColor forState:UIControlStateDisabled];
     badge.layer.cornerRadius=10; badge.layer.cornerCurve=kCACornerCurveContinuous; badge.clipsToBounds=YES;
+    badge.accessibilityTraits=UIAccessibilityTraitButton|(state==LCUCBadgeUsing?UIAccessibilityTraitSelected:0);
     switch(state){
         case LCUCBadgeUsing:
+            badge.accessibilityLabel=@"使用中";
             [badge setTitle:@"✓ 使用中" forState:UIControlStateNormal];
             [badge setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
             badge.backgroundColor=[UIColor.systemGreenColor colorWithAlphaComponent:0.88]; break;
         case LCUCBadgeDownloaded:
+            badge.accessibilityLabel=@"已下载，点按启用";
             [badge setTitle:@"已下载" forState:UIControlStateNormal];
             [badge setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
             badge.backgroundColor=[UIColor colorWithWhite:0.28 alpha:1]; // 灰黑底白字反色，看得清
             break;
         default:
+            badge.accessibilityLabel=@"下载";
             [badge setTitle:@"下载" forState:UIControlStateNormal];
             [badge setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
             badge.backgroundColor=[UIColor.systemBlueColor colorWithAlphaComponent:0.88]; break;

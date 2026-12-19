@@ -129,6 +129,7 @@ static NSArray<NSDictionary*> *AnimDownloadedItems(void){
     if(gAnimDownloadedCache&&NSDate.date.timeIntervalSince1970-gAnimDownloadedAt<3)
         return gAnimDownloadedCache;
     NSMutableArray *out=[NSMutableArray array]; NSMutableSet *seen=[NSMutableSet set];
+    NSMutableDictionary *bestByKey=[NSMutableDictionary dictionary]; // 同 id 多副本取最大可读，坏/截断副本不遮好副本
     NSString *docs=LCUCDocuments();
     NSMutableArray *roots=[NSMutableArray array];
     NSString *sel=LCUCDownloadFolderPath(); if(sel)[roots addObject:sel];
@@ -172,12 +173,16 @@ static NSArray<NSDictionary*> *AnimDownloadedItems(void){
             for(NSString *suf in @[@"-480",@"-720",@"-960",@"-1080"])
                 if([aid hasSuffix:suf])aid=[aid substringToIndex:aid.length-suf.length];
             if(!aid.length)continue;
+            if(![NSFileManager.defaultManager isReadableFileAtPath:full])continue;
             NSString *key=[NSString stringWithFormat:@"%@:%@",AnimProjectKey(p),aid];
-            if([seen containsObject:key])continue; [seen addObject:key];
-            [out addObject:@{@"anim":@YES,@"project":@(p),@"id":aid,@"name":AnimKnownTitle(p,aid),
-                @"path":full,@"source":p==1?@"哈希仙人动画":@"鲸鱼娘动画"}];
+            unsigned long long fsize=[attrs[NSFileSize] unsignedLongLongValue];
+            NSDictionary *prevBest=bestByKey[key];
+            if(prevBest&&[prevBest[@"size"] unsignedLongLongValue]>=fsize)continue;
+            bestByKey[key]=@{@"anim":@YES,@"project":@(p),@"id":aid,@"name":AnimKnownTitle(p,aid),
+                @"path":full,@"size":@(fsize),@"source":p==1?@"哈希仙人动画":@"鲸鱼娘动画"};
         }
     }
+    for(NSString *key in bestByKey){ [seen addObject:key]; [out addObject:bestByKey[key]]; }
     // 下载登记兜底：下载完成写过 LRU 的 id，文件在当前落点就必须显示，扫描漏了也不许消失
     for(NSInteger p=0;p<2;p++)for(NSString *aid in AnimLRU(p)){
         if(![aid isKindOfClass:NSString.class]||!aid.length)continue;
@@ -303,23 +308,29 @@ static void AnimInvalidateFrames(void){ gAnimFrames=nil; gAnimFramesKey=nil; Ani
 static NSArray<NSString*> *AnimProjectPaths(NSInteger p){
     NSMutableSet *paths=[NSMutableSet set];
     NSString *docs=LCUCDocuments();
+    NSString *sel=LCUCDownloadFolderPath();
     NSMutableArray *roots=[NSMutableArray array];
-    NSString *sel=LCUCDownloadFolderPath(); if(sel)[roots addObject:sel];
     if(docs){[roots addObject:LCUCAnimCacheRoot(docs)];
         [roots addObject:[docs stringByAppendingPathComponent:@"LCUCAnimCache"]];} // 旧位置未迁完也扫/清
     NSString *storeRoot=LCUCSharedThemeStore().animCacheRootDir;
-    if(storeRoot&&![roots containsObject:storeRoot])[roots addObject:storeRoot];
+    if(storeRoot&&![roots containsObject:storeRoot]&&![storeRoot isEqual:sel])[roots addObject:storeRoot];
     NSArray *subs=p==1?@[@"hash",@"hash-sage"]:@[@"whale",@"whale-chan"];
     NSString *prefix=p==1?@"hash-sage-":@"whale-chan-";
     NSFileManager *fm=NSFileManager.defaultManager;
+    // 插件自有根：整子目录清理。指定下载文件夹是用户目录，绝不整删 whale/hash 目录，
+    // 只删已扫描认定的条目文件（下方），用户自己的同名目录/文件保留。
     for(NSString *root in roots){
+        if(sel&&[root isEqual:sel])continue;
         for(NSString *sub in subs){
             NSString *path=[root stringByAppendingPathComponent:sub];
             BOOL isDir=NO;
             if([fm fileExistsAtPath:path isDirectory:&isDir]&&isDir)
                 [paths addObject:path.stringByStandardizingPath];
         }
-        for(NSString *child in [fm contentsOfDirectoryAtPath:root error:NULL]){
+        NSError *enumErr=nil;
+        NSArray *children=[fm contentsOfDirectoryAtPath:root error:&enumErr];
+        if(!children)continue; // 枚举失败不猜、不删
+        for(NSString *child in children){
             if(![child hasPrefix:prefix])continue;
             NSString *path=[root stringByAppendingPathComponent:child];
             BOOL isDir=NO;
@@ -327,7 +338,25 @@ static NSArray<NSString*> *AnimProjectPaths(NSInteger p){
                 [paths addObject:path.stringByStandardizingPath];
         }
     }
-    return paths.allObjects;
+    if(sel.length){
+        for(NSDictionary *it in AnimDownloadedItems()){
+            if([it[@"project"] integerValue]!=p)continue;
+            NSString *path=it[@"path"];
+            if(path.length&&[path.stringByStandardizingPath hasPrefix:
+                [sel.stringByStandardizingPath stringByAppendingString:@"/"]])
+                [paths addObject:path.stringByStandardizingPath];
+        }
+    }
+    // 去掉被父目录覆盖的子路径，防重复计大小
+    NSArray *sorted=[paths.allObjects sortedArrayUsingSelector:@selector(compare:)];
+    NSMutableArray *out=[NSMutableArray array];
+    for(NSString *path in sorted){
+        BOOL covered=NO;
+        for(NSString *kept in out)
+            if([path hasPrefix:[kept stringByAppendingString:@"/"]]){covered=YES;break;}
+        if(!covered)[out addObject:path];
+    }
+    return out;
 }
 static unsigned long long AnimProjectDownloadedBytes(NSInteger p){
     unsigned long long total=0;
@@ -342,6 +371,7 @@ static NSUInteger AnimClearProject(NSInteger p){
     return AnimProjectPaths(p).count;
 }
 static BOOL gAnimDecoding=NO;
+static void (^gAnimPendingDone)(NSArray<UIImage*>*,NSTimeInterval); // 解码中切换形象：排队最新请求，不丢回调
 static NSArray<UIImage*> *AnimFramesCached(NSTimeInterval *intervalOut){
     if(intervalOut)*intervalOut=gAnimInterval;
     NSString *sel=SafeString(SharedOrUD(kAnimSelected));
@@ -350,12 +380,18 @@ static NSArray<UIImage*> *AnimFramesCached(NSTimeInterval *intervalOut){
 static void AnimFramesAsync(void(^done)(NSArray<UIImage*>*frames,NSTimeInterval interval)){
     NSTimeInterval iv=0; NSArray *hit=AnimFramesCached(&iv);
     if(hit){if(done)done(hit,iv);return;}
-    if(gAnimDecoding)return;
+    if(gAnimDecoding){gAnimPendingDone=[done copy];return;}
     NSString *sel=SafeString(SharedOrUD(kAnimSelected));
     NSArray *parts=[sel componentsSeparatedByString:@":"];
     if(parts.count!=2){if(done)dispatch_async(dispatch_get_main_queue(),^{done(nil,0);});return;}
     NSInteger p=[parts[0] isEqualToString:@"hash"]?1:0;
     NSString *path=AnimFilePath(p,parts[1]);
+    // 当前落点文件缺失/过小时用扫描到的最佳副本（异根好副本不被坏副本遮住）
+    unsigned long long curSize=path?[[NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL][NSFileSize] unsignedLongLongValue]:0;
+    if(curSize<1024){
+        for(NSDictionary *it in AnimDownloadedItems())
+            if([it[@"project"] integerValue]==p&&[it[@"id"] isEqual:parts[1]]){path=it[@"path"];break;}
+    }
     if(!path||![NSFileManager.defaultManager fileExistsAtPath:path]){if(done)dispatch_async(dispatch_get_main_queue(),^{done(nil,0);});return;}
     gAnimDecoding=YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
@@ -415,26 +451,114 @@ static void AnimFramesAsync(void(^done)(NSArray<UIImage*>*frames,NSTimeInterval 
             [NSDate.date timeIntervalSinceDate:t0]*1000);
         dispatch_async(dispatch_get_main_queue(),^{
             gAnimDecoding=NO;
-            if(out.count&&[sel isEqualToString:SafeString(SharedOrUD(kAnimSelected))]){
+            BOOL stillSelected=[sel isEqualToString:SafeString(SharedOrUD(kAnimSelected))];
+            if(out.count&&stillSelected){
                 gAnimFrames=[out copy]; gAnimFramesKey=sel; gAnimInterval=interval;
             }
+            void (^pending)(NSArray<UIImage*>*,NSTimeInterval)=gAnimPendingDone;
+            gAnimPendingDone=nil;
+            if(pending&&!stillSelected){ AnimFramesAsync(pending); return; } // 形象已切换，解新形象
             if(done)done(out.count?[out copy]:nil,interval);
-            else [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];
+            if(pending&&pending!=done)pending(out.count?[out copy]:nil,interval);
+            if(!done&&!pending)[NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatStateChanged" object:nil];
         });
     });
+}
+// 动画完整性校验：截断文件不许过关。APNG 全 chunk 走查到 IEND 且 fcTL 数与 acTL 一致；
+// MP4 顶层 box 走查含 moov/mdat、时长可读且尾部帧可解；其余 ImageIO 数帧+解末帧。
+static BOOL AnimValidateFile(NSString *path){
+    NSData *data=[NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil];
+    if(data.length<1024)return NO;
+    const uint8_t *b=data.bytes; NSUInteger n=data.length;
+    if(n>8&&!memcmp(b,"\x89PNG\r\n\x1a\n",8)){
+        NSUInteger off=8; uint32_t declared=0, fctl=0; BOOL iend=NO, idat=NO;
+        while(off+12<=n){
+            uint32_t len=((uint32_t)b[off]<<24)|((uint32_t)b[off+1]<<16)|((uint32_t)b[off+2]<<8)|b[off+3];
+            if(off+12+(NSUInteger)len>n)return NO; // chunk 越界=截断
+            if(!memcmp(b+off+4,"acTL",4)&&len>=8)
+                declared=((uint32_t)b[off+8]<<24)|((uint32_t)b[off+9]<<16)|((uint32_t)b[off+10]<<8)|b[off+11];
+            else if(!memcmp(b+off+4,"fcTL",4))fctl++;
+            else if(!memcmp(b+off+4,"IDAT",4)||!memcmp(b+off+4,"fdAT",4))idat=YES;
+            else if(!memcmp(b+off+4,"IEND",4)){iend=YES;break;}
+            off+=12+len;
+        }
+        if(!iend||!idat||declared<2||fctl<declared)return NO;
+        // chunk 全走查到 IEND 已防截断；ImageIO 只验首帧可解，避免其 APNG 帧数口径误杀
+        CGImageSourceRef src=CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);
+        BOOL ok=src&&CGImageSourceGetCount(src)>=1;
+        if(ok){CGImageRef first=CGImageSourceCreateImageAtIndex(src,0,NULL);
+            ok=first!=NULL; if(first)CGImageRelease(first);}
+        if(src)CFRelease(src);
+        return ok;
+    }
+    if(n>12&&!memcmp(b+4,"ftyp",4)){
+        NSUInteger off=0; BOOL moov=NO,mdat=NO;
+        while(off+8<=n){
+            uint64_t box=((uint64_t)b[off]<<24)|((uint64_t)b[off+1]<<16)|((uint64_t)b[off+2]<<8)|b[off+3];
+            NSUInteger header=8;
+            if(box==1){ if(off+16>n)return NO; box=0;
+                for(int i=0;i<8;i++)box=(box<<8)|b[off+8+i]; header=16; }
+            else if(box==0)box=n-off;
+            if(box<header||off+box>n)return NO; // box 越界=截断
+            if(!memcmp(b+off+4,"moov",4))moov=YES;
+            if(!memcmp(b+off+4,"mdat",4))mdat=YES;
+            off+=(NSUInteger)box;
+        }
+        if(!moov||!mdat)return NO;
+        NSString *tmp=[path stringByAppendingPathExtension:@"mp4"];
+        BOOL copied=[NSFileManager.defaultManager copyItemAtPath:path toPath:tmp error:nil];
+        NSString *usePath=copied?tmp:path;
+        AVURLAsset *asset=[AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:usePath] options:nil];
+        double dur=CMTimeGetSeconds(asset.duration);
+        BOOL ok=dur>0.2&&isfinite(dur)&&[asset tracksWithMediaType:AVMediaTypeVideo].count>0;
+        if(ok){
+            AVAssetImageGenerator *gen=[[AVAssetImageGenerator alloc] initWithAsset:asset];
+            gen.appliesPreferredTrackTransform=YES; gen.maximumSize=CGSizeMake(160,160);
+            ok=NO;
+            for(double frac=0.9;frac>=0.09&&!ok;frac-=0.4){ // 尾部取帧失败退中段/前段，不误杀
+                CGImageRef cg=[gen copyCGImageAtTime:CMTimeMakeWithSeconds(dur*frac,600) actualTime:NULL error:nil];
+                ok=cg!=NULL; if(cg)CGImageRelease(cg);
+            }
+        }
+        if(copied)[NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
+        return ok;
+    }
+    CGImageSourceRef src=CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);
+    size_t count=src?CGImageSourceGetCount(src):0;
+    BOOL ok=count>=2;
+    if(ok){CGImageRef last=CGImageSourceCreateImageAtIndex(src,count-1,NULL);
+        ok=last!=NULL; if(last)CGImageRelease(last);}
+    if(src)CFRelease(src);
+    return ok;
+}
+// 真取消：登记当前下载/探活任务，取消直接 cancel 任务而非只作废回调
+static NSURLSessionTask *gAnimDLTask;
+static BOOL gAnimDLCancelled=NO;
+static void AnimCancelDownload(void){
+    gAnimDLCancelled=YES;
+    [gAnimDLTask cancel]; gAnimDLTask=nil;
 }
 static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double frac,long long doneBytes,long long totalBytes),void(^done)(BOOL ok,NSString *msg)){
     NSString *aid=SafeString(item[@"id"]);
     if(!aid.length||p<0||p>1){if(done)done(NO,@"动画信息不完整");return;}
+    gAnimDLCancelled=NO;
     if(AnimCached(p,aid)){
         // 文件只在默认目录、当前指定文件夹时先复制过来，否则播放找不到黑屏
         NSString *dst=AnimFilePath(p,aid);
         for(NSDictionary *it in AnimDownloadedItems())
             if([it[@"project"] integerValue]==p&&[it[@"id"] isEqual:aid]&&dst&&
-               ![dst isEqual:it[@"path"]]&&![NSFileManager.defaultManager fileExistsAtPath:dst])
-                [NSFileManager.defaultManager copyItemAtPath:it[@"path"] toPath:dst error:NULL];
-        if(!dst||![NSFileManager.defaultManager fileExistsAtPath:dst]){
-            if(done)done(NO,@"已下载文件复制到当前文件夹失败"); return;}
+               ![dst isEqual:it[@"path"]]&&![NSFileManager.defaultManager fileExistsAtPath:dst]){
+                NSError *copyErr=nil;
+                BOOL copied=[NSFileManager.defaultManager copyItemAtPath:it[@"path"] toPath:dst error:&copyErr];
+                unsigned long long srcSize=[[NSFileManager.defaultManager attributesOfItemAtPath:it[@"path"] error:NULL][NSFileSize] unsignedLongLongValue];
+                unsigned long long dstSize=[[NSFileManager.defaultManager attributesOfItemAtPath:dst error:NULL][NSFileSize] unsignedLongLongValue];
+                if(!copied||dstSize!=srcSize||!AnimValidateFile(dst)){
+                    [NSFileManager.defaultManager removeItemAtPath:dst error:NULL];
+                    if(done)done(NO,@"已下载文件复制到当前文件夹失败"); return;
+                }
+            }
+        if(!dst||![NSFileManager.defaultManager fileExistsAtPath:dst]||!AnimValidateFile(dst)){
+            if(done)done(NO,@"已下载文件损坏，请清理后重新下载"); return;}
         AnimTouch(p,aid); AnimInvalidateFrames();
         if(done){AnimRemember(item,p); done(YES,@"已下载");} return;}
     NSString *urlStr=SafeString(item[@"url"]);
@@ -459,9 +583,11 @@ static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double f
             probe=^(NSUInteger i){
                 if(i>=bases.count){if(done)done(NO,@"未在项目页找到该动画文件，站点可能已改版");return;}
                 NSString *cand=[bases[i] stringByAppendingString:file];
+                if(gAnimDLCancelled){if(done)done(NO,@"已取消");return;}
                 NSMutableURLRequest *rq=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:cand]];
                 rq.timeoutInterval=15; [rq setValue:@"bytes=0-4095" forHTTPHeaderField:@"Range"];
-                [[NSURLSession.sharedSession dataTaskWithRequest:rq completionHandler:^(NSData *d,NSURLResponse *r,NSError *e){
+                NSURLSessionDataTask *probeTask=[NSURLSession.sharedSession dataTaskWithRequest:rq completionHandler:^(NSData *d,NSURLResponse *r,NSError *e){
+                    if(gAnimDLCancelled){if(done)done(NO,@"已取消");return;}
                     NSInteger code=[r isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse*)r).statusCode:0;
                     BOOL png=d.length>8&&!memcmp(d.bytes,"\x89PNG\r\n\x1a\n",8);
                     BOOL actl=png&&[d rangeOfData:[@"acTL" dataUsingEncoding:NSASCIIStringEncoding]
@@ -470,7 +596,8 @@ static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double f
                     if((code==200||code==206)&&actl){
                         NSMutableDictionary *m=[item mutableCopy]; m[@"url"]=cand; DownloadAnim(p,m,progress,done);
                     }else probe(i+1);
-                }] resume];
+                }];
+                gAnimDLTask=probeTask; [probeTask resume];
             };
             probe(0);
         });
@@ -493,52 +620,19 @@ static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double f
             else if(!loc||size<1024)msg=@"下载内容异常";
             else if(size>45*1024*1024)msg=@"动画超过 45MB，已放弃";
             else{
-                NSFileHandle *fh=[NSFileHandle fileHandleForReadingAtPath:loc.path];
-                NSData *head=[fh readDataOfLength:65536]; [fh closeFile];
-                // APNG 帧数看 acTL chunk（IHDR 后、IDAT 前）：只读 64KB 文件头时
-                // ImageIO 对截断 APNG 只数出 1 帧，哈希仙人全被误判「不是原生动画」。
-                size_t frames=0;
-                const uint8_t *hb0=head.bytes;
-                if(head.length>8&&!memcmp(hb0,"\x89PNG\r\n\x1a\n",8)){
-                    NSUInteger off=8;
-                    while(off+12<=head.length){
-                        uint32_t len=((uint32_t)hb0[off]<<24)|((uint32_t)hb0[off+1]<<16)|((uint32_t)hb0[off+2]<<8)|hb0[off+3];
-                        if(!memcmp(hb0+off+4,"acTL",4)&&len>=8&&off+16<=head.length){
-                            frames=((uint32_t)hb0[off+8]<<24)|((uint32_t)hb0[off+9]<<16)|((uint32_t)hb0[off+10]<<8)|hb0[off+11];
-                            break;
-                        }
-                        if(!memcmp(hb0+off+4,"IDAT",4))break;
-                        off+=12+len;
-                    }
-                }
-                if(frames<2){ // GIF/WebP 等：全文件 mmap 数帧，不截断
-                    NSData *full=[NSData dataWithContentsOfFile:loc.path options:NSDataReadingMappedIfSafe error:nil];
-                    CGImageSourceRef src=full.length?CGImageSourceCreateWithData((__bridge CFDataRef)full,NULL):NULL;
-                    frames=src?CGImageSourceGetCount(src):0;
-                    if(src)CFRelease(src);
-                }
-                if(frames<2){ // 透明 HEVC MP4（鲸鱼娘动画）：临时文件无扩展名，
-                    // AVFoundation 可能认不出，先验 ftyp 魔数，再带扩展名副本读时长
-                    const uint8_t *hb=head.bytes;
-                    BOOL ftyp=head.length>12&&!memcmp(hb+4,"ftyp",4);
-                    if(ftyp){
-                        NSString *tmp=[loc.path stringByAppendingPathExtension:@"mp4"];
-                        [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
-                        [NSFileManager.defaultManager copyItemAtPath:loc.path toPath:tmp error:nil];
-                        AVURLAsset *asset=[AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:tmp] options:nil];
-                        double dur=CMTimeGetSeconds(asset.duration);
-                        [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
-                        frames=dur>0.2?(size_t)(dur*24):121; // ftyp 命中即原生 mp4，时长读不到按动画站典型帧数
-                    }
-                }
+                size_t frames=AnimValidateFile(loc.path)?2:0;
                 if(frames<2)msg=@"下载内容不是原生动画";
                 else{
                     NSString *dst=AnimFilePath(p,aid);
-                    NSString *tmpDst=dst?[dst stringByAppendingString:@".part"]:nil;
-                    [NSFileManager.defaultManager removeItemAtPath:tmpDst error:nil];
+                    NSString *tmpDst=dst?[dst stringByAppendingFormat:@".part-%@",NSUUID.UUID.UUIDString]:nil;
                     ok=tmpDst&&[NSFileManager.defaultManager moveItemAtPath:loc.path toPath:tmpDst error:nil];
-                    if(ok){[NSFileManager.defaultManager removeItemAtPath:dst error:nil];
-                        ok=[NSFileManager.defaultManager moveItemAtPath:tmpDst toPath:dst error:nil];}
+                    if(ok&&[NSFileManager.defaultManager fileExistsAtPath:dst]){
+                        NSError *repErr=nil;
+                        ok=[NSFileManager.defaultManager replaceItemAtURL:[NSURL fileURLWithPath:dst]
+                            withItemAtURL:[NSURL fileURLWithPath:tmpDst] backupItemName:nil
+                            options:0 resultingItemURL:nil error:&repErr];
+                    }else if(ok)ok=[NSFileManager.defaultManager moveItemAtPath:tmpDst toPath:dst error:nil];
+                    if(!ok&&tmpDst)[NSFileManager.defaultManager removeItemAtPath:tmpDst error:nil];
                     if(ok){AnimTouch(p,aid); AnimInvalidateDownloadedCache();
                         AnimRemember(item,p);
                         msg=[NSString stringWithFormat:@"已下载 %.1f MB",size/1048576.0];}
@@ -547,6 +641,7 @@ static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double f
             }
         }@catch(NSException *e){msg=e.reason?:@"下载异常";}
         [obs invalidate]; obs=nil;
+        if(gAnimDLTask==dtask)gAnimDLTask=nil;
         LCUC_LOG(@"anim download %@:%@ ok=%d %@",AnimProjectKey(p),aid,ok,msg?:@"-");
         if(done)dispatch_async(dispatch_get_main_queue(),^{done(ok,msg);});
         [ses finishTasksAndInvalidate];
@@ -558,6 +653,7 @@ static void DownloadAnim(NSInteger p,NSDictionary *item,void(^progress)(double f
             dispatch_async(dispatch_get_main_queue(),^{progress(prog.fractionCompleted,prog.completedUnitCount,prog.totalUnitCount);});
         }];
     }
+    gAnimDLTask=dtask;
     [dtask resume];
 }
 // 清单：哈希仙人内置（标题/海报/文件名实查自站点）；鲸鱼娘动画运行时拉站点清单解析，
@@ -817,6 +913,7 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
 - (NSInteger)collectionView:(UICollectionView*)cv numberOfItemsInSection:(NSInteger)s{return self.items.count;}
 - (UICollectionViewCell*)collectionView:(UICollectionView*)cv cellForItemAtIndexPath:(NSIndexPath*)ip{
     UICollectionViewCell *c=[cv dequeueReusableCellWithReuseIdentifier:@"anim" forIndexPath:ip];
+    if(ip.row<0||ip.row>=(NSInteger)self.items.count)return c;
     NSDictionary *item=self.items[ip.row];
     NSString *aid=item[@"id"];
     objc_setAssociatedObject(c,@"lcucAnimId",aid,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -858,6 +955,7 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
 }
 - (void)collectionView:(UICollectionView*)cv didSelectItemAtIndexPath:(NSIndexPath*)ip{
     if(self.selecting)return;
+    if(ip.row<0||ip.row>=(NSInteger)self.items.count)return;
     NSDictionary *item=self.items[ip.row];
     self.selecting=YES; [self.spinner startAnimating];
     self.dlProgress.hidden=NO; self.dlProgress.progress=0;

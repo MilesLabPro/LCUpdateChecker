@@ -21,7 +21,9 @@
     NSArray<NSDictionary *> *_codex;
     NSArray<NSDictionary *> *_anim[2];
     NSMutableDictionary<NSString *, UIImage *> *_previews;
+    NSMutableArray<NSString *> *_previewOrder; // LRU 顺序，淘汰最旧不全清
     NSMutableSet<NSString *> *_previewLoading;
+    NSMutableArray<NSDictionary *> *_previewQueue; // 超并发上限排队，完成一个补发一个
     NSSet<NSString *> *_downloadedKeys; // 已下载集合缓存，cell 不再逐个扫盘
     NSURLSessionDataTask *_catalog;
     NSURLSessionDownloadTask *_task;
@@ -45,6 +47,8 @@
     self.title = @"下载主题";
     self.view.backgroundColor = LCUCGroupedBackground();
     _previews = [NSMutableDictionary dictionary];
+    _previewOrder = [NSMutableArray array];
+    _previewQueue = [NSMutableArray array];
     _previewLoading = [NSMutableSet set];
 
     _source = [[UISegmentedControl alloc] initWithItems:@[@"Codex Pets", @"鲸鱼娘", @"哈希仙人"]];
@@ -144,13 +148,8 @@
         for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:path error:nil]) {
             // 残缺不算已下载：pet.json 存在且 spritesheet 大小合理（与 entryForFolder 轻校验一致，
             // 旧版只查 pet.json，残缺包标已下载且点选不重下、无法自愈）
-            NSString *dirPath=[path stringByAppendingPathComponent:name];
-            NSDictionary *sheet=[NSFileManager.defaultManager attributesOfItemAtPath:
-                [dirPath stringByAppendingPathComponent:@"spritesheet.webp"] error:NULL];
-            if ([NSFileManager.defaultManager fileExistsAtPath:
-                    [dirPath stringByAppendingPathComponent:@"pet.json"]] &&
-                [sheet.fileType isEqual:NSFileTypeRegular] &&
-                sheet.fileSize>=24 && sheet.fileSize<=16*1024*1024)
+            // entryForFolder 轻校验（含 RIFF 截断检查）：残缺副本不算已下载，可点下载自愈
+            if ([store entryForFolder:[dir stringByAppendingPathComponent:name]])
                 [keys addObject:[@"codex:" stringByAppendingString:name]];
         }
     }
@@ -249,7 +248,8 @@
 }
 - (void)_refreshCatalog {
     if (_task || _catalog) return;
-    [_previews removeAllObjects]; [_previewLoading removeAllObjects];
+    [_previews removeAllObjects]; [_previewOrder removeAllObjects];
+    [_previewQueue removeAllObjects]; [_previewLoading removeAllObjects];
     _codex = nil; _page = _totalPages = 0;
     [_grid reloadData]; // 先清旧 item count，否则滚动 cell/didSelect 越界崩
     [self _loadCatalog];
@@ -301,10 +301,26 @@
     if (s == 0 && ip.row == (NSInteger)[self _items].count - 6 && _page < _totalPages && !_failure) [self _loadCatalog]; // 失败后不自动重试循环，点刷新再试
     return cell;
 }
+- (void)_pumpPreviewQueue {
+    while (_previewLoading.count < 12 && _previewQueue.count) {
+        NSDictionary *next = _previewQueue.firstObject;
+        [_previewQueue removeObjectAtIndex:0];
+        if (_previews[next[@"key"]] || [_previewLoading containsObject:next[@"key"]]) continue;
+        NSInteger saved = _source.selectedSegmentIndex;
+        _source.selectedSegmentIndex = [next[@"src"] integerValue];
+        [self _loadPreview:next[@"item"] key:next[@"key"] cell:nil];
+        _source.selectedSegmentIndex = saved;
+    }
+}
 - (void)_loadPreview:(NSDictionary *)item key:(NSString *)key cell:(UICollectionViewCell *)cell {
     NSString *raw = [self _src] == 0 ? item[@"preview"] : item[@"poster"];
     NSURL *previewURL = [raw length] ? [NSURL URLWithString:raw] : nil;
-    if (!previewURL || [_previewLoading containsObject:key] || _previewLoading.count >= 12) return;
+    if (!previewURL || [_previewLoading containsObject:key] || _previews[key]) return;
+    if (_previewLoading.count >= 12) { // 超限排队不丢弃，完成一个补发一个（旧版直接 return 永不加载）
+        for (NSDictionary *q in _previewQueue) if ([q[@"key"] isEqual:key]) return;
+        [_previewQueue addObject:@{@"item":item, @"key":key, @"src":@([self _src])}];
+        return;
+    }
     [_previewLoading addObject:key];
     __weak typeof(self) weakSelf = self;
     [[NSURLSession.sharedSession dataTaskWithURL:previewURL
@@ -314,8 +330,15 @@
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf; if (!self) return;
             [self->_previewLoading removeObject:key];
+            [self _pumpPreviewQueue];
             if (!img) return;
-            if (self->_previews.count >= 36) [self->_previews removeAllObjects];
+            [self->_previewOrder removeObject:key];
+            [self->_previewOrder addObject:key];
+            while (self->_previewOrder.count > 36) { // LRU 淘汰最旧，绝不全清闪白
+                NSString *oldest = self->_previewOrder.firstObject;
+                [self->_previewOrder removeObjectAtIndex:0];
+                [self->_previews removeObjectForKey:oldest];
+            }
             self->_previews[key] = img;
             for (UICollectionViewCell *vis in self->_grid.visibleCells)
                 if ([objc_getAssociatedObject(vis, @"lcucKey") isEqual:key]) {
@@ -440,10 +463,11 @@
     if (s == 0) {
         LCUCThemeCacheStore *store = LCUCSharedThemeStore();
         NSString *folder = nil;
+        // 只认校验通过的副本：坏副本在前不遮后面根里的好副本
         for (NSString *dir in @[LCUCThemeDirectory() ?: LCUCDefaultPetsRelative(), LCUCDefaultPetsRelative(), @"pets"]) {
-            NSString *path = [store directoryPath:dir];
-            if (path.length && item[@"id"] && [NSFileManager.defaultManager fileExistsAtPath:
-                [path stringByAppendingPathComponent:item[@"id"]]]) { folder = dir; break; }
+            if (item[@"id"] && [store entryForFolder:[dir stringByAppendingPathComponent:item[@"id"]]]) {
+                folder = dir; break;
+            }
         }
         // 异根（默认 pets 而当前是指定文件夹，或反之）：先整目录复制到当前目录再启用。
         // 旧版直接写异根 folder，LCUCSelectedPermittedThemeId 判父目录不符返回 nil，
@@ -458,16 +482,26 @@
                     withIntermediateDirectories:YES attributes:nil error:NULL];
             }
             NSString *dstPath = dstRoot ? [dstRoot stringByAppendingPathComponent:item[@"id"]] : nil;
-            if (srcPath && dstPath && ![NSFileManager.defaultManager fileExistsAtPath:dstPath] &&
-                [NSFileManager.defaultManager copyItemAtPath:srcPath toPath:dstPath error:NULL])
-                folder = curDir;
-            else if (dstPath && [store entryForFolder:[curDir stringByAppendingPathComponent:item[@"id"]]])
-                folder = curDir; // 当前目录已有可用副本
+            BOOL dstValid = dstPath && [store entryForFolder:[curDir stringByAppendingPathComponent:item[@"id"]]];
+            if (dstValid) folder = curDir; // 当前目录已有可用副本
+            else if (srcPath && dstPath && ![NSFileManager.defaultManager fileExistsAtPath:dstPath]) {
+                NSError *copyErr = nil;
+                BOOL copied = [NSFileManager.defaultManager copyItemAtPath:srcPath toPath:dstPath error:&copyErr];
+                if (copied && [store entryForFolder:[curDir stringByAppendingPathComponent:item[@"id"]]])
+                    folder = curDir;
+                else { // 复制失败/校验不过不假成功：清半成品、保留原选择
+                    if (copied) [NSFileManager.defaultManager removeItemAtPath:dstPath error:NULL];
+                    [self _alert:@"启用失败" message:@"复制到当前下载文件夹失败，请检查文件夹可写后重试。"];
+                    return;
+                }
+            } else if (dstPath && [NSFileManager.defaultManager fileExistsAtPath:dstPath]) {
+                [self _alert:@"启用失败" message:@"当前文件夹已有同名残缺主题，请先移走该文件夹后重试。"];
+                return;
+            }
         }
         NSDictionary *validated = folder ? [store entryForFolder:
             [folder stringByAppendingPathComponent:item[@"id"]]] : nil;
-        LCUCThemeSnapshot *snap = validated[@"snapshot"] ?:
-            [store loadInstalledSnapshotForThemeId:item[@"id"] error:NULL];
+        LCUCThemeSnapshot *snap = validated[@"snapshot"];
         if (!snap) { [self _alert:@"主题不可用" message:@"请检查清单和素材后重试。"]; return; }
         if (validated) store.localEntry = validated;
         [UD() setObject:validated ? [folder stringByAppendingPathComponent:item[@"id"]] : @""
@@ -478,14 +512,25 @@
         [UD() setInteger:8 forKey:@"LCUC.floatStyle"];
     } else {
         NSInteger p = s - 1;
-        // 文件在默认目录时先复制到当前指定文件夹再启用
+        // 文件在默认目录时先复制到当前指定文件夹再启用，复制结果必须校验
         NSString *dst = AnimFilePath(p, item[@"id"]);
+        BOOL haveFile = dst && [NSFileManager.defaultManager fileExistsAtPath:dst];
         for (NSDictionary *it in AnimDownloadedItems()) {
             if ([it[@"project"] integerValue] == p && [it[@"id"] isEqual:item[@"id"]] &&
-                dst && ![dst isEqual:it[@"path"]] &&
-                ![NSFileManager.defaultManager fileExistsAtPath:dst])
-                [NSFileManager.defaultManager copyItemAtPath:it[@"path"] toPath:dst error:NULL];
+                dst && ![dst isEqual:it[@"path"]] && !haveFile) {
+                NSError *copyErr = nil;
+                BOOL copied = [NSFileManager.defaultManager copyItemAtPath:it[@"path"] toPath:dst error:&copyErr];
+                unsigned long long srcSize = [[NSFileManager.defaultManager attributesOfItemAtPath:it[@"path"] error:NULL][NSFileSize] unsignedLongLongValue];
+                unsigned long long dstSize = [[NSFileManager.defaultManager attributesOfItemAtPath:dst error:NULL][NSFileSize] unsignedLongLongValue];
+                if (!copied || dstSize != srcSize) {
+                    if (copied) [NSFileManager.defaultManager removeItemAtPath:dst error:NULL];
+                    [self _alert:@"启用失败" message:@"复制到当前下载文件夹失败，请检查文件夹可写后重试。"];
+                    return;
+                }
+                haveFile = YES;
+            }
         }
+        if (!haveFile) { [self _alert:@"主题不可用" message:@"已下载文件不存在，请重新下载。"]; return; }
         AnimTouch(p, item[@"id"]);
         [UD() setObject:[NSString stringWithFormat:@"%@:%@", AnimProjectKey(p), item[@"id"]]
                  forKey:@"LCUC.animSelected"];
@@ -587,14 +632,14 @@
         return;
     }
     NSString *existing=[_destination stringByAppendingPathComponent:entry[@"id"]];
-    if ([manager fileExistsAtPath:existing]) {
-        if ([store entryForFolder:[folder stringByAppendingPathComponent:entry[@"id"]]]) {
-            [self _refreshDownloadedKeys];
-            [self _enableItem:entry source:0];
-            return;
-        }
-        [manager removeItemAtPath:existing error:NULL]; // 残缺目录删掉重下，不再卡死
+    if ([manager fileExistsAtPath:existing] &&
+        [store entryForFolder:[folder stringByAppendingPathComponent:entry[@"id"]]]) {
+        [self _refreshDownloadedKeys];
+        [self _enableItem:entry source:0];
+        return;
     }
+    // 同名残缺目录绝不无确认删除（可能是用户自己的文件夹）：下载校验通过后
+    // 安装前改名避让（.lcuc-incomplete-<uuid>），安装失败改回原名。
     self.cancelled = NO;
     _selected = entry;
     _percent = 0;
@@ -613,6 +658,7 @@
 }
 - (void)_cancel {
     self.cancelled = YES;
+    AnimCancelDownload(); // 真取消动画下载/探活任务，不只是作废回调
     _dlGen++; // 旧下载完成回调作废，不启用/不弹窗/不清新下载状态
     if (_task) [_task cancel];
     if (_busy) { // 动画下载取消立即解锁页面，后台完成回调见 cancelled 不启用
@@ -672,7 +718,16 @@
     NSDictionary *entry = _selected;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSError *error = nil;
+        // 同名残缺目录改名避让（不删除）；安装失败改回原名，数据不丢
+        NSString *target = [directory stringByAppendingPathComponent:entry[@"id"] ?: @""];
+        NSString *aside = nil;
+        if ([NSFileManager.defaultManager fileExistsAtPath:target]) {
+            aside = [target stringByAppendingFormat:@".lcuc-incomplete-%@", NSUUID.UUID.UUIDString];
+            if (![NSFileManager.defaultManager moveItemAtPath:target toPath:aside error:&error]) aside = nil;
+        }
         BOOL ok = LCUCInstallThemeArchive(zip, directory, entry, ^BOOL{ return self.cancelled; }, &error);
+        if (!ok && aside.length && ![NSFileManager.defaultManager fileExistsAtPath:target])
+            [NSFileManager.defaultManager moveItemAtPath:aside toPath:target error:NULL];
         [NSFileManager.defaultManager removeItemAtURL:zip error:NULL];
         dispatch_async(dispatch_get_main_queue(), ^{
             NSDictionary *doneEntry = entry;
