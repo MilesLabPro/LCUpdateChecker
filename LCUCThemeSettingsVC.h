@@ -403,6 +403,31 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     return [self _downloadedRows].count; // 分类行常驻卡内，展开才多出条目行
 }
 
+- (void)_updateCategoryCell:(UITableViewCell *)cell count:(NSUInteger)count expanded:(BOOL)expanded {
+    UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
+    content.secondaryText = [NSString stringWithFormat:LCUC_L(@"已下载 %lu 个 · %@"),
+        (unsigned long)count, expanded ? LCUC_L(@"点按收拢") : LCUC_L(@"点按展开")];
+    cell.contentConfiguration = content;
+
+    static UIImage *chevDown, *chevRight;
+    if (!chevDown) {
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightMedium];
+        chevDown = [[UIImage systemImageNamed:@"chevron.down" withConfiguration:cfg]
+            imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        chevRight = [[UIImage systemImageNamed:@"chevron.right" withConfiguration:cfg]
+            imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    }
+    UIImage *image = expanded ? chevDown : chevRight;
+    if ([cell.accessoryView isKindOfClass:UIImageView.class]) {
+        ((UIImageView *)cell.accessoryView).image = image;
+    } else {
+        UIImageView *chevron = [[UIImageView alloc] initWithImage:image];
+        chevron.tintColor = UIColor.tertiaryLabelColor;
+        chevron.contentMode = UIViewContentModeCenter;
+        cell.accessoryView = chevron;
+    }
+}
+
 - (void)_toggleCategory:(NSInteger)kind {
     // 只插入/删除条目行，分类标题行原地不动、内容往下丝滑展开；
     // 旧版 reloadSections 整段交叉淡化，标题闪动。
@@ -413,6 +438,8 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     for (NSInteger i = 0; i < (NSInteger)rows.count; i++)
         if (!rows[i][@"entry"] && [rows[i][@"cat"] integerValue] == kind) { catRow = i; break; }
     if (catRow == NSNotFound) { [self.tableView reloadData]; return; }
+    NSIndexPath *headerPath = [NSIndexPath indexPathForRow:catRow inSection:section];
+    UITableViewCell *header = [self.tableView cellForRowAtIndexPath:headerPath];
     BOOL expanding = ![_expandedKinds containsObject:@(kind)];
     NSUInteger count = [self _entriesOfKind:kind].count;
     NSMutableArray *paths = [NSMutableArray array];
@@ -421,14 +448,16 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     if (expanding) [_expandedKinds addObject:@(kind)];
     else [_expandedKinds removeObject:@(kind)];
     _cachedRows = nil;
+    if (header) {
+        [UIView performWithoutAnimation:^{
+            [self _updateCategoryCell:header count:count expanded:expanding];
+        }];
+    }
     [self.tableView performBatchUpdates:^{
         if (expanding) [self.tableView insertRowsAtIndexPaths:paths
                                               withRowAnimation:UITableViewRowAnimationTop];
         else [self.tableView deleteRowsAtIndexPaths:paths
                                     withRowAnimation:UITableViewRowAnimationTop];
-        // 标题行只更新箭头/文案，无动画不闪
-        [self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:catRow inSection:section]]
-                              withRowAnimation:UITableViewRowAnimationNone];
     } completion:nil];
 }
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
@@ -645,7 +674,8 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
             NSArray *symbols = @[@"pawprint.fill", @"fish.fill", @"wand.and.stars", @"photo"];
             BOOL expanded = [_expandedKinds containsObject:@(cat)];
             // 分类封面=该分组第一张已下载的预览，不用丑系统图标
-            NSDictionary *first = [self _entriesOfKind:cat].firstObject;
+            NSArray *entries = [self _entriesOfKind:cat];
+            NSDictionary *first = entries.firstObject;
             UIImage *cover = nil; NSString *coverKey = nil; NSString *coverPath = nil;
             if (first[@"anim"]) {
                 coverKey = [NSString stringWithFormat:@"anim|%@:%@",
@@ -660,10 +690,8 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
             }
             // 注明「xxx / 分组」：展开后一眼分清这是分组标题、下面是内容条目
             [self _row:cell title:[NSString stringWithFormat:LCUC_L(@"%@ / 分组"), names[cat]]
-             secondary:[NSString stringWithFormat:LCUC_L(@"已下载 %lu 个 · %@"),
-                 (unsigned long)[self _entriesOfKind:cat].count,
-                 expanded ? LCUC_L(@"点按收拢") : LCUC_L(@"点按展开")]
-                 image:cover symbol:symbols[cat]];
+             secondary:nil image:cover symbol:symbols[cat]];
+            [self _updateCategoryCell:cell count:entries.count expanded:expanded];
             if (!cover && coverPath)
                 [self _loadPreviewForCell:cell key:coverKey loader:^{ return AnimPreviewImage(coverPath); }];
             else if (!cover && first[@"snapshot"] && coverKey && ![_previewCache objectForKey:coverKey]) {
@@ -695,21 +723,6 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                     });
                 }
             }
-            cell.accessoryType = UITableViewCellAccessoryNone;
-            static UIImage *chevDown, *chevRight;
-            if (!chevDown) {
-                UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightMedium];
-                // template + 动态 tint：烘焙 AlwaysOriginal 会把浅色箭头带进暗黑看不见
-                chevDown = [[UIImage systemImageNamed:@"chevron.down" withConfiguration:cfg]
-                    imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-                chevRight = [[UIImage systemImageNamed:@"chevron.right" withConfiguration:cfg]
-                    imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-            }
-            UIImageView *chev = [cell.accessoryView isKindOfClass:UIImageView.class]
-                ? (UIImageView *)cell.accessoryView : [[UIImageView alloc] init];
-            chev.tintColor = UIColor.tertiaryLabelColor;
-            chev.image = expanded ? chevDown : chevRight;
-            cell.accessoryView = chev;
         } else {
             cell.indentationLevel = 1; // 内容条目缩进，与「xxx / 分组」标题行分开
             NSDictionary *entry = row[@"entry"];
