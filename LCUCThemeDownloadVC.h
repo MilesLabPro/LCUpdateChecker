@@ -1,0 +1,695 @@
+#pragma once
+#import "LCUCThemeRuntime.h"
+#import "LCUCAnimGalleryVC.h"
+#import "LCUCDesign.h"
+
+// 下载主题（0.7.4 统一版）：Codex Pets / 鲸鱼娘 / 哈希仙人 三来源同一页、同一网格、
+// 同一徽标、同一状态栏、同一预览页。旧版 Codex 是列表、另两个是画廊 push 页，排版三套。
+@interface LCUCThemeDownloadVC : UIViewController <NSURLSessionDownloadDelegate,
+    UICollectionViewDataSource, UICollectionViewDelegateFlowLayout>
+@property (nonatomic, copy) void (^statusChanged)(NSString *, BOOL);
+@property (atomic) BOOL cancelled;
+@end
+
+@implementation LCUCThemeDownloadVC {
+    UISegmentedControl *_source;      // 0 Codex 1 鲸鱼娘 2 哈希仙人
+    UICollectionView *_grid;
+    UILabel *_statusLabel;
+    UIProgressView *_progress;
+    UIActivityIndicatorView *_spinner;
+    NSArray<NSDictionary *> *_codex;
+    NSArray<NSDictionary *> *_anim[2];
+    NSMutableDictionary<NSString *, UIImage *> *_previews;
+    NSMutableSet<NSString *> *_previewLoading;
+    NSSet<NSString *> *_downloadedKeys; // 已下载集合缓存，cell 不再逐个扫盘
+    NSURLSessionDataTask *_catalog;
+    NSURLSessionDownloadTask *_task;
+    NSDictionary *_selected;
+    NSString *_destination;
+    NSString *_failure;
+    NSInteger _percent;
+    NSInteger _page, _totalPages;
+    NSUInteger _catalogGeneration;
+    BOOL _installing, _busy;
+}
+
+- (NSInteger)_src { return _source.selectedSegmentIndex; }
+- (NSArray<NSDictionary *> *)_items {
+    NSInteger s = [self _src];
+    return s == 0 ? (_codex ?: @[]) : (_anim[s-1] ?: @[]);
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"下载主题";
+    self.view.backgroundColor = LCUCGroupedBackground();
+    _previews = [NSMutableDictionary dictionary];
+    _previewLoading = [NSMutableSet set];
+
+    _source = [[UISegmentedControl alloc] initWithItems:@[@"Codex Pets", @"鲸鱼娘", @"哈希仙人"]];
+    _source.selectedSegmentIndex = 0;
+    [_source setTitleTextAttributes:@{NSFontAttributeName:LCUCFontSegmented()}
+                           forState:UIControlStateNormal];
+    [_source setTitleTextAttributes:@{NSFontAttributeName:LCUCFontSegmented()}
+                           forState:UIControlStateSelected];
+    [_source addTarget:self action:@selector(_sourceChanged) forControlEvents:UIControlEventValueChanged];
+    UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[_source]];
+    header.axis = UILayoutConstraintAxisVertical;
+    header.spacing = 8;
+    header.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:header];
+
+    _grid = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:LCUCGridLayout()];
+    _grid.backgroundColor = LCUCGroupedBackground();
+    _grid.dataSource = self; _grid.delegate = self;
+    _grid.alwaysBounceVertical = YES;
+    [_grid registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"pet"];
+    _grid.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_grid];
+
+    _statusLabel = LCUCStatusBar();
+    [self.view addSubview:_statusLabel];
+    _progress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    _progress.translatesAutoresizingMaskIntoConstraints = NO;
+    _progress.hidden = YES;
+    [self.view addSubview:_progress];
+    _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    _spinner.translatesAutoresizingMaskIntoConstraints = NO;
+    _spinner.hidesWhenStopped = YES;
+    [self.view addSubview:_spinner];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [header.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16], // 与网格卡左缘对齐
+        [header.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
+        [header.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:8],
+        [_source.heightAnchor constraintEqualToConstant:40], // 三按钮全宽，高度收细不粗笨
+        [_grid.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [_grid.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [_grid.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:4],
+        [_grid.bottomAnchor constraintEqualToAnchor:_statusLabel.topAnchor],
+        [_statusLabel.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [_statusLabel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [_statusLabel.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
+        [_statusLabel.heightAnchor constraintEqualToConstant:LCUCStatusBarHeight],
+        [_progress.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
+        [_progress.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
+        [_progress.bottomAnchor constraintEqualToAnchor:_statusLabel.topAnchor constant:-6],
+        [_progress.heightAnchor constraintEqualToConstant:4],
+        [_spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [_spinner.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
+    ]];
+    [self _updateNavButton];
+    [self _refreshDownloadedKeys];
+    [self _loadCurrent];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self _refreshDownloadedKeys];
+    [_grid reloadData];
+    [self _refreshStatus];
+}
+
+- (void)_updateNavButton {
+    // 三来源右上角同形式文字按钮：Codex 刷新 / 鲸鱼·哈希 清理；下载中变取消
+    if (_task || _busy) {
+        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+            initWithTitle:@"取消" style:UIBarButtonItemStylePlain target:self action:@selector(_cancel)];
+    } else if ([self _src] == 0) {
+        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+            initWithTitle:@"刷新" style:UIBarButtonItemStylePlain target:self action:@selector(_refreshCatalog)];
+    } else {
+        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+            initWithTitle:@"清理" style:UIBarButtonItemStylePlain target:self action:@selector(_clearAnim)];
+    }
+}
+
+- (void)_sourceChanged {
+    [self _updateNavButton];
+    [_grid setContentOffset:CGPointMake(0, -_grid.adjustedContentInset.top) animated:NO];
+    [self _loadCurrent];
+}
+
+// 已下载口径统一：Codex 主题（指定文件夹+默认 pets）+ 鲸鱼/哈希单选动画，一次扫描全页共用
+- (void)_refreshDownloadedKeys {
+    NSMutableSet *keys = [NSMutableSet set];
+    LCUCThemeCacheStore *store = LCUCSharedThemeStore();
+    for (NSString *dir in @[LCUCThemeDirectory() ?: LCUCDefaultPetsRelative(), LCUCDefaultPetsRelative(), @"pets"]) {
+        NSString *path = [store directoryPath:dir];
+        if (!path.length) continue;
+        for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:path error:nil]) {
+            // 残缺不算已下载：pet.json 存在且 spritesheet 大小合理（与 entryForFolder 轻校验一致，
+            // 旧版只查 pet.json，残缺包标已下载且点选不重下、无法自愈）
+            NSString *dirPath=[path stringByAppendingPathComponent:name];
+            NSDictionary *sheet=[NSFileManager.defaultManager attributesOfItemAtPath:
+                [dirPath stringByAppendingPathComponent:@"spritesheet.webp"] error:NULL];
+            if ([NSFileManager.defaultManager fileExistsAtPath:
+                    [dirPath stringByAppendingPathComponent:@"pet.json"]] &&
+                [sheet.fileType isEqual:NSFileTypeRegular] &&
+                sheet.fileSize>=24 && sheet.fileSize<=16*1024*1024)
+                [keys addObject:[@"codex:" stringByAppendingString:name]];
+        }
+    }
+    for (NSDictionary *it in AnimDownloadedItems())
+        [keys addObject:[NSString stringWithFormat:@"%@:%@",
+            AnimProjectKey([it[@"project"] integerValue]), it[@"id"]]];
+    _downloadedKeys = keys;
+}
+- (BOOL)_isDownloaded:(NSDictionary *)item {
+    NSInteger s = [self _src];
+    NSString *key = s == 0 ? [@"codex:" stringByAppendingString:item[@"id"] ?: @""]
+        : [NSString stringWithFormat:@"%@:%@", AnimProjectKey(s-1), item[@"id"]];
+    return [_downloadedKeys containsObject:key];
+}
+- (BOOL)_isUsing:(NSDictionary *)item {
+    NSInteger s = [self _src];
+    if (s == 0) return [UD() integerForKey:@"LCUC.floatStyle"] == 8 &&
+        [LCUCSelectedPermittedThemeId() isEqual:item[@"id"]];
+    NSString *sel = [UD() stringForKey:@"LCUC.animSelected"];
+    return [UD() integerForKey:@"LCUC.floatStyle"] == 6 &&
+        [sel isEqual:[NSString stringWithFormat:@"%@:%@", AnimProjectKey(s-1), item[@"id"]]];
+}
+
+- (void)_refreshStatus {
+    NSArray *items = [self _items];
+    NSInteger s = [self _src];
+    if (_busy || _task) return; // 下载进度文案优先
+    if (!items.count) {
+        _statusLabel.text = _failure ?: @"正在拉取清单…";
+        return;
+    }
+    NSUInteger downloaded = 0;
+    for (NSDictionary *it in items) if ([self _isDownloaded:it]) downloaded++;
+    NSString *credit = s == 0 ? @"codex-pets.net" : (s == 1 ? @"© ZipZipPipe、上善无形、鹿鹿" : @"© 鹿鹿");
+    _statusLabel.text = [NSString stringWithFormat:@"共 %lu 个 · 已下载 %lu 个 · %@",
+        (unsigned long)items.count, (unsigned long)downloaded, credit];
+}
+- (void)_setStatus:(NSString *)status {
+    _statusLabel.text = status; // 进度不回调形象页整表刷新，只在下载/启用完成时回调
+}
+
+- (void)_loadCurrent {
+    NSInteger s = [self _src];
+    if (s == 0) { if (!_codex.count) [self _loadCatalog]; else { [_grid reloadData]; [self _refreshStatus]; } return; }
+    if (_anim[s-1].count) { [_grid reloadData]; [self _refreshStatus]; return; }
+    _failure = nil;
+    [self _refreshStatus];
+    [_spinner startAnimating];
+    __weak typeof(self) weakSelf = self;
+    AnimFetchCatalog(s-1, ^(NSArray<NSDictionary *> *items) {
+        __strong typeof(weakSelf) self = weakSelf; if (!self) return;
+        [self->_spinner stopAnimating];
+        if (items.count) self->_anim[s-1] = items;
+        else self->_failure = @"清单拉取失败，检查网络后切回重试";
+        if ([self _src] == s) { [self->_grid reloadData]; [self _refreshStatus]; }
+    });
+}
+
+// ---------- Codex 目录（分页） ----------
+- (void)_loadCatalog {
+    if (_catalog || _task) return;
+    _failure = nil;
+    NSInteger page = _page + 1;
+    NSUInteger generation = ++_catalogGeneration;
+    NSURLComponents *parts = [NSURLComponents componentsWithString:[kLCUCCodexPetsURL stringByAppendingString:@"/api/pets"]];
+    parts.queryItems = @[[NSURLQueryItem queryItemWithName:@"page" value:[@(page) stringValue]],
+        [NSURLQueryItem queryItemWithName:@"pageSize" value:@"24"], [NSURLQueryItem queryItemWithName:@"sort" value:@"new"],
+        [NSURLQueryItem queryItemWithName:@"q" value:@""]];
+    if (!parts.URL) { _failure = @"目录地址无效"; [self _refreshStatus]; return; }
+    __weak typeof(self) weakSelf = self;
+    _catalog = [NSURLSession.sharedSession dataTaskWithURL:parts.URL
+        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        BOOL ok = [response isKindOfClass:NSHTTPURLResponse.class] && [(NSHTTPURLResponse *)response statusCode] == 200;
+        NSDictionary *parsed = ok ? LCUCParseCodexPage(data) : nil;
+        NSArray *themes = parsed[@"entries"];
+        if ([parsed[@"page"] integerValue] != page) themes = nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self || generation != self->_catalogGeneration) return;
+            self->_catalog = nil;
+            [self->_spinner stopAnimating];
+            if (themes) {
+                NSMutableArray *merged = [self->_codex mutableCopy] ?: [NSMutableArray array];
+                NSSet *have = [NSSet setWithArray:[merged valueForKey:@"id"]];
+                for (NSDictionary *e in themes) if (![have containsObject:e[@"id"]]) [merged addObject:e];
+                self->_codex = merged;
+                self->_page = page;
+                self->_totalPages = [parsed[@"totalPages"] integerValue];
+            } else self->_failure = error.localizedDescription ?: @"目录不可用，点刷新重试";
+            if ([self _src] == 0) { [self->_grid reloadData]; [self _refreshStatus]; }
+        });
+    }];
+    [_spinner startAnimating];
+    [self _refreshStatus];
+    [_catalog resume];
+}
+- (void)_refreshCatalog {
+    if (_task || _catalog) return;
+    [_previews removeAllObjects]; [_previewLoading removeAllObjects];
+    _codex = nil; _page = _totalPages = 0;
+    [_grid reloadData]; // 先清旧 item count，否则滚动 cell/didSelect 越界崩
+    [self _loadCatalog];
+}
+
+// ---------- 网格 ----------
+- (NSInteger)collectionView:(UICollectionView *)cv numberOfItemsInSection:(NSInteger)s {
+    return [self _items].count;
+}
+- (CGSize)collectionView:(UICollectionView *)cv layout:(UICollectionViewLayout *)l
+    sizeForItemAtIndexPath:(NSIndexPath *)ip {
+    return LCUCGridItemSize(cv.bounds.size.width);
+}
+- (UICollectionViewCell *)collectionView:(UICollectionView *)cv cellForItemAtIndexPath:(NSIndexPath *)ip {
+    UICollectionViewCell *cell = [cv dequeueReusableCellWithReuseIdentifier:@"pet" forIndexPath:ip];
+    NSArray *items = [self _items];
+    if (ip.row < 0 || ip.row >= (NSInteger)items.count) return cell; // 数据源已刷新时防越界
+    NSDictionary *item = items[ip.row];
+    NSInteger s = [self _src];
+    NSString *key = [NSString stringWithFormat:@"%ld:%@", (long)s, item[@"id"]];
+    objc_setAssociatedObject(cell, @"lcucKey", key, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIImageView *iv; UILabel *name, *meta; UIButton *badge;
+    LCUCGridCellViews(cell, &iv, &name, &badge, &meta);
+    name.text = s == 0 ? item[@"name"] : item[@"title"];
+    if (s == 0) {
+        long long bytes = [item[@"bytes"] longLongValue];
+        NSString *size = bytes > 0 ? [NSByteCountFormatter stringFromByteCount:bytes
+            countStyle:NSByteCountFormatterCountStyleFile] : nil;
+        meta.text = size ? ([item[@"license"] length] ? [NSString stringWithFormat:@"%@ · %@", size, item[@"license"]] : size)
+                         : (item[@"license"] ?: @"");
+    } else {
+        meta.text = item[@"meta"];
+    }
+    LCUCApplyBadge(badge, [self _isUsing:item] ? LCUCBadgeUsing
+        : ([self _isDownloaded:item] ? LCUCBadgeDownloaded : LCUCBadgeDownload));
+    // 点「下载」徽标直接下载/启用不进预览；点卡片其余区域才预览
+    objc_setAssociatedObject(badge, @"lcucItem", item, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(badge, @"lcucSource", @(s), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [badge removeTarget:nil action:NULL forControlEvents:UIControlEventTouchUpInside];
+    [badge addTarget:self action:@selector(_badgeTapped:) forControlEvents:UIControlEventTouchUpInside];
+    iv.image = _previews[key];
+    if (!iv.image) {
+        iv.image = [UIImage systemImageNamed:@"pawprint.fill"
+            withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightLight]];
+        iv.tintColor = UIColor.tertiaryLabelColor;
+        [self _loadPreview:item key:key cell:cell];
+    } else iv.tintColor = nil;
+    // Codex 滚到底自动加载下一页
+    if (s == 0 && ip.row == (NSInteger)[self _items].count - 6 && _page < _totalPages && !_failure) [self _loadCatalog]; // 失败后不自动重试循环，点刷新再试
+    return cell;
+}
+- (void)_loadPreview:(NSDictionary *)item key:(NSString *)key cell:(UICollectionViewCell *)cell {
+    NSString *raw = [self _src] == 0 ? item[@"preview"] : item[@"poster"];
+    NSURL *previewURL = [raw length] ? [NSURL URLWithString:raw] : nil;
+    if (!previewURL || [_previewLoading containsObject:key] || _previewLoading.count >= 12) return;
+    [_previewLoading addObject:key];
+    __weak typeof(self) weakSelf = self;
+    [[NSURLSession.sharedSession dataTaskWithURL:previewURL
+        completionHandler:^(NSData *data, NSURLResponse *r, NSError *e) {
+        UIImage *img = (!e && data.length && data.length <= 2*1024*1024)
+            ? AnimDownscaledImage(data, 384) : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self = weakSelf; if (!self) return;
+            [self->_previewLoading removeObject:key];
+            if (!img) return;
+            if (self->_previews.count >= 36) [self->_previews removeAllObjects];
+            self->_previews[key] = img;
+            for (UICollectionViewCell *vis in self->_grid.visibleCells)
+                if ([objc_getAssociatedObject(vis, @"lcucKey") isEqual:key]) {
+                    UIImageView *iv; LCUCGridCellViews(vis, &iv, nil, nil, nil);
+                    iv.image = img; iv.tintColor = nil;
+                }
+        });
+    }] resume];
+}
+- (void)_badgeTapped:(UIButton *)badge {
+    if (_busy || _task) return;
+    NSDictionary *item = objc_getAssociatedObject(badge, @"lcucItem");
+    NSInteger s = [objc_getAssociatedObject(badge, @"lcucSource") integerValue];
+    if (![item isKindOfClass:NSDictionary.class] || ![item[@"id"] length]) return;
+    // 已下载/使用中判断按徽标所属来源算，不受当前分段影响
+    NSInteger saved = _source.selectedSegmentIndex;
+    _source.selectedSegmentIndex = s;
+    BOOL downloaded = [self _isDownloaded:item];
+    BOOL using = [self _isUsing:item];
+    _source.selectedSegmentIndex = saved;
+    if (using) return;
+    if (downloaded) [self _enableItem:item source:s];
+    else if (s == 0) [self _downloadCodex:item];
+    else [self _downloadAnim:item source:s];
+}
+- (void)collectionView:(UICollectionView *)cv didSelectItemAtIndexPath:(NSIndexPath *)ip {
+    if (_busy || _task) return;
+    NSArray *items = [self _items];
+    if (ip.row < 0 || ip.row >= (NSInteger)items.count) return;
+    [self _showPreview:items[ip.row]];
+}
+
+// ---------- 统一预览页：点开先看清，按钮下载/启用直接生效 ----------
+- (void)_showPreview:(NSDictionary *)item {
+    NSInteger s = [self _src];
+    NSString *key = [NSString stringWithFormat:@"%ld:%@", (long)s, item[@"id"]];
+    BOOL downloaded = [self _isDownloaded:item];
+    BOOL using = [self _isUsing:item];
+    UIViewController *page = [UIViewController new];
+    page.title = s == 0 ? item[@"name"] : item[@"title"];
+    page.view.backgroundColor = LCUCGroupedBackground();
+    UIView *card = [UIView new];
+    card.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    card.layer.cornerRadius = 16;
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    [page.view addSubview:card];
+    UIImageView *image = [UIImageView new];
+    image.contentMode = UIViewContentModeScaleAspectFit;
+    image.translatesAutoresizingMaskIntoConstraints = NO;
+    image.image = _previews[key] ?: [UIImage systemImageNamed:@"pawprint.fill"
+        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:40 weight:UIImageSymbolWeightLight]];
+    NSString *raw = s == 0 ? item[@"preview"] : item[@"poster"];
+    NSURL *rawURL = [raw length] ? [NSURL URLWithString:raw] : nil;
+    if (rawURL) {
+        [[NSURLSession.sharedSession dataTaskWithURL:rawURL
+            completionHandler:^(NSData *data, NSURLResponse *r, NSError *e) {
+                UIImage *img = (!e && data.length && data.length <= 4*1024*1024) ? AnimDownscaledImage(data, 720) : nil;
+                if (img) dispatch_async(dispatch_get_main_queue(), ^{ image.image = img; });
+            }] resume];
+    }
+    UILabel *name = [UILabel new];
+    name.text = page.title;
+    name.font = LCUCFontPreviewName();
+    name.textAlignment = NSTextAlignmentCenter;
+    name.numberOfLines = 2;
+    UILabel *info = [UILabel new];
+    info.font = LCUCFontRowDetail();
+    info.textColor = LCUCColorRowDetail();
+    info.textAlignment = NSTextAlignmentCenter;
+    info.numberOfLines = 1;
+    NSString *sourceName = @[@"Codex Pets", @"鲸鱼娘动画", @"哈希仙人动画"][s];
+    info.text = [NSString stringWithFormat:@"%@ · %@", sourceName,
+        using ? @"使用中" : (downloaded ? @"已下载" : @"未下载")];
+    UIButton *action = [UIButton buttonWithType:UIButtonTypeSystem];
+    [action setTitle:using ? @"使用中" : (downloaded ? @"启用" : @"下载") forState:UIControlStateNormal];
+    action.titleLabel.font = LCUCFontButton();
+    action.backgroundColor = using ? UIColor.systemGrayColor
+        : (downloaded ? UIColor.systemGreenColor : UIColor.systemBlueColor);
+    [action setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    action.layer.cornerRadius = 14;
+    action.enabled = !using;
+    action.translatesAutoresizingMaskIntoConstraints = NO;
+    __weak typeof(self) weakSelf = self;
+    [action addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) {
+        [weakSelf.navigationController popViewControllerAnimated:YES];
+        if (downloaded) [weakSelf _enableItem:item source:s];
+        else if (s == 0) [weakSelf _downloadCodex:item];
+        else [weakSelf _downloadAnim:item source:s];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[image, name, info]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.spacing = 12;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:stack];
+    [page.view addSubview:action];
+    [NSLayoutConstraint activateConstraints:@[
+        [card.leadingAnchor constraintEqualToAnchor:page.view.leadingAnchor constant:20],
+        [card.trailingAnchor constraintEqualToAnchor:page.view.trailingAnchor constant:-20],
+        [card.topAnchor constraintEqualToAnchor:page.view.safeAreaLayoutGuide.topAnchor constant:20],
+        [stack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:20],
+        [stack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-20],
+        [stack.topAnchor constraintEqualToAnchor:card.topAnchor constant:24],
+        [stack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-24],
+        [image.widthAnchor constraintEqualToConstant:180],
+        [image.heightAnchor constraintEqualToConstant:180],
+        [action.leadingAnchor constraintEqualToAnchor:page.view.leadingAnchor constant:20],
+        [action.trailingAnchor constraintEqualToAnchor:page.view.trailingAnchor constant:-20],
+        [action.topAnchor constraintEqualToAnchor:card.bottomAnchor constant:16],
+        [action.heightAnchor constraintEqualToConstant:50],
+    ]];
+    [UIView animateWithDuration:1.2 delay:0
+        options:UIViewAnimationOptionAutoreverse | UIViewAnimationOptionRepeat |
+                UIViewAnimationOptionAllowUserInteraction
+        animations:^{ image.transform = CGAffineTransformMakeTranslation(0, -8); } completion:nil];
+    [self.navigationController pushViewController:page animated:YES];
+}
+
+// ---------- 启用（已下载直接生效，不再跳页手动找） ----------
+- (void)_enableItem:(NSDictionary *)item { [self _enableItem:item source:[self _src]]; }
+- (void)_enableItem:(NSDictionary *)item source:(NSInteger)s {
+    if (s == 0) {
+        LCUCThemeCacheStore *store = LCUCSharedThemeStore();
+        NSString *folder = nil;
+        for (NSString *dir in @[LCUCThemeDirectory() ?: LCUCDefaultPetsRelative(), LCUCDefaultPetsRelative(), @"pets"]) {
+            NSString *path = [store directoryPath:dir];
+            if (path.length && item[@"id"] && [NSFileManager.defaultManager fileExistsAtPath:
+                [path stringByAppendingPathComponent:item[@"id"]]]) { folder = dir; break; }
+        }
+        // 异根（默认 pets 而当前是指定文件夹，或反之）：先整目录复制到当前目录再启用。
+        // 旧版直接写异根 folder，LCUCSelectedPermittedThemeId 判父目录不符返回 nil，
+        // 贴边主题不接管、回退哆啦A梦——点选看似成功实际无效。
+        NSString *curDir = LCUCThemeDirectory();
+        if (folder && ![folder isEqual:curDir]) {
+            NSString *srcPath = [[store directoryPath:folder] stringByAppendingPathComponent:item[@"id"]];
+            NSString *dstRoot = [store directoryPath:curDir];
+            if (!dstRoot && LCUCIsDefaultPetsDir(curDir)) {
+                dstRoot = [store.documentsDirectory stringByAppendingPathComponent:curDir];
+                [NSFileManager.defaultManager createDirectoryAtPath:dstRoot
+                    withIntermediateDirectories:YES attributes:nil error:NULL];
+            }
+            NSString *dstPath = dstRoot ? [dstRoot stringByAppendingPathComponent:item[@"id"]] : nil;
+            if (srcPath && dstPath && ![NSFileManager.defaultManager fileExistsAtPath:dstPath] &&
+                [NSFileManager.defaultManager copyItemAtPath:srcPath toPath:dstPath error:NULL])
+                folder = curDir;
+            else if (dstPath && [store entryForFolder:[curDir stringByAppendingPathComponent:item[@"id"]]])
+                folder = curDir; // 当前目录已有可用副本
+        }
+        NSDictionary *validated = folder ? [store entryForFolder:
+            [folder stringByAppendingPathComponent:item[@"id"]]] : nil;
+        LCUCThemeSnapshot *snap = validated[@"snapshot"] ?:
+            [store loadInstalledSnapshotForThemeId:item[@"id"] error:NULL];
+        if (!snap) { [self _alert:@"主题不可用" message:@"请检查清单和素材后重试。"]; return; }
+        if (validated) store.localEntry = validated;
+        [UD() setObject:validated ? [folder stringByAppendingPathComponent:item[@"id"]] : @""
+                 forKey:kLCUCThemeFolder];
+        [UD() removeObjectForKey:@"LCUC.theme.selectedFolder"];
+        [UD() setObject:snap.themeId forKey:kLCUCSelectedThemeId];
+        [UD() setObject:@"theme" forKey:kLCUCStyle8Mode];
+        [UD() setInteger:8 forKey:@"LCUC.floatStyle"];
+    } else {
+        NSInteger p = s - 1;
+        // 文件在默认目录时先复制到当前指定文件夹再启用
+        NSString *dst = AnimFilePath(p, item[@"id"]);
+        for (NSDictionary *it in AnimDownloadedItems()) {
+            if ([it[@"project"] integerValue] == p && [it[@"id"] isEqual:item[@"id"]] &&
+                dst && ![dst isEqual:it[@"path"]] &&
+                ![NSFileManager.defaultManager fileExistsAtPath:dst])
+                [NSFileManager.defaultManager copyItemAtPath:it[@"path"] toPath:dst error:NULL];
+        }
+        AnimTouch(p, item[@"id"]);
+        [UD() setObject:[NSString stringWithFormat:@"%@:%@", AnimProjectKey(p), item[@"id"]]
+                 forKey:@"LCUC.animSelected"];
+        [UD() setObject:item[@"title"] ?: @"" forKey:@"LCUC.animSelectedTitle"];
+        [UD() setInteger:6 forKey:@"LCUC.floatStyle"];
+        AnimInvalidateFrames();
+    }
+    [UD() synchronize];
+    [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
+    if (self.statusChanged) self.statusChanged(@"已启用", YES);
+    [self _refreshDownloadedKeys];
+    [_grid reloadData];
+    [self _refreshStatus];
+}
+
+// ---------- 鲸鱼/哈希下载 ----------
+- (void)_downloadAnim:(NSDictionary *)item source:(NSInteger)s {
+    if (_busy || _task || ![item[@"id"] length]) return;
+    NSInteger p = s - 1;
+    if (p < 0 || p > 1) return;
+    self.cancelled = NO;
+    _busy = YES;
+    [self _updateNavButton];
+    _progress.hidden = NO; _progress.progress = 0;
+    [self _setStatus:[NSString stringWithFormat:@"正在下载 %@ … 0%%", item[@"title"]]];
+    __weak typeof(self) weakSelf = self;
+    DownloadAnim(p, item, ^(double frac, long long dn, long long tot) {
+        __strong typeof(weakSelf) self = weakSelf; if (!self || !self->_busy) return;
+        self->_progress.hidden = NO;
+        if (tot > 0) {
+            self->_progress.progress = (float)frac;
+            [self _setStatus:[NSString stringWithFormat:@"正在下载 %@ … %.1f/%.1f MB（%d%%）",
+                item[@"title"], dn/1048576.0, tot/1048576.0, (int)(frac*100)]];
+        } else [self _setStatus:[NSString stringWithFormat:@"正在下载 %@ … %.1f MB",
+            item[@"title"], dn/1048576.0]];
+    }, ^(BOOL ok, NSString *msg) {
+        __strong typeof(weakSelf) self = weakSelf; if (!self) return;
+        self->_busy = NO;
+        self->_progress.hidden = YES;
+        [self _updateNavButton];
+        [self _refreshDownloadedKeys];
+        if (self.cancelled) { // 取消后完成回调不得启用/弹窗（旧版取消无效）
+            [self->_grid reloadData]; [self _refreshStatus];
+        } else if (ok) {
+            [self _enableItem:item source:s];
+            [self _alert:@"桌面宠物已生效" message:item[@"title"]];
+        } else {
+            [self->_grid reloadData]; [self _refreshStatus];
+            [self _alert:@"下载失败" message:msg ?: @"请检查网络后重试"];
+        }
+    });
+}
+- (void)_clearAnim {
+    NSInteger p = [self _src] - 1;
+    unsigned long long size = AnimProjectDownloadedBytes(p);
+    NSString *name = p == 1 ? @"哈希仙人" : @"鲸鱼娘";
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:
+        [NSString stringWithFormat:@"清理已下载%@？", name]
+        message:[NSString stringWithFormat:@"将删除全部已下载%@动画，共约 %.1f MB，清理后需重新下载。", name, size/1048576.0]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"全部清理" style:UIAlertActionStyleDestructive
+        handler:^(UIAlertAction *a) {
+            AnimClearProject(p); // 指定+默认+缓存根全清，不留副本
+            [UD() removeObjectForKey:[@"LCUC.animLRU." stringByAppendingString:AnimProjectKey(p)]];
+            NSString *sel = [UD() stringForKey:@"LCUC.animSelected"];
+            if ([sel hasPrefix:[AnimProjectKey(p) stringByAppendingString:@":"]]) {
+                [UD() removeObjectForKey:@"LCUC.animSelected"];
+                [UD() removeObjectForKey:@"LCUC.animSelectedTitle"];
+                if ([UD() integerForKey:@"LCUC.floatStyle"] == 6)
+                    [UD() setInteger:9 forKey:@"LCUC.floatStyle"];
+                AnimInvalidateFrames();
+            }
+            [UD() synchronize];
+            [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
+            if (self.statusChanged) self.statusChanged(@"已清理", YES);
+            [self _refreshDownloadedKeys];
+            [self->_grid reloadData];
+            [self _refreshStatus];
+        }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+// ---------- Codex 下载 ----------
+- (void)_downloadCodex:(NSDictionary *)entry {
+    if (_task || _busy || ![entry[@"id"] length]) return;
+    NSURL *entryURL = [NSURL URLWithString:entry[@"url"] ?: @""];
+    if (!entryURL) { [self _alert:@"下载失败" message:@"主题地址无效，请刷新目录后重试。"]; return; }
+    LCUCThemeCacheStore *store = LCUCSharedThemeStore();
+    NSString *folder = LCUCThemeDirectory();
+    NSFileManager *manager = NSFileManager.defaultManager;
+    if (LCUCIsDefaultPetsDir(folder) && ![store directoryPath:folder])
+        [manager createDirectoryAtPath:[store.documentsDirectory stringByAppendingPathComponent:folder]
+           withIntermediateDirectories:YES attributes:nil error:NULL];
+    _destination = [store directoryPath:folder];
+    if (!_destination || ![manager isWritableFileAtPath:_destination]) {
+        [self _alert:@"下载失败" message:@"下载文件夹不可写，请在宠物形象页的存储里重新指定。"];
+        return;
+    }
+    NSString *existing=[_destination stringByAppendingPathComponent:entry[@"id"]];
+    if ([manager fileExistsAtPath:existing]) {
+        if ([store entryForFolder:[folder stringByAppendingPathComponent:entry[@"id"]]]) {
+            [self _refreshDownloadedKeys];
+            [self _enableItem:entry source:0];
+            return;
+        }
+        [manager removeItemAtPath:existing error:NULL]; // 残缺目录删掉重下，不再卡死
+    }
+    self.cancelled = NO;
+    _selected = entry;
+    _percent = 0;
+    _failure = nil;
+    NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    config.timeoutIntervalForRequest = 45;
+    config.timeoutIntervalForResource = 1800;
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:config delegate:self
+        delegateQueue:NSOperationQueue.mainQueue];
+    _task = [session downloadTaskWithURL:entryURL];
+    [self _updateNavButton];
+    _progress.hidden = NO; _progress.progress = 0;
+    [self _setStatus:[NSString stringWithFormat:@"正在下载 %@ … 0%%", entry[@"name"]]];
+    [_task resume];
+    [session finishTasksAndInvalidate];
+}
+- (void)_cancel {
+    self.cancelled = YES;
+    if (_task) [_task cancel];
+    if (_busy) { // 动画下载取消立即解锁页面，后台完成回调见 cancelled 不启用
+        _busy = NO; _progress.hidden = YES;
+        [self _updateNavButton]; [_grid reloadData]; [self _refreshStatus];
+    }
+}
+- (void)_finishCodex:(NSString *)failure installed:(BOOL)installed {
+    _failure = failure;
+    _task = nil; _selected = nil; _installing = NO;
+    _progress.hidden = YES;
+    [self _updateNavButton];
+    [self _refreshDownloadedKeys];
+    if (installed && _selected) { /* unreachable, enable below */ }
+    [_grid reloadData];
+    [self _refreshStatus];
+    if (self.statusChanged) self.statusChanged(installed ? @"下载完成" : @"下载失败", installed);
+    if (failure && self.viewIfLoaded.window && !self.presentedViewController)
+        [self _alert:@"下载失败" message:failure];
+}
+- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task
+    didWriteData:(int64_t)delta totalBytesWritten:(int64_t)total totalBytesExpectedToWrite:(int64_t)expected {
+    if (task != _task || self.cancelled) return;
+    int64_t limit = 20 * 1024 * 1024;
+    if (total > limit || expected > limit) {
+        [task cancel];
+        [self _finishCodex:@"文件大小异常，请刷新目录后重试。" installed:NO];
+        return;
+    }
+    NSInteger percent = expected > 0 ? total * 100 / expected : 0;
+    if (expected > 0 && percent == _percent) return;
+    _percent = percent;
+    _progress.progress = percent / 100.0;
+    [self _setStatus:expected > 0
+        ? [NSString stringWithFormat:@"正在下载 %@ … %ld%%", _selected[@"name"], (long)percent]
+        : [NSString stringWithFormat:@"正在下载 %@ … %.1f MB", _selected[@"name"], total/1048576.0]];
+}
+- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task
+    didFinishDownloadingToURL:(NSURL *)location {
+    if (task != _task) return;
+    if (self.cancelled) { [self _finishCodex:nil installed:NO]; return; }
+    NSInteger code = [task.response isKindOfClass:NSHTTPURLResponse.class] ? [(NSHTTPURLResponse *)task.response statusCode] : 0;
+    if (code != 200) {
+        [self _finishCodex:[NSString stringWithFormat:@"下载服务器返回 HTTP %ld。", (long)code] installed:NO];
+        return;
+    }
+    NSURL *zip = [NSURL fileURLWithPath:[NSTemporaryDirectory()
+        stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+    NSError *moveError = nil;
+    if (![NSFileManager.defaultManager moveItemAtURL:location toURL:zip error:&moveError]) {
+        [self _finishCodex:moveError.localizedDescription installed:NO];
+        return;
+    }
+    _installing = YES;
+    [self _setStatus:@"校验并解压中…"];
+    NSString *directory = _destination;
+    NSDictionary *entry = _selected;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSError *error = nil;
+        BOOL ok = LCUCInstallThemeArchive(zip, directory, entry, ^BOOL{ return self.cancelled; }, &error);
+        [NSFileManager.defaultManager removeItemAtURL:zip error:NULL];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSDictionary *doneEntry = entry;
+            [self _finishCodex:ok || self.cancelled ? nil
+                : (error.localizedDescription ?: @"主题解压失败。") installed:ok];
+            if (ok && !self.cancelled) {
+                [self _enableItem:doneEntry source:0];
+                [self _alert:@"桌面宠物已生效" message:doneEntry[@"name"]];
+            }
+        });
+    });
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+    didCompleteWithError:(NSError *)error {
+    if (task != _task || _installing) return;
+    [self _finishCodex:self.cancelled ? nil : (error.localizedDescription ?: @"下载中断，请重试。")
+        installed:NO];
+}
+- (void)_alert:(NSString *)title message:(NSString *)message {
+    if (!self.viewIfLoaded.window || self.presentedViewController) return;
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:title message:message
+        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+@end

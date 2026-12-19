@@ -192,9 +192,9 @@ LCUpdateChecker checks the latest GitHub Release of `githubdulong/LCUpdateChecke
 
 In Settings → “Desktop Pet Style”, choose Doraemon (default) or a custom image. “Custom Image URL” accepts a transparent PNG / JPG direct link (≤5 MB), which is downloaded and cached after saving. “Whale-chan Animations” and “Hash Sage Animations” are separate entries that open their lists for selecting and caching native animations.
 
-- **Desktop pet size**: 24–120 slider (default 56)
-- **Dockside opacity**: 10%–90% slider for opacity after docking (default 35%)
-- **Dockside hide delay**: 0–60 seconds slider; 0 means never hide (default 3 s)
+- **Desktop pet size**: 24–120 slider (default 85)
+- **Dockside opacity**: 10%–90% slider for opacity after docking (default 20%)
+- **Dockside hide delay**: 0–60 seconds slider; 0 means never hide (default 10 s)
 - While dragging, the pet enlarges and tilts with speed; on release it snaps to an edge, leaving about 40% visible width while docked and peeking out every ~5 seconds. Tap or drag it out to restore full size.
 - Flashes yellow for app updates, red for local updates or self-updates.
 
