@@ -105,6 +105,9 @@ int main(int argc, char **argv) {
             LCUCThemeStateMachine *machine = [[LCUCThemeStateMachine alloc] initWithSnapshot:snapshot nowMs:0];
             CHECK([machine dockOnEnterAtMs:1].miniMode == supported);
         }
+        CHECK([@"<html>not an SVG document</html>" writeToFile:[assets stringByAppendingPathComponent:@"idle.svg"]
+            atomically:YES encoding:NSUTF8StringEncoding error:NULL]);
+        CHECK(![store entryForFolder:folder]);
         CHECK([manager removeItemAtPath:folder error:NULL]);
         for (int index = 1; index < argc; index++) CheckTheme(@(argv[index]));
         fprintf(stderr, "ThemeSVG unit tests finished: %d passed, %d failed\n", passed, failed);

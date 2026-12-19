@@ -43,14 +43,10 @@ static NSDictionary *LCUCParseCodexPage(NSData *data) {
             query.count != 1 || ![[query[0] name] isEqual:@"v"] || ![[query[0] value] length] || url.fragment) return nil;
         NSString *owner = pet[@"ownerHandle"];
         if (![owner isKindOfClass:NSString.class]) owner = @"";
-        // 列表缩略图用 poster（单帧 192×208）；previewUrl 是 8 列整条精灵带（7008×104），只作回退
-        NSString *preview = nil;
-        for (NSString *candidate in @[pet[@"posterUrl"] ?: @"", pet[@"previewUrl"] ?: @""]) {
-            if (![candidate isKindOfClass:NSString.class] || !candidate.length) continue;
-            NSURL *u = [NSURL URLWithString:candidate];
-            if ([u.scheme isEqual:@"https"] && [u.host isEqual:@"codex-pets.net"]) { preview = candidate; break; }
-        }
-        if (!preview.length) preview = @"";
+        // previewUrl 是 7008x104 动作条带图，缩略后只剩一条线（预览空白主因）；posterUrl 才是 192x208 单图
+        NSString *preview = pet[@"posterUrl"];
+        NSURL *previewURL = [preview isKindOfClass:NSString.class] ? [NSURL URLWithString:preview] : nil;
+        if (![previewURL.scheme isEqual:@"https"] || ![previewURL.host isEqual:@"codex-pets.net"]) preview = @"";
         [entries addObject:@{@"id":themeId, @"name":name, @"url":url.URL.absoluteString,
             @"preview":preview, @"license":owner.length ? [@"@" stringByAppendingString:owner] : @"Codex Pets",
             @"version":@"", @"codex":@YES}];
@@ -109,7 +105,7 @@ static LCUCThemeSnapshot *LCUCCodexSnapshot(NSDictionary *pet) {
         @"mini-alert":@[LCUCCodexRowFile(5)], @"mini-happy":@[LCUCCodexRowFile(4)],
         @"mini-peek":@[LCUCCodexRowFile(3)], @"mini-sleep":@[LCUCCodexRowFile(0)]};
     NSDictionary *root = @{@"schemaVersion":@1, @"name":pet[@"displayName"], @"version":[pet[@"spriteVersionNumber"] stringValue],
-        @"author":@"Codex Pets", @"license":@"作者及使用条款请查看 codex-pets.net 上的作品页面。",
+        @"author":@"Codex Pets", @"license":LCUC_L(@"作者及使用条款请查看 codex-pets.net 上的作品页面。"),
         @"viewBox":box, @"states":states, @"reactions":@{@"drag":@{@"file":LCUCCodexRowFile(1)}},
         @"layout":@{@"contentBox":box}, @"miniMode":@{@"supported":@YES,@"offsetRatio":@0.6,@"viewBox":box,@"states":mini}};
     LCUCThemeSnapshot *snapshot = [LCUCThemeSnapshot snapshotWithThemeId:pet[@"id"]

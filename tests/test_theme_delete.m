@@ -51,6 +51,19 @@ int main(void) {
         CHECK(LCUCDeleteThemeFolder(store, root, unsupported, protected, NULL));
         CHECK(!LCUCThemeIsDirectory(pet));
 
+        NSString *modern = [docs stringByAppendingPathComponent:LCUCDefaultPetsRelative()];
+        NSString *modernPet = [modern stringByAppendingPathComponent:@"cat"];
+        for (NSString *copyPath in @[modernPet, target]) {
+            CHECK([manager createDirectoryAtPath:copyPath withIntermediateDirectories:YES attributes:nil error:NULL]);
+            CHECK([manifest writeToFile:[copyPath stringByAppendingPathComponent:@"pet.json"] atomically:YES]);
+        }
+        NSDictionary *modernEntry = @{@"folder":[LCUCDefaultPetsRelative() stringByAppendingPathComponent:@"cat"],
+                                      @"manifest":manifest, @"codex":@YES};
+        NSArray *roots = @[root, modern];
+        CHECK(!LCUCDeleteThemeFolder(store, @"pets", modernEntry, roots, NULL));
+        CHECK(LCUCDeleteThemeFolder(store, LCUCDefaultPetsRelative(), modernEntry, roots, NULL));
+        CHECK(!LCUCThemeIsDirectory(modernPet) && LCUCThemeIsDirectory(target));
+
         NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:suite];
         [defaults setObject:@"pets/cat" forKey:kLCUCThemeFolder];
         [defaults setObject:@"cat" forKey:kLCUCSelectedThemeId];

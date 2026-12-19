@@ -119,9 +119,17 @@ static void TestHostDocuments(NSString *documents, NSArray *expected) {
         CHECK(setenv("LC_HOME_PATH", home.fileSystemRepresentation, 1) == 0, "Set mock host home");
         CHECK([LCUCDocuments() isEqual:documents], "Resolve host Documents");
         LCUCThemeCacheStore *store = [[LCUCThemeCacheStore alloc] initWithAnimCacheRootDir:nil];
-        CHECK([store.animCacheRootDir isEqual:[documents stringByAppendingPathComponent:@"LCUCAnimCache"]],
+        CHECK([store.animCacheRootDir isEqual:[documents stringByAppendingPathComponent:@"LCUpdateChecker/cache"]],
               "Use host animation cache by default");
-        CHECK([[[store scanThemeDirectory:@"pets"] valueForKey:@"folder"] isEqual:expected],
+        // 默认宠物目录已收纳到 LCUpdateChecker/pets：把夹具迁过去再扫
+        NSString *newPets = [documents stringByAppendingPathComponent:LCUCDefaultPetsRelative()];
+        [NSFileManager.defaultManager createDirectoryAtPath:newPets.stringByDeletingLastPathComponent
+            withIntermediateDirectories:YES attributes:nil error:NULL];
+        [NSFileManager.defaultManager copyItemAtPath:[documents stringByAppendingPathComponent:@"pets"]
+            toPath:newPets error:NULL];
+        NSMutableArray *newExpected = [NSMutableArray array];
+        for (NSString *f in expected) [newExpected addObject:[@"LCUpdateChecker/" stringByAppendingString:f]];
+        CHECK([[[store scanThemeDirectory:LCUCDefaultPetsRelative()] valueForKey:@"folder"] isEqual:newExpected],
               "Default store scans host pets");
         CHECK(setenv("LC_HOME_PATH", documents.fileSystemRepresentation, 1) == 0, "Change mock host home");
         CHECK([LCUCDocuments() isEqual:[documents stringByAppendingPathComponent:@"Documents"]],
@@ -446,7 +454,9 @@ static void TestDownloadCacheCleanup(NSString *sandbox) {
 static NSData *MakeThemeZip(NSString *assetPath, uint16_t method, uint32_t declaredSize) {
     NSMutableData *zip = [NSMutableData data], *central = [NSMutableData data];
     NSArray *names = @[@"pet/theme.json", assetPath, @"pet/assets/link"];
-    NSArray *contents = @[@"{\"version\":\"1\",\"id\":\"pet\"}", @"test asset", @"../../outside"];
+    NSArray *contents = @[(@"{\"schemaVersion\":1,\"version\":\"1\",\"id\":\"pet\",\"author\":\"test\","
+                          "\"viewBox\":{\"x\":0,\"y\":0,\"width\":960,\"height\":960},"
+                          "\"states\":{\"idle\":[\"idle.webp\"]}}"), @"test asset", @"../../outside"];
     for (NSUInteger index = 0; index < names.count; index++) {
         NSData *name = [names[index] dataUsingEncoding:NSUTF8StringEncoding];
         NSData *raw = [contents[index] dataUsingEncoding:NSUTF8StringEncoding];
@@ -483,7 +493,7 @@ static void TestArchiveInstall(NSString *sandbox) {
     NSString *root = [sandbox stringByAppendingPathComponent:@"installed"];
     [manager createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:NULL];
     NSString *target = [root stringByAppendingPathComponent:@"pet"];
-    NSString *name = @"pet/assets/idle.svg";
+    NSString *name = @"pet/assets/idle.webp";
     NSData *valid = MakeThemeZip(name, 8, 10);
     NSMutableDictionary *entry = [@{@"id":@"pet", @"version":@"1"} mutableCopy];
     BOOL (^install)(NSData *, BOOL (^)(void)) = ^BOOL(NSData *data, BOOL (^cancel)(void)) {
@@ -495,7 +505,7 @@ static void TestArchiveInstall(NSString *sandbox) {
         CHECK(success || error, "Installation failures include a message");
         return success;
     };
-    for (NSString *unsafe in @[@"pet/../../outside", @"pet/../outside", @"pet/assets/../idle.svg",
+    for (NSString *unsafe in @[@"pet/../../outside", @"pet/../outside", @"pet/assets/../idle.webp",
                                 @"/tmp/outside", @"other/assets/idle.svg", @"pet/assets/..\\outside"]) {
         CHECK(!install(MakeThemeZip(unsafe, 0, 10), nil), "Reject invalid archive path %s", unsafe.UTF8String);
     }

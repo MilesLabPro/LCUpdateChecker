@@ -96,7 +96,8 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 @property CGFloat floatSizePt;
 @property CGFloat dockAlpha;
 @property double dockDelayMs; // <=0 表示关闭自动靠边
-@property BOOL periodicPeekEnabled; // 默认 NO（用户拍板取消默认 5 秒轮询，留独立开关）
+@property BOOL periodicPeekEnabled; // 探头滑杆 >0 时开
+@property double periodicPeekIntervalMs; // 探头间隔毫秒（1000~30000）
 
 // 资源就绪与单片帧时长查询回调（秒 -> 毫秒）
 @property (copy) BOOL (^assetReadyLookup)(NSString *fileName);
@@ -264,7 +265,7 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 - (void)_schedulePeriodicPeekFromMs:(double)nowMs {
     if (_periodicPeekEnabled && _positionStage == LCUCThemePosDocked &&
         _taskKind == LCUCThemeTaskIdle && _sleepStage == LCUCThemeSleepAwake && !_inBackground) {
-        _periodicPeekAtMs = nowMs + 5000.0;
+        _periodicPeekAtMs = nowMs + (_periodicPeekIntervalMs >= 1000.0 ? _periodicPeekIntervalMs : 5000.0);
     } else {
         _periodicPeekAtMs = 0.0;
     }

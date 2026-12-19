@@ -2,6 +2,7 @@
 // LCUCThemeCore.h — clawd-on-desk miniMode 主题清单快照、状态机、几何与命中核心
 // 仅依赖 Foundation + CoreGraphics（macOS CLI 单测与 iOS dylib 共用同一份源码，杜绝逻辑双写漂移）
 #import <Foundation/Foundation.h>
+#import "LCUCStrings.h"
 #import <CoreGraphics/CoreGraphics.h>
 #import <CommonCrypto/CommonDigest.h>
 #include <math.h>
@@ -250,7 +251,7 @@ typedef struct {
 static BOOL LCUCThemeParseTimingMap(id raw, NSDictionary<NSString *, NSNumber *> **outMap, NSString **outErr) {
     if (!raw || raw == NSNull.null) { *outMap = @{}; return YES; }
     if (![raw isKindOfClass:NSDictionary.class]) {
-        if (outErr) *outErr = @"timings 子表结构无效";
+        if (outErr) *outErr = LCUC_L(@"timings 子表结构无效");
         return NO;
     }
     NSMutableDictionary *m = [NSMutableDictionary dictionary];
@@ -259,7 +260,7 @@ static BOOL LCUCThemeParseTimingMap(id raw, NSDictionary<NSString *, NSNumber *>
         if (![k isKindOfClass:NSString.class]) continue;
         double v = 0;
         if (!LCUCThemeParseFiniteNumber(dict[k], &v) || v < 0.0) {
-            if (outErr) *outErr = [NSString stringWithFormat:@"负延时或非法时序：%@", k];
+            if (outErr) *outErr = [NSString stringWithFormat:LCUC_L(@"负延时或非法时序：%@"), k];
             return NO;
         }
         m[k] = @(v); // 显式 0 原样写入 @(0.0)，与 nil（未填写）严格区分
@@ -272,14 +273,14 @@ static BOOL LCUCThemeParsePeekSpec(id raw, LCUCThemePeekSpec *outSpec, NSString 
     LCUCThemePeekSpec s = {0};
     if (!raw || raw == NSNull.null) { *outSpec = s; return YES; }
     if (![raw isKindOfClass:NSDictionary.class]) {
-        if (outErr) *outErr = @"peek 结构无效";
+        if (outErr) *outErr = LCUC_L(@"peek 结构无效");
         return NO;
     }
     NSDictionary *d = (NSDictionary *)raw;
     if (d[@"offsetRatio"] && d[@"offsetRatio"] != NSNull.null) {
         double r = 0;
         if (!LCUCThemeParseFiniteNumber(d[@"offsetRatio"], &r) || r < 0.0 || r > 0.95) {
-            if (outErr) *outErr = @"peek.offsetRatio 越界或无效";
+            if (outErr) *outErr = LCUC_L(@"peek.offsetRatio 越界或无效");
             return NO;
         }
         s.hasOffsetRatio = YES; s.offsetRatio = r;
@@ -287,7 +288,7 @@ static BOOL LCUCThemeParsePeekSpec(id raw, LCUCThemePeekSpec *outSpec, NSString 
     if (d[@"delayMs"] && d[@"delayMs"] != NSNull.null) {
         double ms = 0;
         if (!LCUCThemeParseFiniteNumber(d[@"delayMs"], &ms) || ms < 0.0) {
-            if (outErr) *outErr = @"peek.delayMs 为负或无效";
+            if (outErr) *outErr = LCUC_L(@"peek.delayMs 为负或无效");
             return NO;
         }
         s.hasDelayMs = YES; s.delayMs = ms;
@@ -295,7 +296,7 @@ static BOOL LCUCThemeParsePeekSpec(id raw, LCUCThemePeekSpec *outSpec, NSString 
     if (d[@"durationMs"] && d[@"durationMs"] != NSNull.null) {
         double ms = 0;
         if (!LCUCThemeParseFiniteNumber(d[@"durationMs"], &ms) || ms < 0.0) {
-            if (outErr) *outErr = @"peek.durationMs 为负或无效";
+            if (outErr) *outErr = LCUC_L(@"peek.durationMs 为负或无效");
             return NO;
         }
         s.hasDurationMs = YES; s.durationMs = ms;
@@ -309,7 +310,7 @@ static BOOL LCUCThemeParseStateFilesMap(id raw,
                                         NSDictionary<NSString *, NSArray<NSString *> *> **outMap,
                                         NSString **outErr) {
     if (![raw isKindOfClass:NSDictionary.class]) {
-        if (outErr) *outErr = @"states 必须是字典";
+        if (outErr) *outErr = LCUC_L(@"states 必须是字典");
         return NO;
     }
     NSDictionary *d = (NSDictionary *)raw;
@@ -318,13 +319,13 @@ static BOOL LCUCThemeParseStateFilesMap(id raw,
         if (![key isKindOfClass:NSString.class]) continue;
         id arrObj = d[key];
         if (![arrObj isKindOfClass:NSArray.class]) {
-            if (outErr) *outErr = [NSString stringWithFormat:@"状态 %@ 文件列表不是数组", key];
+            if (outErr) *outErr = [NSString stringWithFormat:LCUC_L(@"状态 %@ 文件列表不是数组"), key];
             return NO;
         }
         NSMutableArray *clean = [NSMutableArray array];
         for (id item in (NSArray *)arrObj) {
             if (![item isKindOfClass:NSString.class] || !LCUCThemeIsSafeAssetFileName(item, expectedExt)) {
-                if (outErr) *outErr = [NSString stringWithFormat:@"状态 %@ 含非法或格式不符文件名：%@", key, item];
+                if (outErr) *outErr = [NSString stringWithFormat:LCUC_L(@"状态 %@ 含非法或格式不符文件名：%@"), key, item];
                 return NO;
             }
             [clean addObject:item];

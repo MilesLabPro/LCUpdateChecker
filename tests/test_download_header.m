@@ -8,44 +8,40 @@
 - (void)_refreshDownloadedKeys {}
 @end
 
-@interface HeaderTestApp : UIResponder <UIApplicationDelegate>
-@property (nonatomic, strong) UIWindow *window;
-@end
-
-@implementation HeaderTestApp
-- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
-    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    UIViewController *host = [UIViewController new];
-    self.window.rootViewController = host;
-    [self.window makeKeyAndVisible];
-    HeaderTestPage *page = [HeaderTestPage new];
-    [host addChildViewController:page];
-    [host.view addSubview:page.view];
-    [page didMoveToParentViewController:host];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        NSString *directory = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        NSString *directory = argc > 1 ? @(argv[1]) : NSTemporaryDirectory();
+        UIViewController *host = [UIViewController new];
+        host.view = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 390, 680)];
+        HeaderTestPage *page = [HeaderTestPage new];
+        [host addChildViewController:page];
+        [host.view addSubview:page.view];
+        [page didMoveToParentViewController:host];
         NSMutableString *report = [NSMutableString string];
-        UISegmentedControl *tabs = [page valueForKey:@"sources"];
+        UISegmentedControl *tabs = [page valueForKey:@"source"];
         UISearchBar *search = [page valueForKey:@"search"];
-        UIView *content = [(UITableViewController *)page tableView].tableHeaderView;
+        UIView *content = [page valueForKey:@"grid"];
         for (NSNumber *width in @[@390, @320, @369, @600]) {
             page.view.frame = CGRectMake(0, 0, width.doubleValue, 680);
             [page.view layoutIfNeeded];
-            for (NSNumber *index in @[@0, @1, @0, @1]) {
+            for (NSNumber *index in @[@0, @1, @2, @0]) {
                 tabs.selectedSegmentIndex = index.integerValue;
-                [tabs sendActionsForControlEvents:UIControlEventValueChanged];
+                [page _sourceChanged];
+                [page.view setNeedsUpdateConstraints];
+                [page.view updateConstraintsIfNeeded];
+                [page.view setNeedsLayout];
                 [page.view layoutIfNeeded];
                 CGRect tabRect = [tabs convertRect:tabs.bounds toView:page.view];
                 CGRect searchRect = [search convertRect:search.bounds toView:page.view];
                 CGRect contentRect = [content convertRect:content.bounds toView:page.view];
-                BOOL codex = index.integerValue == 1;
+                BOOL codex = index.integerValue == 0;
                 BOOL valid = tabs && search && content && CGRectGetMinX(tabRect) >= 15.9 &&
                     CGRectGetMaxX(tabRect) <= width.doubleValue - 15.9 && tabRect.size.width > 200 &&
                     tabRect.size.height >= 30 && tabRect.size.height <= 44 && search.hidden != codex &&
-                    CGRectGetMaxY(contentRect) >= CGRectGetMaxY(codex ? searchRect : tabRect) &&
+                    fabs(CGRectGetMinY(contentRect) - CGRectGetMaxY(codex ? searchRect : tabRect) - 4) <= 1 &&
                     (!codex || (searchRect.size.height >= 44 && CGRectGetMinY(searchRect) >= CGRectGetMaxY(tabRect) &&
                                 CGRectGetMinX(searchRect) >= 0 && CGRectGetMaxX(searchRect) <= width.doubleValue)) &&
-                    contentRect.size.height == (codex ? 100 : 48);
+                    tabs.numberOfSegments == 3;
                 [report appendFormat:@"%@ %@ %@ %@ %@\n", valid ? @"PASS" : @"FAIL", width, index,
                     NSStringFromCGRect(tabRect), NSStringFromCGRect(searchRect)];
                 if (width.integerValue == 369) {
@@ -57,14 +53,14 @@
                 }
             }
         }
-        [report writeToFile:[directory stringByAppendingPathComponent:@"results"] atomically:YES encoding:NSUTF8StringEncoding error:NULL];
-    });
-    return YES;
-}
-@end
-
-int main(int argc, char **argv) {
-    @autoreleasepool {
-        return UIApplicationMain(argc, argv, nil, NSStringFromClass(HeaderTestApp.class));
+        search.text = @"  cat & dog  ";
+        [page searchBarSearchButtonClicked:search];
+        BOOL filtered = [[page valueForKey:@"query"] isEqual:@"cat & dog"] && [[page valueForKey:@"page"] integerValue] == 0;
+        [report appendFormat:@"%@ search\n", filtered ? @"PASS" : @"FAIL"];
+        search.text = @"";
+        [page searchBar:search textDidChange:@""];
+        [report appendFormat:@"%@ clear\n", [[page valueForKey:@"query"] isEqual:@""] ? @"PASS" : @"FAIL"];
+        fprintf(stderr, "%s", report.UTF8String);
+        return [report containsString:@"FAIL"];
     }
 }

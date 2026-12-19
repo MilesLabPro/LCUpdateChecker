@@ -562,10 +562,10 @@ static void TestCodexMetadata(void) {
     NSDictionary *page = parse(@[listed]);
     CHECK([page[@"entries"] count] == 1 && [page[@"totalPages"] isEqual:@3], "Codex page includes pagination");
     NSDictionary *entry = [page[@"entries"] firstObject];
-    CHECK([entry[@"preview"] isEqual:@"https://codex-pets.net/assets/poster.webp"],
-          "Codex list preview prefers the single-frame poster over the sprite strip");
     CHECK([entry[@"url"] isEqual:@"https://codex-pets.net/api/pets/test-pet/download?v=1234"] &&
           [entry[@"license"] isEqual:@"@artist"] && [entry[@"codex"] boolValue], "Normalize owner and download origin");
+    CHECK([entry[@"preview"] isEqual:@"https://codex-pets.net/assets/poster.webp"],
+          "Preview uses poster, not the 7008x104 strip previewUrl");
     CHECK([parse(@[])[@"entries"] count] == 0, "Empty search is a valid result");
     CHECK(!parse(@[listed, listed]) && !LCUCParseCodexPage(encode(@[])), "Reject duplicate IDs and invalid root");
     for (NSString *url in @[@"https://evil.test/a.zip",@"//evil.test/a.zip",@"/api/pets/other/download?v=1",
@@ -575,6 +575,9 @@ static void TestCodexMetadata(void) {
     }
     LCUCThemeSnapshot *snapshot = LCUCCodexSnapshot(LCUCParseCodexManifest(encode(pet), @"test-pet"));
     CHECK(snapshot && [snapshot primaryFileForState:@"working" mini:NO] && [snapshot primaryFileForState:@"mini-idle" mini:YES], "Codex snapshot supports expanded and docked states");
+    CHECK(CGSizeEqualToSize(snapshot.viewBox.size, CGSizeMake(192, 208)) &&
+          CGRectEqualToRect(snapshot.viewBox, snapshot.miniViewBox),
+          "Both modes use native Codex sprite coordinates before layout normalization");
     LCUCThemeStateMachine *machine = [[LCUCThemeStateMachine alloc] initWithSnapshot:snapshot nowMs:0];
     CHECK([[machine currentDecisionAtMs:0].actualFile isEqual:LCUCCodexRowFile(0)], "Idle uses row zero");
     machine.floatSizePt = 100;

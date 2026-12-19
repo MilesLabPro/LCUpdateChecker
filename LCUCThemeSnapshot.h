@@ -11,17 +11,17 @@
                            jsonData:(NSData *)data
                               error:(NSString **)outError {
     if (!LCUCThemeIsPermitted(themeId)) {
-        if (outError) *outError = @"主题 ID 不安全";
+        if (outError) *outError = LCUC_L(@"主题 ID 不安全");
         return nil;
     }
     if (!data.length) {
-        if (outError) *outError = @"主题清单为空";
+        if (outError) *outError = LCUC_L(@"主题清单为空");
         return nil;
     }
     NSError *jsonErr = nil;
     id rootObj = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonErr];
     if (![rootObj isKindOfClass:NSDictionary.class]) {
-        if (outError) *outError = jsonErr.localizedDescription ?: @"主题清单 JSON 解析失败";
+        if (outError) *outError = jsonErr.localizedDescription ?: LCUC_L(@"主题清单 JSON 解析失败");
         return nil;
     }
     return [self _snapshotWithThemeId:themeId manifest:rootObj error:outError];
@@ -50,14 +50,14 @@
 + (instancetype)_snapshotWithThemeId:(NSString *)themeId manifest:(NSDictionary *)root error:(NSString **)outError {
     double schemaVer = 0;
     if (!LCUCThemeParseFiniteNumber(root[@"schemaVersion"], &schemaVer) || (NSInteger)schemaVer != 1 || schemaVer != 1.0) {
-        if (outError) *outError = @"未知 schemaVersion，仅支持 1";
+        if (outError) *outError = LCUC_L(@"未知 schemaVersion，仅支持 1");
         return nil;
     }
     NSString *ver = [root[@"version"] isKindOfClass:NSString.class] ? root[@"version"] : nil;
     NSString *author = [root[@"author"] isKindOfClass:NSString.class] ? root[@"author"] : nil;
     NSString *license = [root[@"license"] isKindOfClass:NSString.class] ? root[@"license"] : nil;
     if (!ver.length || !author.length) {
-        if (outError) *outError = @"缺少 version / author";
+        if (outError) *outError = LCUC_L(@"缺少 version / author");
         return nil;
     }
     NSString *dispName = themeId;
@@ -70,21 +70,19 @@
 
     CGRect rootVB = CGRectZero;
     if (!LCUCThemeParseBox(root[@"viewBox"], &rootVB)) {
-        if (outError) *outError = @"根 viewBox 缺失或尺寸无效";
+        if (outError) *outError = LCUC_L(@"根 viewBox 缺失或尺寸无效");
         return nil;
     }
     NSDictionary *miniDict = [root[@"miniMode"] isKindOfClass:NSDictionary.class] ? root[@"miniMode"] : nil;
     BOOL miniSupported = miniDict[@"supported"] != (__bridge id)kCFBooleanFalse;
     if (!miniSupported) miniDict = nil;
     double miniOff = 0.5;
-    if (miniDict[@"offsetRatio"] && (!LCUCThemeParseFiniteNumber(miniDict[@"offsetRatio"], &miniOff) || miniOff < 0.0 || miniOff >= 0.95)) {
-        if (outError) *outError = @"miniMode.offsetRatio 越界或无效";
-        return nil;
-    }
+    if (miniDict[@"offsetRatio"] && (!LCUCThemeParseFiniteNumber(miniDict[@"offsetRatio"], &miniOff) || miniOff < 0.0 || miniOff >= 0.95))
+        miniOff = 0.5;
     CGRect miniVB = rootVB;
     if (miniDict[@"viewBox"] && miniDict[@"viewBox"] != NSNull.null) {
         if (!LCUCThemeParseBox(miniDict[@"viewBox"], &miniVB)) {
-            if (outError) *outError = @"miniMode.viewBox 尺寸无效";
+            if (outError) *outError = LCUC_L(@"miniMode.viewBox 尺寸无效");
             return nil;
         }
     }
@@ -94,7 +92,7 @@
     if (!LCUCThemeParseStateFilesMap(root[@"states"], ext, &statesMap, outError)) return nil;
     if (!LCUCThemeParseStateFilesMap(miniDict[@"states"] ?: @{}, ext, &miniStatesMap, outError)) return nil;
     if (![statesMap[@"idle"] count]) {
-        if (outError) *outError = @"缺少核心待机状态 idle";
+        if (outError) *outError = LCUC_L(@"主题缺少 idle 状态");
         return nil;
     }
     if (miniSupported && !miniStatesMap[@"mini-idle"]) {
@@ -111,14 +109,14 @@
             if (![entry isKindOfClass:NSDictionary.class]) continue;
             id file = entry[@"file"];
             if (file && file != NSNull.null && !LCUCThemeIsSafeAssetFileName(file, ext)) {
-                if (outError) *outError = [NSString stringWithFormat:@"reactions.%@.file 文件名非法", name];
+                if (outError) *outError = [NSString stringWithFormat:LCUC_L(@"reactions.%@.file 文件名非法"), name];
                 return nil;
             }
             if (entry[@"files"]) reactionLists[name] = entry[@"files"];
             else if (file && file != NSNull.null) reactionLists[name] = @[file];
             double duration = 0;
             if (entry[@"duration"] && (!LCUCThemeParseFiniteNumber(entry[@"duration"], &duration) || duration < 0)) {
-                if (outError) *outError = [NSString stringWithFormat:@"reactions.%@.duration 非法", name];
+                if (outError) *outError = [NSString stringWithFormat:LCUC_L(@"reactions.%@.duration 非法"), name];
                 return nil;
             }
             if (duration > 0) durations[name] = @(duration);
@@ -155,11 +153,11 @@
             NSString *f = e[@"file"];
             double dur = 0;
             if (!LCUCThemeIsSafeAssetFileName(f, ext)) {
-                if (outError) *outError = @"idleAnimations 含非法文件名";
+                if (outError) *outError = LCUC_L(@"idleAnimations 含非法文件名");
                 return nil;
             }
             if (e[@"duration"] && (!LCUCThemeParseFiniteNumber(e[@"duration"], &dur) || dur < 0)) {
-                if (outError) *outError = @"idleAnimations.duration 非法";
+                if (outError) *outError = LCUC_L(@"idleAnimations.duration 非法");
                 return nil;
             }
             [idleAnims addObject:@{@"file": f, @"duration": @(dur)}];
@@ -170,18 +168,18 @@
     NSMutableDictionary *fvb = [NSMutableDictionary dictionary];
     if (root[@"fileViewBoxes"] && root[@"fileViewBoxes"] != NSNull.null) {
         if (![root[@"fileViewBoxes"] isKindOfClass:NSDictionary.class]) {
-            if (outError) *outError = @"fileViewBoxes 结构无效";
+            if (outError) *outError = LCUC_L(@"fileViewBoxes 结构无效");
             return nil;
         }
         NSDictionary *rawFVB = root[@"fileViewBoxes"];
         for (id k in rawFVB) {
             if (![k isKindOfClass:NSString.class] || !LCUCThemeIsSafeAssetFileName(k, ext)) {
-                if (outError) *outError = @"fileViewBoxes 含非法文件名";
+                if (outError) *outError = LCUC_L(@"fileViewBoxes 含非法文件名");
                 return nil;
             }
             CGRect r = CGRectZero;
             if (!LCUCThemeParseBox(rawFVB[k], &r)) {
-                if (outError) *outError = [NSString stringWithFormat:@"fileViewBoxes[%@] 尺寸无效", k];
+                if (outError) *outError = [NSString stringWithFormat:LCUC_L(@"fileViewBoxes[%@] 尺寸无效"), k];
                 return nil;
             }
             fvb[k] = [NSValue valueWithBytes:&r objCType:@encode(CGRect)];
@@ -191,7 +189,7 @@
     NSMutableDictionary *hb = [NSMutableDictionary dictionary];
     if (root[@"hitBoxes"] && root[@"hitBoxes"] != NSNull.null) {
         if (![root[@"hitBoxes"] isKindOfClass:NSDictionary.class]) {
-            if (outError) *outError = @"hitBoxes 结构无效";
+            if (outError) *outError = LCUC_L(@"hitBoxes 结构无效");
             return nil;
         }
         NSDictionary *rawHB = root[@"hitBoxes"];
@@ -199,7 +197,7 @@
             if (![k isKindOfClass:NSString.class]) continue;
             CGRect r = CGRectZero;
             if (!LCUCThemeParseBox(rawHB[k], &r)) {
-                if (outError) *outError = [NSString stringWithFormat:@"hitBoxes[%@] 尺寸无效", k];
+                if (outError) *outError = [NSString stringWithFormat:LCUC_L(@"hitBoxes[%@] 尺寸无效"), k];
                 return nil;
             }
             hb[k] = [NSValue valueWithBytes:&r objCType:@encode(CGRect)];
@@ -209,18 +207,18 @@
     NSMutableDictionary *fhb = [NSMutableDictionary dictionary];
     if (root[@"fileHitBoxes"] && root[@"fileHitBoxes"] != NSNull.null) {
         if (![root[@"fileHitBoxes"] isKindOfClass:NSDictionary.class]) {
-            if (outError) *outError = @"fileHitBoxes 结构无效";
+            if (outError) *outError = LCUC_L(@"fileHitBoxes 结构无效");
             return nil;
         }
         NSDictionary *rawFHB = root[@"fileHitBoxes"];
         for (id k in rawFHB) {
             if (![k isKindOfClass:NSString.class] || !LCUCThemeIsSafeAssetFileName(k, ext)) {
-                if (outError) *outError = @"fileHitBoxes 含非法文件名";
+                if (outError) *outError = LCUC_L(@"fileHitBoxes 含非法文件名");
                 return nil;
             }
             CGRect r = CGRectZero;
             if (!LCUCThemeParseBox(rawFHB[k], &r)) {
-                if (outError) *outError = [NSString stringWithFormat:@"fileHitBoxes[%@] 尺寸无效", k];
+                if (outError) *outError = [NSString stringWithFormat:LCUC_L(@"fileHitBoxes[%@] 尺寸无效"), k];
                 return nil;
             }
             fhb[k] = [NSValue valueWithBytes:&r objCType:@encode(CGRect)];
@@ -241,7 +239,7 @@
     NSMutableDictionary *mirrors = [NSMutableDictionary dictionary];
     if (root[@"mirroredFiles"] && root[@"mirroredFiles"] != NSNull.null) {
         if (![root[@"mirroredFiles"] isKindOfClass:NSDictionary.class]) {
-            if (outError) *outError = @"mirroredFiles 结构无效";
+            if (outError) *outError = LCUC_L(@"mirroredFiles 结构无效");
             return nil;
         }
         NSDictionary *rawM = root[@"mirroredFiles"];
@@ -249,7 +247,7 @@
             id v = rawM[k];
             if (![k isKindOfClass:NSString.class] || ![v isKindOfClass:NSString.class] ||
                 !LCUCThemeIsSafeAssetFileName(k, ext) || !LCUCThemeIsSafeAssetFileName(v, ext)) {
-                if (outError) *outError = @"mirroredFiles 含非法文件名";
+                if (outError) *outError = LCUC_L(@"mirroredFiles 含非法文件名");
                 return nil;
             }
             mirrors[k] = v;
@@ -260,7 +258,7 @@
     LCUCThemeLayoutSpec lay = {.centerXRatio = 0.5};
     if (root[@"layout"] && root[@"layout"] != NSNull.null) {
         if (![root[@"layout"] isKindOfClass:NSDictionary.class]) {
-            if (outError) *outError = @"layout 结构无效";
+            if (outError) *outError = LCUC_L(@"layout 结构无效");
             return nil;
         }
         NSDictionary *ld = root[@"layout"];
@@ -272,21 +270,21 @@
         }
         if (ld[@"contentBox"] && ld[@"contentBox"] != NSNull.null) {
             if (!LCUCThemeParseBox(ld[@"contentBox"], &lay.contentBox)) {
-                if (outError) *outError = @"layout.contentBox 尺寸无效";
+                if (outError) *outError = LCUC_L(@"layout.contentBox 尺寸无效");
                 return nil;
             }
             lay.hasContentBox = YES;
         }
         if (ld[@"centerX"] && ld[@"centerX"] != NSNull.null) {
             if (!LCUCThemeParseFiniteNumber(ld[@"centerX"], &lay.centerX)) {
-                if (outError) *outError = @"layout.centerX 无效";
+                if (outError) *outError = LCUC_L(@"layout.centerX 无效");
                 return nil;
             }
             lay.hasCenterX = YES;
         }
         if (ld[@"baselineY"] && ld[@"baselineY"] != NSNull.null) {
             if (!LCUCThemeParseFiniteNumber(ld[@"baselineY"], &lay.baselineY)) {
-                if (outError) *outError = @"layout.baselineY 无效";
+                if (outError) *outError = LCUC_L(@"layout.baselineY 无效");
                 return nil;
             }
             lay.hasBaselineY = YES;
@@ -294,7 +292,7 @@
         if (ld[@"visibleHeightRatio"] && ld[@"visibleHeightRatio"] != NSNull.null) {
             if (!LCUCThemeParseFiniteNumber(ld[@"visibleHeightRatio"], &lay.visibleHeightRatio) ||
                 lay.visibleHeightRatio <= 0.0 || lay.visibleHeightRatio > 2.0) {
-                if (outError) *outError = @"layout.visibleHeightRatio 越界";
+                if (outError) *outError = LCUC_L(@"layout.visibleHeightRatio 越界");
                 return nil;
             }
             lay.hasVisibleHeightRatio = YES;
@@ -302,7 +300,7 @@
         if (ld[@"baselineBottomRatio"] && ld[@"baselineBottomRatio"] != NSNull.null) {
             if (!LCUCThemeParseFiniteNumber(ld[@"baselineBottomRatio"], &lay.baselineBottomRatio) ||
                 lay.baselineBottomRatio < 0.0 || lay.baselineBottomRatio >= 1.0) {
-                if (outError) *outError = @"layout.baselineBottomRatio 越界";
+                if (outError) *outError = LCUC_L(@"layout.baselineBottomRatio 越界");
                 return nil;
             }
             lay.hasBaselineBottomRatio = YES;
@@ -334,7 +332,7 @@
     #define LCUC_READ_OPT_MS(dict, key, dst) do { \
         if (dict[key] && dict[key] != NSNull.null) { \
             if (!LCUCThemeParseFiniteNumber(dict[key], &(dst)) || (dst) < 0.0) { \
-                if (outError) *outError = @"timings." key @" 为负或无效"; \
+                if (outError) *outError = [NSString stringWithFormat:@"timings.%@%@", key, LCUC_L(@" 为负或无效")]; \
                 return nil; \
             } \
         } \
@@ -351,7 +349,7 @@
     NSString *dndFile = nil;
     if (timings[@"dndSleepTransitionSvg"] && timings[@"dndSleepTransitionSvg"] != NSNull.null) {
         if (!LCUCThemeIsSafeAssetFileName(timings[@"dndSleepTransitionSvg"], ext)) {
-            if (outError) *outError = @"dndSleepTransitionSvg 文件名非法";
+            if (outError) *outError = LCUC_L(@"dndSleepTransitionSvg 文件名非法");
             return nil;
         }
         dndFile = timings[@"dndSleepTransitionSvg"];

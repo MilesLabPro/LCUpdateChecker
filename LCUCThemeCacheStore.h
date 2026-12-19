@@ -93,12 +93,14 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
 
 - (instancetype)initWithAnimCacheRootDir:(NSString *)rootDir {
     if ((self = [super init])) {
+        NSString *defaultDocs = nil;
         if (!rootDir.length) {
-            NSString *docs = LCUCDocuments();
-            rootDir = [docs stringByAppendingPathComponent:@"LCUCAnimCache"];
+            defaultDocs = LCUCDocuments();
+            rootDir = LCUCAnimCacheRoot(defaultDocs);
         }
         _animCacheRootDir = [rootDir copy];
-        _documentsDirectory = rootDir.stringByDeletingLastPathComponent;
+        // 默认根在 Documents/LCUpdateChecker/cache，相对目录（LCUpdateChecker/pets）仍以 Documents 为基准
+        _documentsDirectory = defaultDocs ?: rootDir.stringByDeletingLastPathComponent;
         _inflightCallbacks = [NSMutableDictionary dictionary];
         _ioQueue = dispatch_queue_create("LCUC.theme.io", DISPATCH_QUEUE_SERIAL);
         NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
@@ -143,10 +145,19 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
     if (petData) {
         NSDictionary *pet = LCUCParseCodexManifest(petData, name);
         if (!pet) return nil;
-        NSData *data = LCUCReadThemeFile([path stringByAppendingPathComponent:@"spritesheet.webp"], 16 * 1024 * 1024);
-        CGImageRef sheet = LCUCCopyCodexSheet(data, [pet[@"spriteVersionNumber"] unsignedIntegerValue]);
-        if (!sheet) return nil;
-        CGImageRelease(sheet);
+        // 轻校验：只查文件存在与大小，扫描时不整图解码（设置页慢主因）；启用/播放时再解码
+        NSString *sheetPath = [path stringByAppendingPathComponent:@"spritesheet.webp"];
+        NSDictionary *sheetAttrs = [NSFileManager.defaultManager
+            attributesOfItemAtPath:sheetPath error:NULL];
+        if (![sheetAttrs.fileType isEqual:NSFileTypeRegular] || sheetAttrs.fileSize < 24 ||
+            sheetAttrs.fileSize > 16 * 1024 * 1024) return nil;
+        // 截断副本不遮好副本：RIFF 头声明长度必须与实际文件大小吻合（只读 16 字节）
+        NSFileHandle *sheetFH = [NSFileHandle fileHandleForReadingAtPath:sheetPath];
+        NSData *sheetHead = [sheetFH readDataOfLength:16]; [sheetFH closeFile];
+        const uint8_t *sb = sheetHead.bytes;
+        if (sheetHead.length < 16 || memcmp(sb, "RIFF", 4) || memcmp(sb + 8, "WEBP", 4)) return nil;
+        uint32_t riffSize = sb[4] | (sb[5] << 8) | (sb[6] << 16) | ((uint32_t)sb[7] << 24);
+        if ((uint64_t)riffSize + 8 > sheetAttrs.fileSize) return nil;
         LCUCThemeSnapshot *snapshot = LCUCCodexSnapshot(pet);
         if (!snapshot) return nil;
         return @{@"folder":folder,@"snapshot":snapshot,@"manifest":petData,@"codex":@YES};
@@ -182,10 +193,14 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
         return @{@"folder":folder, @"snapshot":snapshot, @"manifest":manifest, @"codex":@YES, @"wrapper":@YES};
     }
     for (NSString *file in snapshot.coreBootstrapFiles) {
-        @autoreleasepool {
-            NSData *data = LCUCReadThemeFile([assets stringByAppendingPathComponent:file], 48 * 1024 * 1024);
-            if (!LCUCThemeValidateAssetData(data, LCUCThemeExpectedExtension(file), NULL)) return nil;
+        NSString *assetPath = [assets stringByAppendingPathComponent:file];
+        if ([LCUCThemeExpectedExtension(file) isEqual:@"svg"]) {
+            NSData *data = LCUCReadThemeFile(assetPath, 2 * 1024 * 1024);
+            if (!LCUCThemeValidateAssetData(data, @"svg", NULL)) return nil;
+            continue;
         }
+        NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:assetPath error:NULL];
+        if (![attrs.fileType isEqual:NSFileTypeRegular] || attrs.fileSize < 24) return nil;
     }
     return @{@"folder":folder, @"snapshot":snapshot, @"manifest":manifest};
 }
@@ -213,6 +228,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
     if (!LCUCThemeIsPermitted(snapshot.themeId)) return NULL;
     NSString *directory = folder ? [self directoryPath:folder] :
         [self _installedDirectory:snapshot.themeId version:snapshot.version];
+    if (!directory.length) return NULL; // 文件夹已删/移动时 directoryPath 返回 nil，nil path 传 fileExists 会崩
     NSString *assets = [directory stringByAppendingPathComponent:@"assets"];
     BOOL wrapper = [[snapshot primaryFileForState:@"idle" mini:NO] isEqual:@"codex-pet-idle-loop.svg"];
     if (wrapper || [NSFileManager.defaultManager fileExistsAtPath:[directory stringByAppendingPathComponent:@"pet.json"]]) {
@@ -248,7 +264,11 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
         NSString *folder = self.localEntry[@"folder"];
         return folder ? [self directoryPath:folder] : nil;
     }
-    NSString *root = [self.documentsDirectory stringByAppendingPathComponent:@"LCUCThemesLocal"];
+    NSString *root = [LCUCPluginRoot(self.documentsDirectory) stringByAppendingPathComponent:@"themes"];
+    if (!LCUCThemeIsDirectory(root)) { // 未迁移完时旧位置兜底，不丢整主题
+        NSString *legacy = [self.documentsDirectory stringByAppendingPathComponent:@"LCUCThemesLocal"];
+        if (LCUCThemeIsDirectory(legacy)) root = legacy;
+    }
     return [root stringByAppendingPathComponent:themeId];
 }
 
@@ -286,13 +306,10 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
         if (LCUCThemeIsDirectory(legacy)) {
             NSString *parent = newRoot.stringByDeletingLastPathComponent;
             [NSFileManager.defaultManager createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:NULL];
-            NSString *legacyIndex = [[legacy stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"versions.json"];
-            NSString *newIndex = [[newRoot stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"versions.json"];
-            NSData *indexData = [NSData dataWithContentsOfFile:legacyIndex];
-            if ([NSFileManager.defaultManager moveItemAtPath:legacy toPath:newRoot error:NULL]) {
-                if (indexData) [indexData writeToFile:newIndex atomically:YES];
+            // versions.json 在主题根内（<themeId>/versions.json，与 _indexFilePath 一致），
+            // 整目录 move 一并带走；旧版读写父目录的 versions.json，路径错位留 stray 文件
+            if ([NSFileManager.defaultManager moveItemAtPath:legacy toPath:newRoot error:NULL])
                 return newRoot;
-            }
             return legacy;
         }
     }
@@ -439,6 +456,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
     NSMutableArray<NSString *> *sources = [directories mutableCopy] ?: [NSMutableArray array];
     NSString *local = [self directoryPath:self.localEntry[@"folder"]];
     if (local) [protected addObject:local.stringByResolvingSymlinksInPath];
+    [sources addObject:[LCUCPluginRoot(self.documentsDirectory) stringByAppendingPathComponent:@"themes"]];
     [sources addObject:[self.documentsDirectory stringByAppendingPathComponent:@"LCUCThemesLocal"]];
     for (NSString *source in sources) {
         NSString *path = source.stringByResolvingSymlinksInPath;
@@ -466,7 +484,8 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
     if (!projects) return nil;
     for (NSString *project in projects) {
         NSString *directory = [root stringByAppendingPathComponent:project];
-        if (!LCUCThemeIsPermitted(project) || !LCUCThemeIsDirectory(directory) ||
+        if ((!LCUCThemeIsPermitted(project) && ![@[@"whale", @"hash"] containsObject:project]) ||
+            !LCUCThemeIsDirectory(directory) ||
             hasLocalThemeMarkers(directory) || isProtected(directory)) continue;
         NSString *themes = [directory stringByAppendingPathComponent:@"themes"];
         if (LCUCThemeIsDirectory(themes) && !isProtected(themes)) {
@@ -535,7 +554,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
 
 - (LCUCThemeSnapshot *)loadInstalledSnapshotForThemeId:(NSString *)themeId error:(NSString **)outError {
     if (!LCUCThemeIsPermitted(themeId)) {
-        if (outError) *outError = @"暂不支持该主题";
+        if (outError) *outError = LCUC_L(@"暂不支持该主题");
         return nil;
     }
     LCUCThemeSnapshot *direct = self.localEntry[@"snapshot"];
@@ -561,7 +580,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
             return snap;
         }
     }
-    if (outError) *outError = @"本地尚无已就绪的主题缓存";
+    if (outError) *outError = LCUC_L(@"本地尚无已就绪的主题缓存");
     return nil;
 }
 
@@ -569,7 +588,7 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
     NSURL *u = [NSURL URLWithString:urlStr ?: @""];
     if (!u || ![u.scheme.lowercaseString isEqualToString:@"https"]) {
         completion(nil, 0, [NSError errorWithDomain:@"LCUCTheme" code:-1
-                                           userInfo:@{NSLocalizedDescriptionKey: @"仅允许经批准的 HTTPS 下载源"}]);
+                                           userInfo:@{NSLocalizedDescriptionKey: LCUC_L(@"仅允许经批准的 HTTPS 下载源")}]);
         return;
     }
     if (self.customFetcher) {

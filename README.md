@@ -4,7 +4,7 @@
 
 <div align="center">
   <h1><b>LCUpdateChecker</b></h1>
-  <p><i>LiveContainer 已安装 App 更新检测插件 · 插件内下载安装 · 桌面宠物提醒</i></p>
+  <p><i>LiveContainer 已安装 App 更新检测插件 · 插件内下载安装 · 桌面宠物提醒 · 支持中文 / 英文</i></p>
 </div>
 
 <div align="center">
@@ -18,7 +18,7 @@
 <p align="center"><b>简体中文</b> · <a href="./README.en.md">English</a></p>
 
 > **English Introduction**  
-> LCUpdateChecker is a tweak for LiveContainer that detects updates for installed apps from AltSources, GitHub Releases, or local IPA/source files. It adds iOS-style icon badges, downloads IPAs inside the tweak and hands them to LiveContainer for installation, provides a draggable animated desktop pet with multi-finger triggers, and can update itself from this repository's latest GitHub Release.
+> LCUpdateChecker is a tweak for LiveContainer that detects updates for installed apps from AltSources, GitHub Releases, or local IPA/source files. It adds iOS-style icon badges, downloads IPAs inside the tweak and hands them to LiveContainer for installation, provides a draggable animated desktop pet with multi-finger triggers, supports a full Chinese / English UI, and can update itself from this repository's latest GitHub Release.
 
 ## 项目简介
 
@@ -65,15 +65,18 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
 
 ### 触发方式与桌面宠物
 
-- **默认桌面宠物**：收起时轻点展开，再点打开设置。拖到屏幕中间可以停在原处，靠近左右边缘才会按延迟设置收起。
-- **宠物形象**：可选内置哆啦A梦（默认）、自定义图片、在线获取的鲸鱼娘贴边主题，或导入本地主题。详见[桌面宠物参数](#8-桌面宠物参数)。
-- **贴边主题**：按住探头，松开收回。可以在设置里开启「自动探头」或调整「空闲动作频率」。
+- **默认桌面宠物**：桌面宠物是默认触发方式，点宠物打开设置。拖到屏幕中间可以停在原处，靠近左右边缘才会按延迟设置靠边收起；靠边后按探头间隔探头，点按或拖出恢复完整显示。
+- **宠物只显示一只**：宠物在 LiveContainer 主页和其他 App 里都显示，并且始终只显示一只，不会重复出现。
+- **宠物形象**：默认是程序绘制的哆啦A梦动态形象，也可使用自定义图片，或下载在线动画形象。详见[桌面宠物参数](#8-桌面宠物参数)。
+- **下载主题三来源**：「下载主题」里有 Codex Pets、鲸鱼娘动画、哈希仙人三个来源，点进每个来源全部列出，选哪个下载哪个，不整包下载；点「下载」徽标直接下载，点卡片先预览。下载后按原生动画播放，不限缓存个数。
+- **已下载分类管理**：已下载的形象在「宠物形象」页按 Codex Pets / 鲸鱼娘 / 哈希仙人 / 自定义分类，以卡片分组展开或收拢；点选即启用，左滑或长按可删除单个形象，「清理已下载」二次确认后清干净。
 - **状态闪烁**：有 App 更新时桌面宠物黄色闪烁；本地 IPA / 本地源更新或本体更新时红色闪烁。
-- **其他触发方式**：多指点按（2 / 3 / 4 / 5 指）、多指长按、摇一摇，可在设置中切换。
+- **其他触发方式**：多指点按（2 / 3 / 4 / 5 指）、多指长按、摇一摇，可在设置「打开方式」中切换；设置页只显示当前触发方式相关的设置，不相关的不出现。
 
 ### 通知与维护
 
 - 系统更新通知与测试通知（通知挂在 LiveContainer 名下）。
+- **中英双语**：设置页右上角对勾下方小窗左点中文、右点 English，全界面即时切换；显示模式跟随系统。
 - 自动检测间隔、检测范围、本地检测开关。
 - 源管理：添加额外源、停用 / 启用源。
 - 诊断信息页：记录每次检测步骤、候选筛选、异常与限流原因。
@@ -97,12 +100,12 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
 ## 安装
 
 1. 安装插件前，在 LiveContainer 设置页连续点击版本号 5 次，开启开发者设置（Developer Settings），然后打开「向 LiveContainer 加载模块」开关。插件依赖该开关加载，不开启不生效。
-2. 打开 [Releases](https://github.com/githubdulong/LCUpdateChecker/releases/latest)，下载最新的 `LCUpdateChecker.dylib`。
+2. 打开 [Releases](https://github.com/githubdulong/LCUpdateChecker/releases/latest)，下载最新 Release 里的 `LCUpdateChecker.dylib`（单个未签名 dylib，Release 只附这一个文件）。
 3. 将 `LCUpdateChecker.dylib` 放入 LiveContainer 的 **Tweaks** 文件夹（可在「文件」App 的 LiveContainer 目录中找到）。
 4. 回到 LiveContainer，在 Tweaks 列表中**点击该插件进行签名**。  
    **重要：必须签名后插件才会被加载，未签名不生效。**
 5. 完全退出并重新启动 LiveContainer。
-6. 启动后默认会出现桌面宠物，收起时先轻点展开，再点打开 LCUpdateChecker 设置。若想改用多指手势或摇一摇，可在设置页「触发方式」中切换。
+6. 启动后默认会出现桌面宠物，点桌面宠物打开 LCUpdateChecker 设置。若想改用多指点按、多指长按或摇一摇，可在设置页「打开方式」中切换。
 
 > 如果 LiveContainer 的 Tweaks 列表支持开关，请同时确认 `LCUpdateChecker` 已启用。
 
@@ -121,11 +124,14 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
 
 ### 1. 打开设置
 
-默认触发方式为**桌面宠物**，收起时先轻点展开，再点打开设置。也可以在设置里把触发方式改为：
+默认触发方式为**桌面宠物**，点宠物打开设置。也可以在设置「打开方式」里把触发方式改为：
 
+- 桌面宠物（默认）：点宠物打开设置，并可调节宠物形象与滑杆参数
 - 多指点按（默认 3 指，可改 2 / 4 / 5 指）
-- 多指长按
+- 多指长按（指数跟随多指点按的指数设置）
 - 摇一摇
+
+设置按分组排列（打开方式、可更新、检测、GitHub、桌面宠物、通知、诊断与关于等），同类设置归类在一起；切换触发方式后，设置页只显示当前触发方式相关的设置，例如选多指点按才显示触发指数，选桌面宠物才显示宠物相关设置。
 
 ### 2. 选择检测范围
 
@@ -192,29 +198,56 @@ LCUpdateChecker 会检查 `githubdulong/LCUpdateChecker` 的 GitHub Release 最�
 
 ### 8. 桌面宠物参数
 
-将「触发方式」设为「桌面宠物」，打开「宠物形象」。可选择内置形象，点「自定义图片」填写 PNG / JPG 图片直链（≤5 MB），或点鲸鱼娘在线获取完整主题。
+将「打开方式」设为「桌面宠物」（默认），打开「宠物形象」选择形象。默认形象是程序绘制的哆啦A梦（全身动态、透明底，带挥手、眨眼、呼吸浮动等动作，拖拽时倾斜、靠边时探头）；也可以点「自定义图片」填写 PNG / JPG 图片直链使用自己的图片，或从「下载主题」下载在线动画。
 
-**直接下载（0.7.0 起）**：进入「宠物形象」→「下载主题」，顶部可切换两个来源：「Clawd 官方」查看官方目录的预览、版本、大小和许可；「Codex Pets」浏览 [codex-pets.net](https://codex-pets.net)，按新上架分页、可搜索，列表显示预览图、名称和作者。点选即可下载，下载中可查看进度或取消。校验通过后，插件会把 ZIP 解压到当前主题目录并自动扫描。返回「宠物形象」点选启用。若已有同名文件夹，请先移走旧文件夹；下载失败后可重新点选。
+#### 下载主题（三个来源，选哪个下载哪个）
 
-播放器支持 PNG、APNG、WebP 和 SVG 主题。SVG 支持常用 CSS 关键帧动画，不执行脚本。未提供贴边待机素材时复用普通待机，显式关闭贴边的主题只在展开模式下显示。使用主题前请查看相应许可。
+进入「宠物形象」→「下载主题」，顶部切换三个来源：
 
-在「宠物形象」列表左滑本地主题并确认，可删除该主题的整个文件夹。删除正在使用的主题会回退到内置形象。
+| 来源 | 内容 |
+| --- | --- |
+| Codex Pets | [codex-pets.net](https://codex-pets.net) 社区宠物，可在顶部搜索，列表显示预览图、名称和作者 |
+| 鲸鱼娘动画 | [whale.clawdondesk.com](https://whale.clawdondesk.com) 的鲸鱼娘动画，全部列出 |
+| 哈希仙人 | [hash-sage-art.pages.dev/progress](https://hash-sage-art.pages.dev/progress) 的哈希仙人动画，全部列出 |
 
-Codex Pets 的宠物是 8 列 × 9/11 行的 `spritesheet.webp`（每格 192×208，配 `pet.json`），由插件直接切帧播放并映射到待机、运行、提示、错误等状态；同样解压到当前主题目录，点选即可切换。
+- 点进来源后全部条目都列出来，**选哪个下载哪个**，只下载你点选的那一个，不会整包下载。
+- **点「下载」徽标直接下载**，下载时显示进度；**点卡片本身先预览**，看清形象和动画后再决定下不下载。
+- 下载完成后按**原生动画**播放（Codex Pets 按其 spritesheet 原生帧动画切帧播放，鲸鱼娘 / 哈希仙人按原始动画播放），不是静态图，也不会交叉淡化重影。
+- **不限缓存个数**：每个来源下载多少个都可以，不会自动覆盖或删除先前下载的形象；不需要的在「已下载」里手动删除即可。
+- 下载失败时会有明确报错，重新点选即可重试；下载中的条目不要重复点。
 
-**手动添加本地主题**：解压主题文件夹 → 拷进 `Documents/pets` → 打开设置，在「宠物形象」里点选。
+本地主题支持 PNG、APNG、WebP 和 SVG。SVG 播放器支持常用 CSS 关键帧，不执行脚本。缺少贴边待机素材时复用普通待机，显式关闭贴边的主题只在展开模式下显示。
 
-1. 从 [Clawd on Desk 官方清单](https://raw.githubusercontent.com/rullerzhou-afk/clawd-themes/main/catalog-v1.json) 的 `archive.url` 下载许可允许且支持贴边模式的主题 ZIP，或准备自己的主题。可在[发版记录](RELEASE_NOTES.md)查看下载和预览链接。
-2. 在 LiveContainer 的 `Documents` 下创建或打开 `pets`。每个主题放一个子目录，例如 `pets/whale-chan/theme.json` 和 `pets/whale-chan/assets/`。如果清单声明了主题 ID，目录名应与该 ID 一致。
-3. 重新进入「宠物形象」，插件会自动扫描并列出合规主题。点选即启用，无需修改代码或重新安装。若未显示，请检查是否多套了一层文件夹，以及 `miniMode.supported` 是否为 `true`、`idle` 和 `mini-idle` 素材是否齐全。
+#### 已下载形象的管理
 
-也可以在「宠物形象」→「存储」→「主题目录」中用系统文件夹选择器指定其他上级目录。选包含各主题文件夹的目录，例如 `pets`，不要选里面的 `whale-chan`。「缓存目录」用于下载资源，清理下载缓存会保留本地主题。
+下载好的形象统一出现在「宠物形象」页的「已下载」区域：
 
-- **桌面宠物大小**：24–120 滑块（默认 56）
-- **靠边后透明度**：10%–90%（默认 35%），数值越大越清晰。
-- **靠边隐藏延迟**：0–60 秒滑块，0 表示不隐藏（默认 3 秒）
-- **贴边主题交互**：自动探头默认关闭，空闲动作频率默认「高」。
-- 有更新时黄色闪烁，本地更新或本体更新时红色闪烁。
+- 按 **Codex Pets / 鲸鱼娘 / 哈希仙人 / 自定义** 四个分类分组，以卡片形式排列，分类可展开或收拢，默认收拢、点开才展开，页面不拥挤。
+- **点选某个形象即启用**为当前宠物，当前生效的形象会显示真实预览；切换后立即生效，不用重启。
+- **左滑或长按**某个已下载形象并确认即可删除。删除本地主题会移除对应的整个文件夹；删除当前正在使用的形象后会回到默认哆啦A梦。
+- 「**清理已下载**」会先二次确认，确认后把已下载形象清干净；取消则不删任何东西。
+- 已下载形象的显示以实际文件为准：下载完成后回到「宠物形象」页即可看到并点选，不需要手动搬文件。
+
+#### 存储位置
+
+- 插件的全部文件统一收纳在 LiveContainer 的 `Documents/LCUpdateChecker/` 下，按用途分类存放（下载的动画、缓存、日志等都在里面），不再散落在 Documents 各处；旧版本散落的文件会自动迁移进来。
+- 「存储」区可以**指定下载文件夹**：选好后界面会显示当前路径，之后的下载和使用都走这个文件夹。
+- 点「**恢复默认存储**」回到默认位置 `Documents/LCUpdateChecker/`，界面同步显示恢复后的路径。
+- 指定位置只在「存储」区设置一处，每个已下载条目旁不再单独显示路径。
+
+#### 滑杆参数（改完即时生效）
+
+| 参数 | 范围 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| 桌面宠物大小 | 24–120 | 85 | 滑杆调节，松手即按新大小显示 |
+| 靠边透明度 | 10%–90% | 20% | 靠边虚化后的不透明度，数值越小越淡 |
+| 靠边隐藏延迟 | 0–60 秒 | 10 秒 | 靠边后多久虚化收起；滑杆最左为不隐藏 |
+| 探头间隔 | 1–30 秒 | 每 5 秒 | 靠边后每隔多久探头一次；滑杆最左为不探头 |
+
+- 拖拽时桌面宠物会随速度倾斜，松手后弹簧吸边；停在屏幕中间时不会被强制吸到边缘。
+- 靠边后按「靠边隐藏延迟」虚化，只留一小部分在屏幕内，按「探头间隔」探头滑出；点按或拖出恢复完整显示。
+- 宠物在 LiveContainer 主页和其他 App 里都显示，并且始终只显示一只；打开设置页时宠物会先隐藏，避免和设置页重叠。
+- 有 App 更新时黄色闪烁，本地 IPA / 本地源更新或本体更新时红色闪烁，不再用数字角标压在宠物上。
 
 ### 9. 通知与诊断
 
@@ -226,9 +259,10 @@ Codex Pets 的宠物是 8 列 × 9/11 行的 `spritesheet.webp`（每格 192×20
 
 | 设置项 | 说明 |
 | --- | --- |
+| 语言（中 / EN） | 设置右上角蓝色对勾下面的胶囊分段，左中文右英文即时切换；显示模式恒跟随系统 |
 | 启用更新检测 | 总开关 |
-| 触发方式 | 多指点按 / 多指长按 / 摇一摇 / 桌面宠物（默认） |
-| 触发指数 | 2 / 3（默认）/ 4 / 5 指 |
+| 打开方式 | 桌面宠物（默认）/ 多指点按 / 多指长按 / 摇一摇；只显示当前触发方式相关的设置 |
+| 触发指数 | 2 / 3（默认）/ 4 / 5 指（多指点按 / 长按时显示，长按跟随此指数） |
 | 检测间隔 | 1 / 3 / 6 / 12 / 24 小时或手动 |
 | 检测范围 | 已安装的源地址 / 全网 GitHub / 源 + GitHub 双开 |
 | 本地检测（IPA/本地源） | 启用本地 IPA 与本地源 JSON 检测 |
@@ -241,15 +275,15 @@ Codex Pets 的宠物是 8 列 × 9/11 行的 `spritesheet.webp`（每格 192×20
 | 更新通知 | 检测到更新时发送系统通知 |
 | 测试通知 | 安排一条测试通知 |
 | 诊断信息 | 查看最近一次检测日志 |
+| 恢复默认设置 | 诊断下面单独红卡，二次确认；全部设置回默认、宠物回哆啦A梦，不删已下载动画/下载文件夹/Token/绑定/源/忽略列表 |
 | 立即检测 | 立即执行一次完整检测 |
-| 宠物形象 | 内置哆啦A梦、自定义图片、鲸鱼娘及本地主题 |
-| 宠物形象 → 下载主题 | 浏览 Clawd 官方目录与 Codex Pets（codex-pets.net），下载并自动解压到当前主题目录 |
-| 宠物形象 → 存储 | 选择主题目录、缓存目录或清理下载缓存 |
-| 桌面宠物大小 | 24–120 滑块 |
-| 靠边后透明度 | 10%–90% 滑块 |
-| 靠边隐藏延迟 | 0–60 秒滑块（0 = 不隐藏） |
-| 自动探头 / 空闲动作频率 | 仅贴边主题生效，频率可选低、中、高 |
-| 怎么用 | 桌面宠物交互说明 |
+| 宠物形象 | 默认哆啦A梦、自定义图片，以及已下载的 Codex Pets / 鲸鱼娘 / 哈希仙人 / 自定义分类（卡片展开收拢、点选启用、左滑或长按删除） |
+| 宠物形象 → 下载主题 | Codex Pets / 鲸鱼娘动画 / 哈希仙人三来源全部列出，选哪个下载哪个；点下载徽标直下、点卡片预览，原生动画，不限缓存个数 |
+| 宠物形象 → 存储 | 指定下载文件夹（显示当前路径）、恢复默认存储 `Documents/LCUpdateChecker/`、清理已下载（二次确认） |
+| 桌面宠物大小 | 24–120 滑杆，默认 85 |
+| 靠边透明度 | 10%–90% 滑杆，默认 20% |
+| 靠边隐藏延迟 | 0–60 秒滑杆，默认 10 秒，最左不隐藏 |
+| 探头间隔 | 1–30 秒滑杆，默认每 5 秒，最左不探头 |
 | 检查本体更新 | 检查并下载插件自身新版本 |
 | 内置大源聚合 | 默认开启，聚合 SideStore Community / AltGallery / CyPwn / Quantum Source++ / WuXu 五个源，可关闭 |
 
@@ -301,6 +335,17 @@ GitHub 的仓库搜索接口有**单独的限额**（约 30 次/分钟），与�
 3. 打开「诊断信息」查看是否出现 `banner class=NOT FOUND` 或 badge hook 失败：角标依赖 LiveContainer 的 `LCAppBannerRootView` 布局 hook，LiveContainer 大版本升级后类名或层级可能变化。
 4. 角标异常时仍可通过设置页的「可更新」列表进入更新；请把诊断信息反馈到 Issues 以便适配新版 LiveContainer。
 
+### 桌面宠物不显示 / 出现两只怎么办？
+
+1. 先确认「打开方式」选的是「桌面宠物」；选了多指或摇一摇时宠物不显示是正常的。
+2. 宠物在 LiveContainer 主页和其他 App 里都显示且只显示一只；若短暂看到残影，完全退出并重启 LiveContainer 后再看。
+3. 打开设置页时宠物会先隐藏，关掉设置页后恢复，这不是故障。
+4. 仍不显示时看「诊断信息」，并确认插件已签名启用、「向 LiveContainer 加载模块」开关已打开。
+
+### 下载的动画形象在哪里启用 / 删除？
+
+下载完成后回到「宠物形象」页，在「已下载」里按 Codex Pets / 鲸鱼娘 / 哈希仙人 / 自定义分类展开，点选即启用；左滑或长按删除单个形象，「清理已下载」二次确认后全部清干净。下载位置可在「存储」区指定，恢复默认存储为 `Documents/LCUpdateChecker/`。
+
 ## 构建
 
 仓库提供 GitHub Actions 工作流：push 到 `main` 自动构建未签名 `LCUpdateChecker.dylib` 并上传 artifact；推送 `v*` 标签自动创建 Release 并附上 dylib。
@@ -323,13 +368,17 @@ IOS_SDK=/path/to/iPhoneOS.sdk ./build.sh
 - 通知跟随 LiveContainer 的通知权限；插件在前台时系统不显示横幅，可在后台或通知中心查看。
 - 本体自检下载的新 dylib 会自动替换 Tweaks 中的旧文件，点击该插件签名并重启 LiveContainer 后生效。
 - 请仅将本插件用于你信任的源与 GitHub 仓库；全网 GitHub 搜索可能返回同名或非目标仓库，绑定前请核对。
+- 插件文件统一收纳在 `Documents/LCUpdateChecker/` 并按用途分类；指定下载文件夹后下载与使用都走该文件夹，恢复默认存储即回到该目录。
+- 在线动画形象为按需下载、本地缓存播放，下载多少个不限；使用前请留意各来源的许可说明。
 
 ## 致谢
 
-- 鲸鱼娘（Whale-chan）完整贴边主题：动画、特效与整理文字由鹿鹿（[rullerzhou-afk](https://github.com/rullerzhou-afk)）在有权授权范围内按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 许可发布（仅限非商业使用，相同方式共享）；原始参考素材署名 [ZipZipPipe](https://space.bilibili.com/4168597)、[上善无形](https://space.bilibili.com/4456176)，上游项目 [Neko3000/deepseek-whalechan](https://github.com/Neko3000/deepseek-whalechan)，主题来源 `rullerzhou-afk/clawd-on-desk` & `rullerzhou-afk/clawd-themes`。本插件非商业按需下载缓存原始透明动画，未打包主题素材，与 DeepSeek 无关联且未获其背书。
-- 哆啦A梦为程序绘制的非商业同人致敬形象，角色 © 藤子·F·不二雄 / 藤子制作 / 小学馆，未打包官方素材。
-- [LiveContainer](https://github.com/LiveContainer/LiveContainer)：提供 Tweak 加载与 App 安装能力。
-- [Getipa](https://github.com/sngxpro3/Getipa)：参考项目。
+- **鲸鱼娘动画**：素材来自 [whale.clawdondesk.com](https://whale.clawdondesk.com)，作者 ZipZipPipe、上善无形、鹿鹿，按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 许可（仅限非商业使用，相同方式共享）。本插件按需下载并本地缓存播放，未打包素材，与 DeepSeek 无关联且未获其背书。
+- **哈希仙人**：动画来自 [hash-sage-art.pages.dev/progress](https://hash-sage-art.pages.dev/progress)，作者鹿鹿。本插件按需下载并本地缓存播放，未打包素材。
+- **Codex Pets**：宠物来自 [codex-pets.net](https://codex-pets.net) 社区作者，点选后在线下载并按原生动画播放；各宠物版权归其作者所有。
+- **哆啦A梦**：为程序绘制的非商业同人致敬形象，角色 © 藤子·F·不二雄 / 藤子制作 / 小学馆，未打包官方素材。
+- [LiveContainer](https://github.com/LiveContainer/LiveContainer)：提供 Tweak 加载、模块加载开关与 App 安装能力，本插件的必需依赖。
+- [Getipa](https://github.com/sngxpro3/Getipa)：IPA 来源与更新管理思路的参考项目，非运行时依赖。
 - 所有为 LiveContainer 生态做出贡献的开发者。
 
 ## License

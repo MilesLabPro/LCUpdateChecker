@@ -4,7 +4,7 @@
 
 <div align="center">
   <h1><b>LCUpdateChecker</b></h1>
-  <p><i>Update checker for apps installed in LiveContainer · In-app downloading · Desktop pet reminder</i></p>
+  <p><i>Update checker for apps installed in LiveContainer · In-app downloading · Desktop pet reminder · Chinese / English UI</i></p>
 </div>
 
 <div align="center">
@@ -19,7 +19,7 @@
 
 ## Introduction
 
-LCUpdateChecker is an update-checking tweak (unsigned `dylib`) that runs inside **LiveContainer**. It reads the apps installed in LiveContainer and compares their versions against AltSources, GitHub Releases, or local IPA / local source JSON files. When updates are available, it shows icon badges, system notifications, and a desktop pet, and can download an IPA inside the tweak and hand it to LiveContainer for installation.
+LCUpdateChecker is an update-checking tweak (unsigned `dylib`) that runs inside **LiveContainer**. It reads the apps installed in LiveContainer and compares their versions against AltSources, GitHub Releases, or local IPA / local source JSON files. When updates are available, it shows icon badges, system notifications, and a desktop pet, and can download an IPA inside the tweak and hand it to LiveContainer for installation. The full UI supports both Chinese and English — switch instantly with the 中 / EN capsule at the top-right of Settings.
 
 The tweak also checks its own updates: it looks at the latest GitHub Release of `githubdulong/LCUpdateChecker` and flashes the desktop pet in red when a new version is available; in Settings, use “Check Tweak Update” → “Download & Auto-Replace”, then sign and restart LiveContainer to finish upgrading.
 
@@ -62,14 +62,18 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 
 ### Triggers and Desktop Pet
 
-- **Pet appearance** lets you choose the built-in pet, a custom image or a theme. Select **Download Themes** to browse the official Clawd catalog.
-- **Dragging and docking** lets you leave the pet anywhere on screen. Near a side edge, it retracts after the configured delay. Tap to expand it, then tap again to open Settings.
+- **Desktop pet by default**: the desktop pet is the default trigger; tap the pet to open Settings. Drag it to the middle of the screen and it stays there; near a side edge it docks after the configured delay, peeks out at the configured interval, and a tap or drag restores it.
+- **Exactly one pet**: the pet shows on the LiveContainer home screen and inside other apps, and always as a single pet — never duplicated.
+- **Pet appearance**: the default is a program-drawn animated Doraemon; you can also use a custom image or download animated pets. See [Desktop Pet Parameters](#8-desktop-pet-parameters).
+- **Three download sources**: “Download Themes” offers Codex Pets, Whale-chan animations, and Hash Sage. Each source lists everything; download only the one you pick — tap the Download badge to download directly, or tap the card to preview first. Downloaded pets play as native animation, with no cache limit.
+- **Downloaded library**: downloaded pets appear on the Pet Appearance page grouped by Codex Pets / Whale-chan / Hash Sage / Custom in expandable cards; tap to enable, swipe left or long-press to delete, and “Clear Downloaded” asks for confirmation before removing everything.
 - **State flashes**: app updates make the pet flash yellow; local IPA / local source updates or self-updates make it flash red.
-- **Other triggers**: multi-finger tap (2 / 3 / 4 / 5 fingers), multi-finger long press, or shake, selectable in Settings.
+- **Other triggers**: multi-finger tap (2 / 3 / 4 / 5 fingers), multi-finger long press, or shake, selectable under “Open Method” in Settings; Settings only shows options relevant to the selected trigger.
 
 ### Notifications and Maintenance
 
 - System update notifications and a test notification (notifications are delivered under LiveContainer).
+- **Chinese / English**: use the small 中文 / English switch under the checkmark at the top-right of Settings; the whole UI switches instantly, and appearance follows the system.
 - Automatic check interval, detection scope, and local detection switch.
 - Source management: add extra sources, disable / enable sources.
 - Diagnostics page: logs every check step, candidate filtering result, error, and rate-limit reason.
@@ -93,12 +97,12 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 ## Installation
 
 1. Before installing the tweak, open LiveContainer Settings, tap the version number 5 times to enable Developer Settings, then turn on the “Load Modules into LiveContainer” toggle（中文原名「向 LiveContainer 加载模块」）. The tweak relies on this toggle to load and will not take effect while it is off.
-2. Open [Releases](https://github.com/githubdulong/LCUpdateChecker/releases/latest) and download the latest `LCUpdateChecker.dylib`.
+2. Open [Releases](https://github.com/githubdulong/LCUpdateChecker/releases/latest) and download `LCUpdateChecker.dylib` from the latest Release (a single unsigned dylib; the Release ships only this one file).
 3. Place `LCUpdateChecker.dylib` into LiveContainer's **Tweaks** folder (available under the LiveContainer directory in the Files app).
 4. Go back to LiveContainer and **tap the tweak in the Tweaks list to sign it**.  
    **Important: the tweak is only loaded after signing. It will not take effect while unsigned.**
 5. Fully quit and relaunch LiveContainer.
-6. A desktop pet appears by default; tap it to open LCUpdateChecker Settings. You can switch to multi-finger gestures or shake in the “Trigger Method” setting.
+6. A desktop pet appears by default; tap the desktop pet to open LCUpdateChecker Settings. You can switch to multi-finger tap, multi-finger long press, or shake under “Open Method” in Settings.
 
 > If your LiveContainer Tweaks list provides enable switches, make sure `LCUpdateChecker` is enabled as well.
 
@@ -117,11 +121,14 @@ Delete `LCUpdateChecker.dylib` from LiveContainer's Tweaks folder and restart Li
 
 ### 1. Open Settings
 
-The default trigger is the **desktop pet**; tap it to open Settings. Other trigger methods can be selected in Settings:
+The default trigger is the **desktop pet**; tap the pet to open Settings. Other trigger methods can be selected under “Open Method” in Settings:
 
+- Desktop pet (default): tap the pet to open Settings, with pet appearance and slider options
 - Multi-finger tap (default 3 fingers; 2 / 4 / 5 selectable)
-- Multi-finger long press
+- Multi-finger long press (follows the finger-count setting)
 - Shake
+
+Settings are grouped (Open Method, Updates, Detection, GitHub, Desktop Pet, Notifications, Diagnostics & About, etc.) with related items together. After switching the trigger, Settings only shows options relevant to the selected trigger — for example, finger count appears for multi-finger modes and pet options appear for the desktop pet.
 
 ### 2. Choose Detection Scope
 
@@ -188,19 +195,56 @@ LCUpdateChecker checks the latest GitHub Release of `githubdulong/LCUpdateChecke
 
 ### 8. Desktop Pet Parameters
 
-In Settings → Pet Appearance → Download Themes, switch between two sources at the top: **Clawd Official** (the official catalog with previews, versions, sizes and licenses) and **Codex Pets** ([codex-pets.net](https://codex-pets.net), browsable by newest with paging and search). Select an entry to download it; you can cancel while it downloads. The plugin verifies the ZIP and extracts it into your chosen theme directory. Return to Pet Appearance to activate a compatible theme. Existing folders are preserved.
+Set “Open Method” to “Desktop Pet” (the default) and open “Pet Appearance” to choose a pet. The default pet is a program-drawn Doraemon (full-body animation on a transparent background, waving, blinking, breathing and floating, tilting while dragged and peeking while docked). You can also tap “Custom Image” and enter a PNG / JPG direct link, or download animated pets from “Download Themes”.
 
-For manual installation, put each theme folder in LiveContainer’s `Documents/pets` with `theme.json` and `assets/` directly inside it. Reopen Pet Appearance to scan the directory. The player supports PNG, APNG, WebP and SVG themes. SVG playback supports common CSS keyframe animations and skips scripts. Docked pets reuse the regular idle animation when a mini idle asset is missing. Themes that explicitly disable mini mode stay expanded. Check the license for each theme before use.
+#### Download Themes (three sources — download only what you pick)
 
-Swipe left on a local theme in Pet Appearance and confirm to delete its entire folder. Deleting the active theme switches back to a built-in appearance.
+Open “Pet Appearance” → “Download Themes” and switch between three sources at the top:
 
-Codex Pets packages contain `pet.json` and a `spritesheet.webp` grid (8 columns × 9 or 11 rows, 192×208 per cell). The plugin slices frames directly and maps rows to idle, running, alert, error and other states; downloaded pets land in the theme directory and can be selected like any theme.
+| Source | Content |
+| --- | --- |
+| Codex Pets | Community pets from [codex-pets.net](https://codex-pets.net), searchable by keyword, with preview image, name, and author |
+| Whale-chan animations | Whale-chan animations from [whale.clawdondesk.com](https://whale.clawdondesk.com), fully listed |
+| Hash Sage | Hash Sage animations from [hash-sage-art.pages.dev/progress](https://hash-sage-art.pages.dev/progress), fully listed |
 
-- **Desktop pet size**: 24–120 slider (default 56)
-- **Dockside opacity**: 10%–90% slider for opacity after docking (default 35%)
-- **Dockside hide delay**: 0–60 seconds slider; 0 means never hide (default 3 s)
-- Enable automatic peeking or adjust idle activity for themes that support docking.
-- Flashes yellow for app updates, red for local updates or self-updates.
+- Every entry in a source is listed; **download only the one you pick** — nothing is downloaded as a whole pack.
+- **Tap the Download badge to download directly**, with progress shown; **tap the card itself to preview** the pet and its animation before deciding.
+- Downloaded pets play as **native animation** (Codex Pets are frame-sliced from their native spritesheet; Whale-chan / Hash Sage play their original animation) — not static images, and without cross-fade ghosting.
+- **No cache limit**: download as many as you like from each source; earlier downloads are never overwritten or auto-deleted. Remove unwanted pets manually from “Downloaded”.
+- A failed download shows a clear error; tap again to retry, and avoid tapping an entry repeatedly while it is downloading.
+
+Local themes support PNG, APNG, WebP and SVG. SVG playback supports common CSS keyframes and skips scripts. Pets without mini idle art reuse their regular idle animation. Themes that explicitly disable mini mode stay expanded.
+
+#### Managing Downloaded Pets
+
+Downloaded pets all appear in the “Downloaded” area of the Pet Appearance page:
+
+- Grouped by **Codex Pets / Whale-chan / Hash Sage / Custom** in card sections that expand and collapse (collapsed by default; tap to expand), so the page stays tidy.
+- **Tap a pet to enable it** as the current pet, with a live preview of the active pet; switching takes effect immediately, no restart needed.
+- **Swipe left or long-press** a downloaded pet and confirm deletion. For a local theme, this deletes its entire folder. Deleting the active pet restores the default Doraemon.
+- “**Clear Downloaded**” asks for confirmation first and then removes everything; cancelling deletes nothing.
+- The list reflects the actual files: after a download finishes, return to Pet Appearance to see and select it — no manual file moving needed.
+
+#### Storage Location
+
+- All plugin files live together under LiveContainer's `Documents/LCUpdateChecker/`, organized by purpose (downloaded animations, cache, logs, etc.) instead of being scattered across Documents; files left by older versions are migrated automatically.
+- The Storage section lets you **choose a download folder**: the current path is shown, and later downloads and playback use that folder.
+- “**Restore Default Storage**” returns to the default `Documents/LCUpdateChecker/`, and the displayed path updates accordingly.
+- The location is set in one place only (the Storage section); individual downloaded entries do not repeat the path.
+
+#### Sliders (applied immediately)
+
+| Parameter | Range | Default | Notes |
+| --- | --- | --- | --- |
+| Desktop pet size | 24–120 | 85 | Slider; the new size applies as soon as you release |
+| Docked opacity | 10%–90% | 20% | Opacity after docking fade; lower is fainter |
+| Dock hide delay | 0–60 s | 10 s | How long before the docked pet fades; leftmost = never hide |
+| Peek interval | 1–30 s | every 5 s | How often the docked pet peeks out; leftmost = never peek |
+
+- While dragging, the pet tilts with speed; on release it springs to the nearest edge, while a pet left in the middle of the screen is not forced to an edge.
+- Once docked, it fades after the hide delay, leaving a small part on screen, and peeks out at the peek interval; tap or drag it out to restore full size.
+- The pet shows on the LiveContainer home screen and inside other apps, always as exactly one pet; it hides while Settings is open so it does not overlap the page.
+- Flashes yellow for app updates and red for local IPA / local source updates or self-updates, instead of a numeric badge on the pet.
 
 ### 9. Notifications and Diagnostics
 
@@ -212,9 +256,10 @@ Codex Pets packages contain `pet.json` and a `spritesheet.webp` grid (8 columns 
 
 | Setting | Description |
 | --- | --- |
+| Language (中 / EN) | Capsule switch under the blue check at top right; tap 中 for Chinese, EN for English, instant; appearance always follows the system |
 | Enable Update Checking | Master switch |
-| Trigger Method | Multi-finger tap / multi-finger long press / shake / desktop pet (default) |
-| Finger Count | 2 / 3 (default) / 4 / 5 fingers |
+| Open Method | Desktop pet (default) / multi-finger tap / multi-finger long press / shake; only options for the selected trigger are shown |
+| Finger Count | 2 / 3 (default) / 4 / 5 fingers (shown for multi-finger modes; long press follows this count) |
 | Check Interval | 1 / 3 / 6 / 12 / 24 hours or manual |
 | Detection Scope | Installed source URLs / Global GitHub / Sources + GitHub |
 | Local Detection (IPA / Local Source) | Enables local IPA and local source JSON checks |
@@ -227,14 +272,15 @@ Codex Pets packages contain `pet.json` and a `spritesheet.webp` grid (8 columns 
 | Update Notifications | Send system notifications when updates are found |
 | Test Notification | Schedules a test notification |
 | Diagnostics | Shows the latest check log |
+| Restore Defaults | Separate red card below Diagnostics, with confirmation; all settings and the pet return to defaults, downloaded animations / folder / token / bindings / sources / ignore list are kept |
 | Check Now | Runs a full check immediately |
-| Pet Appearance | Built-in pet, custom image or theme |
-| Download Themes | Browse the Clawd official catalog and Codex Pets (codex-pets.net) and install a ZIP |
-| Storage | Choose theme and cache directories or clear downloaded cache files |
-| Desktop Pet Size | 24–120 slider |
-| Dockside Opacity | 10%–90% slider |
-| Dockside Hide Delay | 0–60 second slider (0 = never hide) |
-| Desktop Pet Help | Explains desktop pet interactions and parameters |
+| Pet Appearance | Default Doraemon, custom image, and downloaded Codex Pets / Whale-chan / Hash Sage / Custom groups (expandable cards, tap to enable, swipe left or long-press to delete) |
+| Download Themes | Codex Pets / Whale-chan / Hash Sage fully listed; download only what you pick — Download badge downloads, card previews; native animation, no cache limit |
+| Storage | Choose a download folder (path shown), restore default storage `Documents/LCUpdateChecker/`, clear downloaded pets (with confirmation) |
+| Desktop Pet Size | 24–120 slider, default 85 |
+| Docked Opacity | 10%–90% slider, default 20% |
+| Dock Hide Delay | 0–60 s slider, default 10 s, leftmost = never hide |
+| Peek Interval | 1–30 s slider, default every 5 s, leftmost = never peek |
 | Check Tweak Update | Checks for and downloads a new version of the tweak itself |
 | Built-in Source Aggregation | Enabled by default; aggregates SideStore Community / AltGallery / CyPwn / Quantum Source++ / WuXu, can be disabled |
 
@@ -286,6 +332,17 @@ After installing a new version, the tweak validates the installed version and im
 3. Open “Diagnostics” and check for `banner class=NOT FOUND` or badge hook failures: badges rely on LiveContainer's `LCAppBannerRootView` layout hook, and the class name or hierarchy may change in a major LiveContainer update.
 4. When badges fail, you can still update from the “Updates” list in Settings. Please report Diagnostics output in Issues so support can be added for the new LiveContainer version.
 
+### The desktop pet is missing / two pets appear. What should I do?
+
+1. Confirm “Open Method” is set to “Desktop Pet”; the pet correctly stays hidden for multi-finger or shake triggers.
+2. The pet shows on the LiveContainer home screen and inside other apps, always as exactly one pet; if you briefly see a leftover image, fully quit and relaunch LiveContainer.
+3. The pet hides while Settings is open and returns afterwards — that is expected.
+4. If it still does not appear, check “Diagnostics” and confirm the tweak is signed and enabled and the “Load Modules into LiveContainer” toggle is on.
+
+### Where do I enable or delete a downloaded animated pet?
+
+After downloading, return to Pet Appearance and expand the Codex Pets / Whale-chan / Hash Sage / Custom groups under “Downloaded”; tap to enable, swipe left or long-press to delete one pet, or use “Clear Downloaded” (with confirmation) to remove everything. The download location can be changed in Storage; restoring default storage returns to `Documents/LCUpdateChecker/`.
+
 ## Build
 
 This repository includes a GitHub Actions workflow: pushing to `main` builds an unsigned `LCUpdateChecker.dylib` and uploads an artifact; pushing a `v*` tag creates a GitHub Release with the dylib attached.
@@ -308,14 +365,17 @@ Frameworks: `UIKit`, `Foundation`, `Security`, `QuartzCore`, `CoreGraphics`, `Us
 - Notifications follow LiveContainer's notification permission. While the tweak is in the foreground, iOS does not show banners; check Notification Center or the background.
 - A self-update dylib downloaded by the tweak automatically replaces the old file in Tweaks; sign it again and restart LiveContainer to apply.
 - Use trusted sources and GitHub repositories only. Global GitHub search may return repositories with the same name or unrelated repositories; verify before binding.
+- Plugin files live together under `Documents/LCUpdateChecker/`, organized by purpose; after choosing a download folder, downloads and playback use that folder, and restoring default storage returns to that directory.
+- Animated pets are downloaded on demand and cached locally for playback, with no limit on how many you keep; check each source's license before use.
 
 ## Credits
 
-- [LiveContainer](https://github.com/LiveContainer/LiveContainer): provides Tweak loading and app installation.
-- [Getipa](https://github.com/sngxpro3/Getipa): reference project.
-- Whale-chan animations come from [whale.clawdondesk.com](https://whale.clawdondesk.com/), by ZipZipPipe, 上善无形 and 鹿鹿, licensed CC BY-NC-SA 4.0; downloaded and cached on demand.
-- Hash Sage animations come from [hash-sage-art.pages.dev/progress](https://hash-sage-art.pages.dev/progress/), by 鹿鹿; downloaded and cached on demand.
-- Doraemon is a program-drawn non-commercial fan tribute; character © Fujiko F. Fujio / Fujiko Pro / Shogakukan; no official assets are bundled.
+- **Whale-chan animations**: from [whale.clawdondesk.com](https://whale.clawdondesk.com), by ZipZipPipe, 上善无形 and 鹿鹿, licensed [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (non-commercial use only, share alike). Downloaded on demand and cached locally; no assets are bundled, and this project is not affiliated with or endorsed by DeepSeek.
+- **Hash Sage**: animations from [hash-sage-art.pages.dev/progress](https://hash-sage-art.pages.dev/progress), by 鹿鹿. Downloaded on demand and cached locally; no assets are bundled.
+- **Codex Pets**: pets from the [codex-pets.net](https://codex-pets.net) community, downloaded on demand and played as native animation; each pet remains the copyright of its author.
+- **Doraemon**: a program-drawn non-commercial fan tribute; character © Fujiko F. Fujio / Fujiko Productions / Shogakukan. No official assets are bundled.
+- [LiveContainer](https://github.com/LiveContainer/LiveContainer): provides Tweak loading, the module-loading toggle, and app installation; a required dependency.
+- [Getipa](https://github.com/sngxpro3/Getipa): reference project for IPA sources and update management; not a runtime dependency.
 - All developers contributing to the LiveContainer ecosystem.
 
 ## License
