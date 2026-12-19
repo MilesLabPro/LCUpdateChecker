@@ -490,6 +490,21 @@ static void TestThemeCatalog(void) {
     }
 }
 
+static void TestExpandedCanvasFloor(void) {
+    NSDictionary *themes = @{kLCUCThemeIdWhale:SyntheticWhaleJSON(), kLCUCThemeIdHash:SyntheticHashJSON()};
+    for (NSString *themeId in themes) {
+        LCUCThemeSnapshot *snapshot = [LCUCThemeSnapshot snapshotWithThemeId:themeId jsonData:themes[themeId] error:NULL];
+        LCUCThemeStateMachine *machine = [[LCUCThemeStateMachine alloc] initWithSnapshot:snapshot nowMs:0];
+        machine.floatSizePt = 100;
+        LCUCThemeDisplayDecision *idle = [machine currentDecisionAtMs:0];
+        CHECK([idle.logicalState isEqual:@"idle"] && !idle.miniMode &&
+              CGSizeEqualToSize(idle.viewBox.size, CGSizeMake(960, 960)), "%s uses expanded idle file box", themeId.UTF8String);
+        CHECK_NEAR(idle.canvasSizePt.width, 100, 0.001, "%s preserves idle width", themeId.UTF8String);
+        CHECK_NEAR(idle.canvasSizePt.height, 100, 0.001, "%s preserves idle height", themeId.UTF8String);
+        CHECK(CGPointEqualToPoint(idle.canvasCenterOffsetPt, CGPointZero), "%s keeps idle centered", themeId.UTF8String);
+    }
+}
+
 static void TestNormalizedCanvas(void) {
     NSMutableDictionary *root = [NSJSONSerialization JSONObjectWithData:SyntheticWhaleJSON()
         options:NSJSONReadingMutableContainers error:NULL];
@@ -508,6 +523,12 @@ static void TestNormalizedCanvas(void) {
     CHECK_NEAR(decision.canvasSizePt.width, 90, 0.001, "File scale applies after normalizing a small viewBox");
     CHECK_NEAR(decision.canvasCenterOffsetPt.x, 10, 0.001, "Content midpoint lands at centerXRatio");
     CHECK_NEAR(decision.canvasCenterOffsetPt.y, 7.6, 0.001, "Negative viewBox origin preserves baseline");
+    root[@"layout"] = @{@"contentBox":@{@"x":@0, @"y":@0, @"width":@480, @"height":@480},
+                        @"visibleHeightRatio":@0.5, @"centerXRatio":@0.6};
+    [root removeObjectForKey:@"objectScale"];
+    CGPoint offset;
+    LCUCThemeCanvasSizeForViewBox(decision.viewBox, 100, NO, parse(), idle, &offset);
+    CHECK(CGPointEqualToPoint(offset, CGPointZero), "Equal units keep the original center");
     root[@"layout"] = @{@"centerXRatio":@YES};
     CHECK(!parse(), "Reject boolean centerXRatio");
     [root removeObjectForKey:@"layout"];
@@ -572,6 +593,7 @@ int main(void) {
     @autoreleasepool {
         TestThemeCatalog();
         TestCodexMetadata();
+        TestExpandedCanvasFloor();
         TestNormalizedCanvas();
         // 1. 两套本地主题均可用；Hash 在线源尚未配置
         CHECK(LCUCThemeIsPermitted(kLCUCThemeIdWhale), "Whale must be supported");

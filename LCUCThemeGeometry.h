@@ -77,13 +77,16 @@ static inline CGSize LCUCThemeCanvasSizeForViewBox(CGRect vb, CGFloat baseFloatS
                                                    LCUCThemeSnapshot *snapshot, NSString *file,
                                                    CGPoint *centerOffset) {
     LCUCThemeLayoutSpec layout = snapshot.layout;
-    BOOL normalized = !mini && layout.hasContentBox;
+    BOOL normalized = NO;
     CGFloat reference = mini ? snapshot.miniViewBox.size.width : snapshot.viewBox.size.width;
     CGFloat unit = baseFloatSize / reference;
-    if (normalized) {
+    if (!mini && layout.hasContentBox) {
         CGFloat ratio = layout.hasVisibleHeightRatio ? layout.visibleHeightRatio : 0.58;
         NSNumber *scale = file ? snapshot.fileScales[file] : nil;
-        unit = baseFloatSize * ratio * (scale ? scale.doubleValue : 1.0) / layout.contentBox.size.height;
+        CGFloat legacyUnit = baseFloatSize / 960.0;
+        CGFloat normalizedUnit = baseFloatSize * ratio * (scale ? scale.doubleValue : 1.0) / layout.contentBox.size.height;
+        normalized = normalizedUnit > legacyUnit;
+        unit = MAX(legacyUnit, normalizedUnit);
     }
     unit = MIN(unit, 2.2 * baseFloatSize / MAX(vb.size.width, vb.size.height));
     CGSize size = CGSizeMake(MAX(16.0, vb.size.width * unit), MAX(16.0, vb.size.height * unit));
