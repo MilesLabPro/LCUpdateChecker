@@ -112,7 +112,10 @@ static LCUCThemeSnapshot *LCUCCodexSnapshot(NSDictionary *pet) {
         @"author":@"Codex Pets", @"license":@"作者及使用条款请查看 codex-pets.net 上的作品页面。",
         @"viewBox":box, @"states":states, @"reactions":@{@"drag":@{@"file":LCUCCodexRowFile(1)}},
         @"layout":@{@"contentBox":box}, @"miniMode":@{@"supported":@YES,@"offsetRatio":@0.6,@"viewBox":box,@"states":mini}};
-    return [LCUCThemeSnapshot snapshotWithThemeId:pet[@"id"] jsonData:[NSJSONSerialization dataWithJSONObject:root options:0 error:NULL] error:NULL];
+    LCUCThemeSnapshot *snapshot = [LCUCThemeSnapshot snapshotWithThemeId:pet[@"id"]
+        jsonData:[NSJSONSerialization dataWithJSONObject:root options:0 error:NULL] error:NULL];
+    snapshot.miniUsesExpandedScale = YES;
+    return snapshot;
 }
 
 @interface LCUCCodexClip : LCUCThemeRollingClip

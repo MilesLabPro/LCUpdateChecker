@@ -1,6 +1,10 @@
 #pragma once
 #import "LCUCThemeTypes.h"
 
+@interface LCUCThemeSnapshot ()
+@property (nonatomic) BOOL miniUsesExpandedScale;
+@end
+
 @implementation LCUCThemeSnapshot
 
 + (instancetype)snapshotWithThemeId:(NSString *)themeId

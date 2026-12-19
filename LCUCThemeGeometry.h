@@ -80,7 +80,7 @@ static inline CGSize LCUCThemeCanvasSizeForViewBox(CGRect vb, CGFloat baseFloatS
     BOOL normalized = NO;
     CGFloat reference = mini ? snapshot.miniViewBox.size.width : snapshot.viewBox.size.width;
     CGFloat unit = baseFloatSize / reference;
-    if (!mini && layout.hasContentBox) {
+    if ((!mini || snapshot.miniUsesExpandedScale) && layout.hasContentBox) {
         CGFloat ratio = layout.hasVisibleHeightRatio ? layout.visibleHeightRatio : 0.58;
         NSNumber *scale = file ? snapshot.fileScales[file] : nil;
         CGFloat legacyUnit = baseFloatSize / 960.0;
@@ -92,7 +92,7 @@ static inline CGSize LCUCThemeCanvasSizeForViewBox(CGRect vb, CGFloat baseFloatS
     CGSize size = CGSizeMake(MAX(16.0, vb.size.width * unit), MAX(16.0, vb.size.height * unit));
     if (centerOffset) {
         *centerOffset = CGPointZero;
-        if (normalized) {
+        if (!mini && normalized) {
             CGFloat centerX = layout.hasCenterX ? layout.centerX : CGRectGetMidX(layout.contentBox);
             CGFloat baselineY = layout.hasBaselineY ? layout.baselineY : CGRectGetMaxY(layout.contentBox);
             CGFloat bottom = layout.hasBaselineBottomRatio ? layout.baselineBottomRatio : 0.05;

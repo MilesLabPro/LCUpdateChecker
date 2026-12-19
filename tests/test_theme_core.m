@@ -502,6 +502,9 @@ static void TestExpandedCanvasFloor(void) {
         CHECK_NEAR(idle.canvasSizePt.width, 100, 0.001, "%s preserves idle width", themeId.UTF8String);
         CHECK_NEAR(idle.canvasSizePt.height, 100, 0.001, "%s preserves idle height", themeId.UTF8String);
         CHECK(CGPointEqualToPoint(idle.canvasCenterOffsetPt, CGPointZero), "%s keeps idle centered", themeId.UTF8String);
+        LCUCThemeDisplayDecision *dock = [machine dockOnEnterAtMs:1];
+        CHECK(dock.miniMode && CGSizeEqualToSize(dock.canvasSizePt, CGSizeMake(100, 100)),
+              "%s keeps its 960-unit docked canvas", themeId.UTF8String);
     }
 }
 
@@ -576,12 +579,17 @@ static void TestCodexMetadata(void) {
     CHECK([[machine currentDecisionAtMs:0].actualFile isEqual:LCUCCodexRowFile(0)], "Idle uses row zero");
     machine.floatSizePt = 100;
     LCUCThemeDisplayDecision *dock = [machine dockOnEnterAtMs:1];
-    CHECK_NEAR(dock.canvasSizePt.width, 100, 0.001, "Docked Codex keeps full mini width");
+    CHECK(dock.miniMode && !CGRectIsEmpty(dock.viewBox), "Codex enters mini mode");
+    CHECK_NEAR(dock.canvasSizePt.height, 58, 0.001, "Docked Codex uses default content height");
+    CHECK_NEAR(dock.canvasSizePt.width, 58 * 192.0 / 208, 0.001, "Docked Codex preserves sprite aspect");
     CHECK(CGPointEqualToPoint(dock.canvasCenterOffsetPt, CGPointZero), "Mini ignores expanded anchoring");
     LCUCThemeDisplayDecision *drop = [machine endDragAtCenterX:200 nearEdge:NO nowMs:2];
     CHECK_NEAR(drop.canvasSizePt.height, 58, 0.001, "Dropped Codex uses default content height");
     CHECK_NEAR(drop.canvasSizePt.width, 58 * 192.0 / 208, 0.001, "Codex preserves sprite aspect");
     CHECK_NEAR(drop.canvasCenterOffsetPt.y, 16, 0.001, "Default baseline leaves five percent bottom margin");
+    CHECK(CGSizeEqualToSize(dock.canvasSizePt, drop.canvasSizePt), "Codex size stays constant when undocked");
+    CGSize peekSize = LCUCThemeCanvasSizeForViewBox(snapshot.miniViewBox, 56, YES, snapshot, nil, NULL);
+    CHECK_NEAR(peekSize.height, 32.48, 0.001, "Codex peek geometry uses the same scale without a file");
     [machine setChecking:YES nowMs:10];
     CHECK([[machine currentDecisionAtMs:10].actualFile isEqual:LCUCCodexRowFile(7)], "Checking uses running row");
     CHECK([[snapshot primaryFileForState:@"error" mini:NO] isEqual:LCUCCodexRowFile(5)] &&
