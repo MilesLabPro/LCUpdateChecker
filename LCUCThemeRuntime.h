@@ -193,6 +193,7 @@ static inline BOOL LCUCThemePeriodicPeekOn(void) { return FloatPeekInterval() > 
     LCUCThemeStateMachine *_stateMachine;
     LCUCThemeDisplayDecision *_lastDecision;
     BOOL _isControllingButton;
+    BOOL _suspendedForSettings;
     CGRect _activeHitRectInButton;
 }
 @property (readonly) LCUCThemeSnapshot *activeSnapshot;
@@ -238,6 +239,8 @@ static inline BOOL LCUCThemePeriodicPeekOn(void) { return FloatPeekInterval() > 
 - (void)handleHoldPressEnded;
 - (void)handlePan:(UIPanGestureRecognizer *)gr inWindow:(UIWindow *)w clampYBlock:(CGFloat (^)(CGFloat y, CGFloat h))clampY;
 - (void)handleDidEnterBackground;
+- (void)suspendForSettings;
+- (void)resumeAfterSettings;
 - (void)handleDidBecomeActiveWithChecking:(BOOL)checking;
 @end
 

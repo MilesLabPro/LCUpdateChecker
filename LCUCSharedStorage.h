@@ -130,8 +130,12 @@ static inline NSArray<NSString *> *LCUCSharedPlistPaths(void) {
 // 旧表回写不再能盖掉新开关（开关反复无效真因之二）。
 static NSDictionary *gLCUCSharedCache;
 static NSString *gLCUCSharedCacheKey;
+static NSTimeInterval gLCUCSharedCacheAt;
 static inline NSDictionary *LCUCSharedDict(void) {
   @synchronized (NSUserDefaults.class) {
+    // TTL 0.4s：滚动刷 cell 时每行 stat 5 路径=掉帧；认领新鲜度 2.5s，0.4s 延迟无碍
+    if (gLCUCSharedCache && NSDate.date.timeIntervalSince1970 - gLCUCSharedCacheAt < 0.4)
+        return gLCUCSharedCache;
     // 缓存：FloatStyle/FloatSize 等每次调用都读 3 份 plist，启动期主线程读盘拖首帧/看门狗。
     // 以各文件 mtime+size 为键，未变直接返回缓存；guest 写心跳后 mtime 变自动失效。
     NSMutableString *cacheKey = [NSMutableString string];
@@ -157,6 +161,7 @@ static inline NSDictionary *LCUCSharedDict(void) {
     if (bestTs.count) best[@"__ts"] = bestTs;
     gLCUCSharedCache = [best copy];
     gLCUCSharedCacheKey = [cacheKey copy];
+    gLCUCSharedCacheAt = NSDate.date.timeIntervalSince1970;
     return gLCUCSharedCache;
   }
 }
@@ -179,7 +184,8 @@ static inline void LCUCSharedSetValues(NSDictionary *values) {
             withIntermediateDirectories:YES attributes:nil error:NULL];
         [d writeToFile:p atomically:YES];
     }
-    @synchronized (NSUserDefaults.class) { gLCUCSharedCache = [d copy]; gLCUCSharedCacheKey = nil; }
+    @synchronized (NSUserDefaults.class) { gLCUCSharedCache = [d copy]; gLCUCSharedCacheKey = nil;
+        gLCUCSharedCacheAt = NSDate.date.timeIntervalSince1970; }
 }
 
 // 旧散落文件迁移合并进 LCUpdateChecker/ 分类目录：同卷 rename，目录递归合并、

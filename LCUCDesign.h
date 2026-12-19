@@ -83,7 +83,10 @@ static inline CGFloat LCUCSectionHeaderHeight(BOOL first){ return first?49:58; }
 // 状态徽标：下载蓝 / 已下载灰 / ✓ 使用中绿，三来源共用
 typedef NS_ENUM(NSInteger, LCUCBadgeState){ LCUCBadgeDownload=0, LCUCBadgeDownloaded=1, LCUCBadgeUsing=2 };
 static inline void LCUCApplyBadge(UIButton *badge, LCUCBadgeState state){
+    badge.hidden=NO; badge.alpha=1; badge.enabled=YES;
     badge.titleLabel.font=LCUCFontBadge();
+    [badge setTitleColor:UIColor.whiteColor forState:UIControlStateHighlighted];
+    [badge setTitleColor:UIColor.whiteColor forState:UIControlStateDisabled];
     badge.layer.cornerRadius=10; badge.layer.cornerCurve=kCACornerCurveContinuous; badge.clipsToBounds=YES;
     switch(state){
         case LCUCBadgeUsing:
@@ -92,8 +95,9 @@ static inline void LCUCApplyBadge(UIButton *badge, LCUCBadgeState state){
             badge.backgroundColor=[UIColor.systemGreenColor colorWithAlphaComponent:0.88]; break;
         case LCUCBadgeDownloaded:
             [badge setTitle:@"已下载" forState:UIControlStateNormal];
-            [badge setTitleColor:LCUCColorRowDetail() forState:UIControlStateNormal];
-            badge.backgroundColor=[UIColor.tertiarySystemFillColor colorWithAlphaComponent:0.9]; break;
+            [badge setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+            badge.backgroundColor=[UIColor colorWithWhite:0.28 alpha:1]; // 灰黑底白字反色，看得清
+            break;
         default:
             [badge setTitle:@"下载" forState:UIControlStateNormal];
             [badge setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];

@@ -1,4 +1,4 @@
-// LCUpdateChecker 0.7.19 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
+// LCUpdateChecker 0.7.21 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
 // 三指按压打开设置；读 LCAltStoreSourceURLs 源，bundleId 匹配版本；图标红点，按压弹菜单。
 #import <UIKit/UIKit.h>
 #import <Security/Security.h>
@@ -15,7 +15,7 @@
 #import "LCUCDesign.h"
 #import "LCUCThemeUI.h"
 
-#define LCUC_VERSION @"0.7.19"
+#define LCUC_VERSION @"0.7.21"
 static NSString *const kLCUCRepo=@"githubdulong/LCUpdateChecker";
 
 static BOOL gSafeMode=NO;
@@ -949,6 +949,8 @@ static void CheckGitHubMode(NSArray *apps,NSDictionary *ignored,NSMutableDiction
                 ProgressStep(@"GitHub 检测");
                 dispatch_group_leave(group);
             }] resume];
+        }else if([SafeDict(candidates[bid])[@"ignored"] boolValue]){
+            // 用户明确忽略：永不重搜
         }else if(![candidates[bid] isKindOfClass:NSDictionary.class]
                  || (!SafeArray(SafeDict(candidates[bid])[@"items"]).count
                      && NSDate.date.timeIntervalSince1970-([SafeDict(candidates[bid])[@"ts"] isKindOfClass:NSNumber.class]?[SafeDict(candidates[bid])[@"ts"] doubleValue]:0)>(force?3600:24*3600))){
@@ -2232,7 +2234,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
             [self.navigationController.viewControllers.firstObject performSelector:@selector(manualBind)];}]];
         [ac addAction:[UIAlertAction actionWithTitle:@"都不对，忽略此 App" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
             NSMutableDictionary *cd=[self.candidates mutableCopy];
-            cd[bid]=@{@"appName":SafeString(cand[@"appName"])?:bid,@"localVersion":SafeString(cand[@"localVersion"])?:@"",@"items":@[]};
+            cd[bid]=@{@"appName":SafeString(cand[@"appName"])?:bid,@"localVersion":SafeString(cand[@"localVersion"])?:@"",@"items":@[],@"ts":@(NSDate.date.timeIntervalSince1970),@"ignored":@YES};
             [UD() setObject:cd forKey:kCandidates]; [self.tableView reloadData];}]];
         [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
         [self presentViewController:ac animated:YES completion:nil];
@@ -2278,6 +2280,8 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
 // ---------- 设置页 ----------
 @interface LCUCSettingsVC : UITableViewController <UITextFieldDelegate>
 @property NSString *notifStatus;
+@property NSArray *cachedItems;
+@property NSMutableDictionary *headerCache;
 @end
 @implementation LCUCSettingsVC
 - (instancetype)init{ return [super initWithStyle:UITableViewStyleInsetGrouped]; }
@@ -2363,11 +2367,12 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     }];
 }
 - (void)close{[self dismissViewControllerAnimated:YES completion:nil];}
-- (void)reload{[self.tableView reloadData];}
+- (void)reload{self.cachedItems=nil;[self.tableView reloadData];}
 - (NSArray*)sectionItems{
     // 设置项逻辑分组：常用 / 可更新 / 检测 / GitHub / 设置 UI / 通知 / 诊断与关于
     // 数字为旧行号 id（cell/点击逻辑按 id 分发），100+ 为状态行
     // 设置 UI 只显示当前触发方式的设置，切换方式动态刷新本组，避免全部堆出来迷糊
+    if(self.cachedItems)return self.cachedItems;
     NSArray *ui;
     switch(TriggerType()){
         case 0: case 1: ui=@[@1,@2]; break;                 // 多指点按/长按：只有指数
@@ -2375,7 +2380,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
         default: ui=@[@1,@16,@18,@19,@20,@21]; break; // 探头间隔滑杆：最左不探头，1~30 秒
     }
     NSArray *diag=gSafeMode?@[@14,@22,@24,@100,@101,@102,@103]:@[@14,@22,@100,@101,@102,@103];
-    return @[@[@0,@15],@[],@[@3,@4,@5,@23,@8,@11,@10],@[@6,@7,@9],
+    return self.cachedItems=@[@[@0,@15],@[],@[@3,@4,@5,@23,@8,@11,@10],@[@6,@7,@9],
              ui,@[@12,@13],diag];
 }
 - (NSInteger)itemForIndexPath:(NSIndexPath*)ip{
@@ -2391,7 +2396,10 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     NSArray *descs=@[@"启用检测与手动立即检测。",@"有新版的 App，点按查看与更新。",
         @"多久检一次、检哪些、从哪检。",@"填 Token 提高额度，绑定仓库更准。",
         @"怎么打开设置，只显示当前方式的设置。",@"有更新时怎么提醒你。",@"出问题看这里，也能查插件新版。"];
-    return LCUCSectionHeader(titles[s],descs[s],s==0);
+    if(!self.headerCache)self.headerCache=[NSMutableDictionary dictionary];
+    UIView *h=self.headerCache[@(s)];
+    if(!h){h=LCUCSectionHeader(titles[s],descs[s],s==0);self.headerCache[@(s)]=h;}
+    return h;
 }
 // 分组间距实测：footer 2 + 标题上方 15 = 卡片到下一标题空白 17pt，标题区 52pt 紧凑贴卡
 - (CGFloat)tableView:(UITableView*)t heightForHeaderInSection:(NSInteger)s{ return LCUCSectionHeaderHeight(s==0); }
@@ -2406,6 +2414,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     NSInteger item=[self itemForIndexPath:ip];
     if(item>=18&&item<=21)return [self sliderCellForRow:item table:t];
     UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"c"]?:[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"c"];
+    UIView *oldAcc=c.accessoryView; // 开关/分段复用，快速滑动不再每行新建控件
     c.accessoryView=nil; c.accessoryType=UITableViewCellAccessoryNone; c.detailTextLabel.text=nil;
     c.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
     c.textLabel.textAlignment=NSTextAlignmentLeft;
@@ -2413,32 +2422,32 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     c.detailTextLabel.font=LCUCFontRowDetail(); c.detailTextLabel.textColor=LCUCColorRowDetail();
     c.selectionStyle=UITableViewCellSelectionStyleDefault;
     if(item>=0&&item<100){
-        NSArray *titles=@[@"启用更新检测",@"触发方式",@"触发指数",@"检测间隔",@"检测范围",@"本地检测（IPA/本地源）",@"GitHub Token",@"验证 Token / 额度",@"源管理",@"GitHub 绑定",@"忽略列表",@"红点样式",@"更新通知",@"测试通知",@"诊断信息",@"立即检测",@"宠物形象",@"自定义形象地址",@"桌面宠物大小",@"靠边后透明度",@"靠边隐藏延迟",@"探头间隔",@"检查本体更新",@"内置大源聚合",@"退出安全模式",@"",@"",@""];
+        static NSArray *titles; if(!titles)titles=@[@"启用更新检测",@"触发方式",@"触发指数",@"检测间隔",@"检测范围",@"本地检测（IPA/本地源）",@"GitHub Token",@"验证 Token / 额度",@"源管理",@"GitHub 绑定",@"忽略列表",@"红点样式",@"更新通知",@"测试通知",@"诊断信息",@"立即检测",@"宠物形象",@"自定义形象地址",@"桌面宠物大小",@"靠边后透明度",@"靠边隐藏延迟",@"探头间隔",@"检查本体更新",@"内置大源聚合",@"退出安全模式",@"",@"",@""];
         c.textLabel.text=titles[item];
-        if(item==0){UISwitch *sw=[UISwitch new];sw.on=Enabled();[sw addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
+        if(item==0){UISwitch *sw=[oldAcc isKindOfClass:UISwitch.class]?(UISwitch*)oldAcc:[UISwitch new];[sw removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];sw.on=Enabled();[sw addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
         if(item==1)c.detailTextLabel.text=@[@"多指点按",@"多指长按",@"摇一摇",@"桌面宠物"][MIN(TriggerType(),3)];
         if(item==2)c.detailTextLabel.text=[NSString stringWithFormat:@"%ld 指",(long)TriggerFingers()];
         if(item==3)c.detailTextLabel.text=IntervalHours()==0?@"手动":[NSString stringWithFormat:@"%ld 小时",(long)IntervalHours()];
-        if(item==4){UISegmentedControl *sg=[[UISegmentedControl alloc] initWithItems:@[@"源",@"GitHub",@"双开"]];
+        if(item==4){UISegmentedControl *sg=([oldAcc isKindOfClass:UISegmentedControl.class]&&[(UISegmentedControl*)oldAcc numberOfSegments]==3)?(UISegmentedControl*)oldAcc:[[UISegmentedControl alloc] initWithItems:@[@"源",@"GitHub",@"双开"]];[sg removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
             sg.selectedSegmentIndex=MIN(Scope(),2); sg.tag=4;
             [sg setTitleTextAttributes:@{NSFontAttributeName:LCUCFontSegmented()} forState:UIControlStateNormal];
             [sg setTitleTextAttributes:@{NSFontAttributeName:LCUCFontSegmented()} forState:UIControlStateSelected];
             [sg addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
             c.accessoryView=sg; c.selectionStyle=UITableViewCellSelectionStyleNone;}
-        if(item==5){UISwitch *sw=[UISwitch new];sw.on=LocalCheckOn();[sw addTarget:self action:@selector(toggleLocal:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
+        if(item==5){UISwitch *sw=[oldAcc isKindOfClass:UISwitch.class]?(UISwitch*)oldAcc:[UISwitch new];[sw removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];sw.on=LocalCheckOn();[sw addTarget:self action:@selector(toggleLocal:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
         if(item==6)c.detailTextLabel.text=[UD() boolForKey:@"LCUC.tokenSet"]?@"已填写":@"未填写"; // 不在 cell 同步读钥匙串（首开慢），填写/清除时维护标记
         if(item==7)c.detailTextLabel.text=SafeString([UD() objectForKey:kTokenInfo])?:@"未验证";
         if(item==8)c.detailTextLabel.text=[NSString stringWithFormat:@"额外%lu 停用%lu",(unsigned long)[SafeArray([UD() objectForKey:kExtraSources]) count],(unsigned long)[SafeArray([UD() objectForKey:kDisabledSources]) count]];
         if(item==9){NSDictionary *b=SafeDict([UD() objectForKey:kBindings]);NSDictionary *cd=SafeDict([UD() objectForKey:kCandidates]);
             c.detailTextLabel.text=[NSString stringWithFormat:@"已绑定%lu 待确认%lu",(unsigned long)b.count,(unsigned long)cd.count];}
         if(item==10)c.detailTextLabel.text=[NSString stringWithFormat:@"%lu 个",(unsigned long)[SafeDict([UD() objectForKey:kIgnored]) count]];
-        if(item==11){UISegmentedControl *sg=[[UISegmentedControl alloc] initWithItems:@[@"红点",@"版本号"]];
+        if(item==11){UISegmentedControl *sg=([oldAcc isKindOfClass:UISegmentedControl.class]&&[(UISegmentedControl*)oldAcc numberOfSegments]==2)?(UISegmentedControl*)oldAcc:[[UISegmentedControl alloc] initWithItems:@[@"红点",@"版本号"]];[sg removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
             sg.selectedSegmentIndex=BadgeStyle()==1?1:0; sg.tag=11;
             [sg setTitleTextAttributes:@{NSFontAttributeName:LCUCFontSegmented()} forState:UIControlStateNormal];
             [sg setTitleTextAttributes:@{NSFontAttributeName:LCUCFontSegmented()} forState:UIControlStateSelected];
             [sg addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
             c.accessoryView=sg; c.selectionStyle=UITableViewCellSelectionStyleNone;}
-        if(item==12){UISwitch *sw=[UISwitch new];sw.on=NotifyOn();[sw addTarget:self action:@selector(toggleNotify:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
+        if(item==12){UISwitch *sw=[oldAcc isKindOfClass:UISwitch.class]?(UISwitch*)oldAcc:[UISwitch new];[sw removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];sw.on=NotifyOn();[sw addTarget:self action:@selector(toggleNotify:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;}
         if(item==13)c.detailTextLabel.text=self.notifStatus?:@"查询中…";
         if(item==16)c.detailTextLabel.text=FloatAppearanceSummary();
         if(item==25){
@@ -2464,14 +2473,14 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
         if(item==15){c.textLabel.textColor=self.view.tintColor;
             c.detailTextLabel.text=gChecking?(ProgressText()?:@"检测中…"):(gSafeMode?@"安全模式：手动可检":(ProgressText()?:@""));
             c.detailTextLabel.font=LCUCFontRowDetail();}
-        if(item==23){UISwitch *sw=[UISwitch new];sw.on=BuiltinSourcesOn();[sw addTarget:self action:@selector(toggleBuiltin:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;
+        if(item==23){UISwitch *sw=[oldAcc isKindOfClass:UISwitch.class]?(UISwitch*)oldAcc:[UISwitch new];[sw removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];sw.on=BuiltinSourcesOn();[sw addTarget:self action:@selector(toggleBuiltin:) forControlEvents:UIControlEventValueChanged];c.accessoryView=sw;
             c.detailTextLabel.text=@"大源自动匹配";}
         if(item==22){
             if(SelfUpdateAvailable())c.detailTextLabel.text=[NSString stringWithFormat:@"%@ → %@",LCUC_VERSION,gSelfLatestVersion];
             else if(gSelfChecked)c.detailTextLabel.text=@"已是最新";
             else c.detailTextLabel.text=LCUC_VERSION;
         }
-        if([@[@1,@2,@3,@6,@7,@8,@9,@10,@13,@14,@16,@22] containsObject:@(item)])
+        static NSSet *disc; if(!disc)disc=[NSSet setWithArray:@[@1,@2,@3,@6,@7,@8,@9,@10,@13,@14,@16,@22]]; if([disc containsObject:@(item)])
             c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
         if(item==15)c.textLabel.font=LCUCFontRowTitleMedium();
     }else if(ip.section==1){
@@ -2562,8 +2571,13 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     UIView *v=sl.superview; UILabel *val=[v viewWithTag:77];
     val.text=[self floatParamText:row]; // 实时显示数值
     sl.accessibilityValue=val.text;
-    [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatParamsChanged" object:nil
-        userInfo:@{@"redraw":@NO}]; // 立即生效（尺寸/透明度/延迟），拖动中不重绘形象
+    // 拖动中每 tick 发通知=宠物重算+共享写抢主线程；合并到停手 120ms，数值 label 仍实时
+    static NSTimer *debounce;
+    [debounce invalidate];
+    debounce=[NSTimer scheduledTimerWithTimeInterval:0.12 repeats:NO block:^(NSTimer *t){
+        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCFloatParamsChanged" object:nil
+            userInfo:@{@"redraw":@NO}];
+    }];
 }
 - (void)floatSliderEnded:(UISlider*)sl{
     [UD() synchronize];
@@ -2652,7 +2666,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
                ||[key isEqualToString:kFloatAlpha]||[key isEqualToString:kFloatDockDelay])
                 [NSNotificationCenter.defaultCenter postNotificationName:@"LCUCTriggerChanged" object:nil];
             if([key isEqualToString:kTriggerType]){
-                // 切换触发方式只刷「设置 UI」组，行增减带动画，一眼看清当前方式的设置
+                self.cachedItems=nil; // 触发方式变了行集变，先清缓存再刷组
                 @try{[self.tableView reloadSections:[NSIndexSet indexSetWithIndex:4]
                     withRowAnimation:UITableViewRowAnimationAutomatic];}
                 @catch(NSException *e){[self reload];}
@@ -3196,6 +3210,7 @@ static NSDictionary *LCUCFloatPreferences(void){
             queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
                 LCUCManager *m=LCUCManager.shared;
                 m.settingsOpen=NO; // 旧版只置 YES 不复位：关设置后重建宠物被永久隐藏
+                [[LCUCThemeRuntimeController shared] resumeAfterSettings];
                 [m petClaimTick];   // 先按 guest 认领重算，防关设置瞬间双显
                 [m updatePetVisibility];
                 [m refreshFloatState]; // 恢复帧时钟（旧版关设置后卡通静止）
@@ -3203,8 +3218,11 @@ static NSDictionary *LCUCFloatPreferences(void){
     self.settingsOpen=YES;
     [self updatePetVisibility];
     [self.petTimer invalidate]; self.petTimer=nil; // 设置打开暂停帧时钟，不空转
+    [self.floatDockTimer invalidate]; self.floatDockTimer=nil;
+    [self cancelFloatPeek];
+    [[LCUCThemeRuntimeController shared] suspendForSettings]; // 贴边主题动画一并停
     [top presentViewController:nav animated:YES completion:^{
-        if(!nav.presentingViewController){self.settingsOpen=NO;[self updatePetVisibility];[self refreshFloatState];}
+        if(!nav.presentingViewController){self.settingsOpen=NO;[[LCUCThemeRuntimeController shared] resumeAfterSettings];[self updatePetVisibility];[self refreshFloatState];}
     }];
 }
 - (void)triggered:(UIGestureRecognizer*)gr{
@@ -3263,7 +3281,7 @@ static NSDictionary *LCUCFloatPreferences(void){
         return;
     }
     // host：guest 认领新鲜 -> 隐藏自己那只，保证同屏只一只
-    LCUCSyncPetShared(); // 本体设置持续同步共享文件，guest 下一秒就能读到变化
+    if(!self.settingsOpen)LCUCSyncPetShared(); // 设置内跳过全量同步比对，关设置后恢复
     NSTimeInterval claim=[SharedOrUD(@"LCUC.petGuestClaimAt") doubleValue];
     NSInteger claimId=[SharedOrUD(@"LCUC.petGuestClaimId") integerValue];
     BOOL guestShowing=TriggerType()==3&&claim>0&&now>=claim&&now-claim<2.5&&claimId!=(NSInteger)getpid();
@@ -3277,7 +3295,8 @@ static NSDictionary *LCUCFloatPreferences(void){
     // 旧版 host tick 只改 hidden，宠物/触发手势缺失后永久缺失。
     if(!self.floatBtn&&TriggerType()==3&&KeyWindow())
         [self installGesture:NO];
-    if(self.floatBtn&&!self.floatBtn.hidden&&self.floatBtn.superview)
+    if(self.floatBtn&&!self.floatBtn.hidden&&self.floatBtn.superview&&
+       self.floatBtn.superview.subviews.lastObject!=self.floatBtn)
         [self.floatBtn.superview bringSubviewToFront:self.floatBtn]; // guest 全屏盖住时拉回最前
 }
 - (void)startPetClaimTimer{
@@ -3402,6 +3421,7 @@ static NSDictionary *LCUCFloatPreferences(void){
     [self.floatBtn addSubview:self.petFront];
 }
 - (void)startPetTimer{
+    if(self.settingsOpen)return;
     [self.petTimer invalidate]; self.petTimer=nil;
     if(self.petFrames.count<2||self.petInterval<=0)return;
     self.petTimer=[NSTimer timerWithTimeInterval:self.petInterval target:self
@@ -3434,10 +3454,19 @@ static NSDictionary *LCUCFloatPreferences(void){
     self.petFront.image=fr[self.petIdx];
 }
 - (void)cancelFloatPeek{
-    [self.floatPeekTimer invalidate]; self.floatPeekTimer=nil; self.floatPeeking=NO;
+    [self.floatPeekTimer invalidate]; self.floatPeekTimer=nil;
+    if(self.floatPeeking&&self.floatDocked&&self.floatBtn){ // 正探出时取消：缩回靠边，别卡在探出态
+        CGFloat sz=FloatSize(); UIWindow *w=KeyWindow();
+        CGFloat dockX=self.floatOnLeft?-sz*0.1:(w?w.bounds.size.width:sz)+sz*0.1;
+        [UIView animateWithDuration:0.35 animations:^{
+            self.floatBtn.center=CGPointMake(dockX,[self floatClampY:self.floatBtn.center.y]);
+            self.floatBtn.alpha=FloatDockAlpha();}];
+    }
+    self.floatPeeking=NO;
 }
 - (void)scheduleFloatPeek{
     [self.floatPeekTimer invalidate]; self.floatPeekTimer=nil;
+    if(self.settingsOpen)return;
     if([LCUCThemeRuntimeController shared].isControllingButton)return; // 旧 5s 计时器绝不接管完整主题
     if(!self.floatDocked||!self.floatBtn)return;
     NSTimeInterval peekIv=FloatPeekInterval();
@@ -3468,6 +3497,7 @@ static NSDictionary *LCUCFloatPreferences(void){
     });
 }
 - (void)refreshFloatState{
+    if(self.settingsOpen){self.lastFloatState=nil;return;} // 设置内不重启隐藏宠物动画，关设置统一恢复
     if(TriggerType()!=3){[self installGesture:NO];return;}
     UIButton *btn=self.floatBtn; if(!btn)return;
     BOOL hasLocal=NO,hasRemote=NO;
@@ -3557,6 +3587,7 @@ static NSDictionary *LCUCFloatPreferences(void){
     btn.accessibilityLabel=hasUpdate?@"LCUpdateChecker 桌面宠物，有更新":@"LCUpdateChecker 桌面宠物";
 }
 - (void)applyFloatParams:(BOOL)redraw{
+    if(self.settingsOpen)return; // 设置内滑杆只存值，关设置 refresh 统一生效，不抢滚动
     UIButton *btn=self.floatBtn; UIWindow *w=KeyWindow();
     if(!btn||!w||TriggerType()!=3)return;
     if([[LCUCThemeRuntimeController shared] shouldOwnFloatButtonForStyle:FloatStyle()]){
@@ -3600,6 +3631,7 @@ static NSDictionary *LCUCFloatPreferences(void){
 }
 - (void)scheduleFloatDock{
     [self.floatDockTimer invalidate]; self.floatDockTimer=nil;
+    if(self.settingsOpen)return;
     if([LCUCThemeRuntimeController shared].isControllingButton)return; // 旧靠边计时器不得接管完整主题
     NSTimeInterval delay=FloatDockDelay();
     if(delay<=0){ // 延迟0=不隐藏
@@ -3789,6 +3821,10 @@ __attribute__((constructor)) static void LCUCInit(void){
                     object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
                         [LCUCManager.shared installGesture];
                         [LCUCManager.shared petClaimTick];
+                    }];
+                [NSNotificationCenter.defaultCenter addObserverForName:@"LCUCFloatParamsChanged"
+                    object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+                        @try{[LCUCManager.shared applyFloatParams:[n.userInfo[@"redraw"] boolValue]];}@catch(NSException *e){}
                     }];
                 LCUC_LOG(@"guest pet init trigger=%ld",(long)TriggerType());
             }@catch(NSException *e){ LCUC_LOG(@"guest pet init exception: %@",e); }

@@ -145,7 +145,22 @@
     [self _ensureDisplayLinkRunning];
 }
 
+- (void)suspendForSettings {
+    // 设置打开：贴边主题动画/状态机全停，不与列表滚动抢主线程
+    _suspendedForSettings = YES;
+    _frameLink.paused = YES;
+    [_deadlineTimer invalidate]; _deadlineTimer = nil;
+}
+- (void)resumeAfterSettings {
+    if (!_suspendedForSettings) return;
+    _suspendedForSettings = NO;
+    if (!_isControllingButton || !_stateMachine) return;
+    _currentClipStartMs = LCUCNowMs(); // 从当前帧续播，不跳帧追赶
+    _frameLink.paused = NO;
+    [self _applyDecision:[_stateMachine currentDecisionAtMs:LCUCNowMs()]];
+}
 - (void)_ensureDisplayLinkRunning {
+    if (_suspendedForSettings) return;
     if (!_currentClip || _currentClip.frameCount <= 1) {
         [_frameLink invalidate]; _frameLink = nil;
         return;
@@ -161,7 +176,7 @@
 }
 
 - (void)_onDisplayLink:(CADisplayLink *)link {
-    if (!_isControllingButton || !_currentClip || !_imageView) return;
+    if (_suspendedForSettings || !_isControllingButton || !_currentClip || !_imageView) return;
     double elapsed = LCUCNowMs() - _currentClipStartMs;
     BOOL fin = NO;
     NSUInteger idx = [_currentClip frameIndexForElapsedMs:elapsed loop:!_currentClipIsOneShot didFinishOneShot:&fin];
@@ -178,6 +193,7 @@
 
 - (void)_scheduleNextDeadlineForDecision:(LCUCThemeDisplayDecision *)dec {
     [_deadlineTimer invalidate]; _deadlineTimer = nil;
+    if (_suspendedForSettings) return;
     if (!dec || dec.nextDeadlineMs <= 0.0) return;
     double waitSec = MAX(0.01, (dec.nextDeadlineMs - LCUCNowMs()) / 1000.0);
     NSUInteger expectGen = dec.generation;
@@ -205,6 +221,7 @@
     // 旧版先同步开片段（逐帧读属性）再开设置，主线程被挡=点卡通慢一拍。
     openSettings();
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_suspendedForSettings) return; // 设置已开，不播反应片段抢主线程
         if (!self->_isControllingButton || !self->_stateMachine) return;
         [self->_stateMachine playReaction:name];
         [self _applyDecision:[self->_stateMachine currentDecisionAtMs:LCUCNowMs()]];

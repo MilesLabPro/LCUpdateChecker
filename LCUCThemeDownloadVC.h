@@ -16,6 +16,7 @@
     UICollectionView *_grid;
     UILabel *_statusLabel;
     UIProgressView *_progress;
+    NSUInteger _dlGen; // 下载代次：取消后旧回调不得污染新下载
     UIActivityIndicatorView *_spinner;
     NSArray<NSDictionary *> *_codex;
     NSArray<NSDictionary *> *_anim[2];
@@ -72,6 +73,8 @@
     _progress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
     _progress.translatesAutoresizingMaskIntoConstraints = NO;
     _progress.hidden = YES;
+    _progress.layer.cornerRadius = 1.5; _progress.clipsToBounds = YES;
+    _progress.trackTintColor = [UIColor.separatorColor colorWithAlphaComponent:0.5];
     [self.view addSubview:_progress];
     _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     _spinner.translatesAutoresizingMaskIntoConstraints = NO;
@@ -89,12 +92,13 @@
         [_grid.bottomAnchor constraintEqualToAnchor:_statusLabel.topAnchor],
         [_statusLabel.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_statusLabel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [_statusLabel.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
-        [_statusLabel.heightAnchor constraintEqualToConstant:LCUCStatusBarHeight],
-        [_progress.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
-        [_progress.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
-        [_progress.bottomAnchor constraintEqualToAnchor:_statusLabel.topAnchor constant:-6],
-        [_progress.heightAnchor constraintEqualToConstant:4],
+        // 进度线放正在下载文字下面，短而精致：居中 120pt、3pt 高，不再整宽压卡片
+        [_statusLabel.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-12],
+        [_statusLabel.heightAnchor constraintEqualToConstant:18],
+        [_progress.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [_progress.widthAnchor constraintEqualToConstant:120],
+        [_progress.topAnchor constraintEqualToAnchor:_statusLabel.bottomAnchor constant:5],
+        [_progress.heightAnchor constraintEqualToConstant:3],
         [_spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [_spinner.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
     ]];
@@ -504,12 +508,13 @@
     if (p < 0 || p > 1) return;
     self.cancelled = NO;
     _busy = YES;
+    NSUInteger gen = ++_dlGen;
     [self _updateNavButton];
     _progress.hidden = NO; _progress.progress = 0;
     [self _setStatus:[NSString stringWithFormat:@"正在下载 %@ … 0%%", item[@"title"]]];
     __weak typeof(self) weakSelf = self;
     DownloadAnim(p, item, ^(double frac, long long dn, long long tot) {
-        __strong typeof(weakSelf) self = weakSelf; if (!self || !self->_busy) return;
+        __strong typeof(weakSelf) self = weakSelf; if (!self || !self->_busy || gen != self->_dlGen) return;
         self->_progress.hidden = NO;
         if (tot > 0) {
             self->_progress.progress = (float)frac;
@@ -518,7 +523,7 @@
         } else [self _setStatus:[NSString stringWithFormat:@"正在下载 %@ … %.1f MB",
             item[@"title"], dn/1048576.0]];
     }, ^(BOOL ok, NSString *msg) {
-        __strong typeof(weakSelf) self = weakSelf; if (!self) return;
+        __strong typeof(weakSelf) self = weakSelf; if (!self || gen != self->_dlGen) return;
         self->_busy = NO;
         self->_progress.hidden = YES;
         [self _updateNavButton];
@@ -608,6 +613,7 @@
 }
 - (void)_cancel {
     self.cancelled = YES;
+    _dlGen++; // 旧下载完成回调作废，不启用/不弹窗/不清新下载状态
     if (_task) [_task cancel];
     if (_busy) { // 动画下载取消立即解锁页面，后台完成回调见 cancelled 不启用
         _busy = NO; _progress.hidden = YES;

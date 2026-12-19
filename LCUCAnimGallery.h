@@ -776,6 +776,8 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
     self.dlProgress=[[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
     self.dlProgress.translatesAutoresizingMaskIntoConstraints=NO;
     self.dlProgress.hidden=YES; self.dlProgress.progress=0;
+    self.dlProgress.layer.cornerRadius=1.5; self.dlProgress.clipsToBounds=YES;
+    self.dlProgress.trackTintColor=[UIColor.separatorColor colorWithAlphaComponent:0.5];
     [self.view addSubview:self.dlProgress];
     self.collectionView.contentInset=UIEdgeInsetsMake(0,0,44,0);
     [NSLayoutConstraint activateConstraints:@[
@@ -783,12 +785,12 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
         [self.spinner.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:-30],
         [self.statusLabel.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.statusLabel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.statusLabel.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
-        [self.statusLabel.heightAnchor constraintEqualToConstant:32],
-        [self.dlProgress.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
-        [self.dlProgress.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
-        [self.dlProgress.bottomAnchor constraintEqualToAnchor:self.statusLabel.topAnchor constant:-6],
-        [self.dlProgress.heightAnchor constraintEqualToConstant:4]]];
+        [self.statusLabel.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-12],
+        [self.statusLabel.heightAnchor constraintEqualToConstant:18],
+        [self.dlProgress.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [self.dlProgress.widthAnchor constraintEqualToConstant:120],
+        [self.dlProgress.topAnchor constraintEqualToAnchor:self.statusLabel.bottomAnchor constant:5],
+        [self.dlProgress.heightAnchor constraintEqualToConstant:3]]];
     [self refreshStatus];
 }
 - (void)refreshStatus{

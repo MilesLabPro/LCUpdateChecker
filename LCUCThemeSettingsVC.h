@@ -31,6 +31,10 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     NSMutableDictionary<NSString *, UIImage *> *_previewCache;
     NSDate *_lastScanAt;
     NSMutableSet<NSNumber *> *_expandedKinds; // 已下载分类展开状态，默认全部收拢
+    NSArray<NSNumber *> *_cachedKinds;
+    NSArray<NSDictionary *> *_cachedRows;
+    NSMutableDictionary<NSNumber *, UIView *> *_headerCache;
+    BOOL _pendingReload;
 }
 
 - (instancetype)init {
@@ -41,6 +45,9 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     [super viewDidLoad];
     self.title = @"宠物形象";
     LCUCStyleTable(self.tableView);
+    self.tableView.estimatedRowHeight = LCUCRowHeightPet;
+    self.tableView.estimatedSectionHeaderHeight = 58;
+    self.tableView.estimatedSectionFooterHeight = 2;
     [self.tableView registerClass:UITableViewCell.class forCellReuseIdentifier:@"pet"];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(_refreshVisibleThemes)
                                               name:@"LCUCSharedSettingsChanged" object:nil];
@@ -64,6 +71,20 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
 - (void)_refreshVisibleThemes {
     if (self.viewIfLoaded.window) [self _scanThemes];
 }
+// 滚动中整表 reload 会杀惯性=掉帧：延到停滚再刷
+- (void)_reloadTableSoon {
+    if (self.tableView.isDragging || self.tableView.isDecelerating) { _pendingReload = YES; return; }
+    [self.tableView reloadData];
+}
+- (void)_flushPendingReload {
+    if (!_pendingReload) return;
+    _pendingReload = NO;
+    [self.tableView reloadData];
+}
+- (void)scrollViewDidEndDragging:(UIScrollView *)sv willDecelerate:(BOOL)decel {
+    if (!decel) [self _flushPendingReload];
+}
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)sv { [self _flushPendingReload]; }
 
 - (NSArray<NSString *> *)_protectedDirectoriesForStore:(LCUCThemeCacheStore *)store {
     NSString *directory = [store directoryPath:LCUCThemeDirectory()];
@@ -191,7 +212,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
         [[UD() stringForKey:kLCUCStyle8Mode] isEqual:@"theme"];
     NSArray *protected = [self _protectedDirectoriesForStore:store];
     // 不清空现有列表：扫描全程旧行可点（下载/单选/哆啦A梦/存储），完成再换新结果
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSArray *local = [store scanThemeDirectory:directory];
         NSDictionary *preferred = [LCUCThemeCacheStore preferredEntry:saved inThemes:local];
         NSMutableArray *entries = [local mutableCopy];
@@ -276,8 +297,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                 dispatch_async(dispatch_get_main_queue(), ^{
                     self->_cacheBytes = bytes;
                     gLCUCCachedThemeBytes = bytes;
-                    if (self.viewIfLoaded.window)
-                        [self.tableView reloadData];
+                    if (self.viewIfLoaded.window) [self _reloadTableSoon];
                 });
             });
             NSDictionary *previous = store.localEntry;
@@ -285,7 +305,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                 ![previous[@"manifest"] ?: NSData.data isEqual:preferred[@"manifest"] ?: NSData.data];
             if (changed) store.localEntry = preferred;
             if (changed && usingTheme) [self _notifyThemeChange];
-            [self.tableView reloadData];
+            [self _reloadTableSoon];
         });
     });
 }
@@ -295,9 +315,15 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
 }
 
 - (BOOL)_isCurrentEntry:(NSDictionary *)entry {
-    if (!_currentSnapshot || [UD() integerForKey:@"LCUC.floatStyle"] != 8) return NO;
-    return [[self _themeIdForEntry:entry] isEqual:LCUCSelectedPermittedThemeId()] &&
-        [entry[@"folder"] ?: @"" isEqual:[UD() stringForKey:kLCUCThemeFolder] ?: @""];
+    // 对勾只认已存选择，不依赖扫描快照（扫描未完成/异根复制后 folder 路径不同都会时有时无）
+    if ([UD() integerForKey:@"LCUC.floatStyle"] != 8) return NO;
+    if (![[UD() stringForKey:kLCUCStyle8Mode] isEqual:@"theme"]) return NO;
+    if (![[self _themeIdForEntry:entry] isEqual:[UD() stringForKey:kLCUCSelectedThemeId]]) return NO; // 直读已存 id，不走书签解析链（每 cell 解析=掉帧）
+    NSString *saved = [UD() stringForKey:kLCUCThemeFolder] ?: @"";
+    NSString *folder = entry[@"folder"] ?: @"";
+    if (!saved.length || !folder.length) return YES; // 在线主题无 folder，themeId 对上即当前
+    return [folder isEqual:saved] ||
+        [folder.lastPathComponent isEqual:saved.lastPathComponent];
 }
 
 // 已下载：一张卡片（像「宠物」「存储」），卡内分类行展开/收拢，展开的条目就在同一卡里
@@ -312,11 +338,14 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     return out;
 }
 - (NSArray<NSNumber *> *)_sectionKinds { // 0 当前 1 宠物 2 已下载(单卡) 3 存储
+    // 滚动时 height/cell 每行都问 kind，旧版每问全量扫 entries=快速滑动掉帧；缓存到 entries 变化
+    static NSArray *_kindsEntries; // 仅主线程
+    if (_cachedKinds && _kindsEntries == _entries) return _cachedKinds;
+    _kindsEntries = _entries; _cachedRows = nil;
     NSMutableArray *kinds = [NSMutableArray arrayWithObjects:@0, @1, nil];
-    for (NSInteger k = 0; k < 4; k++)
-        if ([self _entriesOfKind:k].count) { [kinds addObject:@2]; break; }
+    if (_entries.count) [kinds addObject:@2];
     [kinds addObject:@3];
-    return kinds;
+    return _cachedKinds = [kinds copy];
 }
 - (NSInteger)_kindForSection:(NSInteger)section {
     NSArray *kinds = [self _sectionKinds];
@@ -324,6 +353,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
 }
 // 已下载卡行模型：{cat:分类} 分类行 / {cat:分类, entry:条目} 条目行
 - (NSArray<NSDictionary *> *)_downloadedRows {
+    if (_cachedRows) return _cachedRows;
     NSMutableArray *rows = [NSMutableArray array];
     for (NSInteger k = 0; k < 4; k++) {
         NSArray *list = [self _entriesOfKind:k];
@@ -332,7 +362,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
         if ([_expandedKinds containsObject:@(k)])
             for (NSDictionary *e in list) [rows addObject:@{@"cat":@(k), @"entry":e}];
     }
-    return rows;
+    return _cachedRows = [rows copy];
 }
 - (NSDictionary *)_entryForIndexPath:(NSIndexPath *)ip {
     if ([self _kindForSection:ip.section] != 2) return nil;
@@ -353,12 +383,32 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
 }
 
 - (void)_toggleCategory:(NSInteger)kind {
-    if ([_expandedKinds containsObject:@(kind)]) [_expandedKinds removeObject:@(kind)];
-    else [_expandedKinds addObject:@(kind)];
+    // 只插入/删除条目行，分类标题行原地不动、内容往下丝滑展开；
+    // 旧版 reloadSections 整段交叉淡化，标题闪动。
     NSUInteger section = [[self _sectionKinds] indexOfObject:@2];
     if (section == NSNotFound) { [self.tableView reloadData]; return; }
-    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:section]
-                  withRowAnimation:UITableViewRowAnimationAutomatic];
+    NSArray *rows = [self _downloadedRows];
+    NSInteger catRow = NSNotFound;
+    for (NSInteger i = 0; i < (NSInteger)rows.count; i++)
+        if (!rows[i][@"entry"] && [rows[i][@"cat"] integerValue] == kind) { catRow = i; break; }
+    if (catRow == NSNotFound) { [self.tableView reloadData]; return; }
+    BOOL expanding = ![_expandedKinds containsObject:@(kind)];
+    NSUInteger count = [self _entriesOfKind:kind].count;
+    NSMutableArray *paths = [NSMutableArray array];
+    for (NSUInteger i = 0; i < count; i++)
+        [paths addObject:[NSIndexPath indexPathForRow:catRow + 1 + i inSection:section]];
+    if (expanding) [_expandedKinds addObject:@(kind)];
+    else [_expandedKinds removeObject:@(kind)];
+    _cachedRows = nil;
+    [self.tableView performBatchUpdates:^{
+        if (expanding) [self.tableView insertRowsAtIndexPaths:paths
+                                              withRowAnimation:UITableViewRowAnimationTop];
+        else [self.tableView deleteRowsAtIndexPaths:paths
+                                    withRowAnimation:UITableViewRowAnimationTop];
+        // 标题行只更新箭头/文案，无动画不闪
+        [self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:catRow inSection:section]]
+                              withRowAnimation:UITableViewRowAnimationNone];
+    } completion:nil];
 }
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
     NSInteger kind = [self _kindForSection:section];
@@ -366,7 +416,10 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     NSArray *descs = @[@"桌面上正在显示的形象。", @"下载新形象，或用内置/自定义。",
                        @"点分类展开，点选启用，左滑或长按删除。",
                        @"下载存到这里设置的文件夹。"];
-    return LCUCSectionHeader(titles[kind], descs[kind], section == 0);
+    if (!_headerCache) _headerCache = [NSMutableDictionary dictionary];
+    UIView *h = _headerCache[@(kind)];
+    if (!h) { h = LCUCSectionHeader(titles[kind], descs[kind], section == 0); _headerCache[@(kind)] = h; }
+    return h;
 }
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
     return LCUCSectionHeaderHeight(section == 0);
@@ -403,8 +456,9 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     if (cachedPreview || [gLCUCPreviewLoading containsObject:previewKey]) return;
     [gLCUCPreviewLoading addObject:previewKey];
     LCUCThemeCacheStore *store = folder ? LCUCSharedThemeStore() : _downloads;
+    objc_setAssociatedObject(cell, @"lcucPreviewKey", previewKey, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     __weak UITableViewCell *target = cell;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         CGImageRef frame = [store copyPreviewForSnapshot:snapshot folder:folder];
         if (!frame) { dispatch_async(dispatch_get_main_queue(), ^{
             [gLCUCPreviewLoading removeObject:previewKey]; }); return; }
@@ -412,8 +466,9 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
         CGImageRelease(frame);
         dispatch_async(dispatch_get_main_queue(), ^{
             [gLCUCPreviewLoading removeObject:previewKey];
-            if (self->_previewCache.count > 60) [self->_previewCache removeAllObjects];
+            if (self->_previewCache.count > 120) { NSArray *ks=[self->_previewCache.allKeys subarrayWithRange:NSMakeRange(0,60)]; [self->_previewCache removeObjectsForKeys:ks]; }
             self->_previewCache[previewKey] = preview;
+            if (!target || ![objc_getAssociatedObject(target, @"lcucPreviewKey") isEqual:previewKey]) return;
             content.image = preview;
             target.contentConfiguration = content;
         });
@@ -470,12 +525,12 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     if (_previewCache[key] || [gLCUCPreviewLoading containsObject:key]) return;
     [gLCUCPreviewLoading addObject:key];
     __weak UITableViewCell *target = cell;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         UIImage *img = loader();
         dispatch_async(dispatch_get_main_queue(), ^{
             [gLCUCPreviewLoading removeObject:key];
             if (!img) return;
-            if (self->_previewCache.count > 60) [self->_previewCache removeAllObjects];
+            if (self->_previewCache.count > 120) { NSArray *ks=[self->_previewCache.allKeys subarrayWithRange:NSMakeRange(0,60)]; [self->_previewCache removeObjectsForKeys:ks]; }
             self->_previewCache[key] = img;
             if (!target) return;
             if (![objc_getAssociatedObject(target, @"lcucPreviewKey") isEqual:key]) return; // cell 已复用到别的行，防串图
@@ -489,7 +544,8 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"pet" forIndexPath:ip];
-    cell.accessoryType = UITableViewCellAccessoryNone; cell.accessoryView = nil;
+    cell.accessoryType = UITableViewCellAccessoryNone;
+    cell.accessoryView = nil; // 分类行箭头残留会盖掉对勾（时有时无真因），每行先清干净
     cell.indentationLevel = 0; cell.indentationWidth = 16;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     NSInteger style = [UD() objectForKey:@"LCUC.floatStyle"] ? [UD() integerForKey:@"LCUC.floatStyle"] : 9;
@@ -505,8 +561,8 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
             NSInteger proj = parts.count == 2 && [parts[0] isEqual:@"hash"] ? 1 : 0;
             NSString *aid = parts.count == 2 ? parts[1] : @"";
             NSString *path = nil;
-            for (NSDictionary *it in AnimDownloadedItems())
-                if ([it[@"project"] integerValue] == proj && [it[@"id"] isEqual:aid]) path = it[@"path"];
+            for (NSDictionary *it in _entries) // 只读已扫描缓存，cell 渲染不扫盘
+                if (it[@"anim"] && [it[@"project"] integerValue] == proj && [it[@"id"] isEqual:aid]) path = it[@"path"];
             NSString *key = [@"anim|" stringByAppendingString:sel];
             [self _row:cell title:AnimSelectedTitle().length ? AnimSelectedTitle() : AnimKnownTitle(proj, aid)
              secondary:[NSString stringWithFormat:@"%@ · 使用中", proj == 1 ? @"哈希仙人动画" : @"鲸鱼娘动画"]
@@ -587,7 +643,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                 if (![gLCUCPreviewLoading containsObject:coverKey]) {
                     [gLCUCPreviewLoading addObject:coverKey];
                     __weak typeof(self) weakSelf = self;
-                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                         CGImageRef frame = [LCUCSharedThemeStore() copyPreviewForSnapshot:snap folder:folder];
                         UIImage *img = frame ? [UIImage imageWithCGImage:frame] : nil;
                         if (frame) CGImageRelease(frame);
@@ -597,16 +653,23 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                             __strong typeof(weakSelf) strongSelf = weakSelf;
                             if (!strongSelf) return;
                             strongSelf->_previewCache[coverKey] = img;
-                            if (strongSelf.viewIfLoaded.window) [strongSelf.tableView reloadData];
+                            if (strongSelf.viewIfLoaded.window) [strongSelf _reloadTableSoon];
                         });
                     });
                 }
             }
             cell.accessoryType = UITableViewCellAccessoryNone;
-            UIImageView *chev = [[UIImageView alloc] initWithImage:
-                [UIImage systemImageNamed:(expanded ? @"chevron.down" : @"chevron.right")
-                       withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightMedium]]];
-            chev.tintColor = UIColor.tertiaryLabelColor;
+            static UIImage *chevDown, *chevRight;
+            if (!chevDown) {
+                UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightMedium];
+                chevDown = [[UIImage systemImageNamed:@"chevron.down" withConfiguration:cfg]
+                    imageWithTintColor:UIColor.tertiaryLabelColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+                chevRight = [[UIImage systemImageNamed:@"chevron.right" withConfiguration:cfg]
+                    imageWithTintColor:UIColor.tertiaryLabelColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+            }
+            UIImageView *chev = [cell.accessoryView isKindOfClass:UIImageView.class]
+                ? (UIImageView *)cell.accessoryView : [[UIImageView alloc] init];
+            chev.image = expanded ? chevDown : chevRight;
             cell.accessoryView = chev;
         } else {
             cell.indentationLevel = 1; // 内容条目缩进，与「xxx / 分组」标题行分开
@@ -651,7 +714,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
         NSString *secondary = nil;
         if (ip.row == 0) {
             NSString *folder = LCUCDownloadFolderPath();
-            secondary = folder.length ? folder.lastPathComponent : @"默认位置";
+            secondary = folder.length ? folder : @"默认位置"; // 小字显示完整路径，不只文件夹名
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else if (ip.row == 1) {
             BOOL custom = [UD() stringForKey:kLCUCThemeDirectory].length || [UD() stringForKey:kLCUCThemeCacheFolder].length;
@@ -664,6 +727,11 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
         }
         [self _row:cell title:titles[ip.row] secondary:secondary image:nil symbol:symbols[ip.row]];
+        if (ip.row == 0) { // 长路径中间省略，头尾都看得见
+            UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
+            content.secondaryTextProperties.lineBreakMode = NSLineBreakByTruncatingMiddle;
+            cell.contentConfiguration = content;
+        }
         if (ip.row == 2 && (_cacheBytes || _entries.count)) {
             UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
             content.textProperties.color = UIColor.systemRedColor;
@@ -808,7 +876,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     AnimInvalidateFrames();
     [self _notifyThemeChange];
     [self.tableView reloadData];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         for (NSString *path in paths)
             [NSFileManager.defaultManager removeItemAtPath:path error:NULL];
         dispatch_async(dispatch_get_main_queue(), ^{ [self _scanThemes]; });
@@ -850,7 +918,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
         handler:^(UIAlertAction *action) {
             LCUCThemeCacheStore *store = LCUCSharedThemeStore();
             NSString *path = [store directoryPath:folder];
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                 if (path) [NSFileManager.defaultManager removeItemAtPath:path error:NULL];
                 dispatch_async(dispatch_get_main_queue(), ^{ [self _scanThemes]; });
             });
@@ -871,7 +939,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
 - (void)_migrateDownloadsFrom:(NSString *)oldAnimRoot themeDir:(NSString *)oldThemeDir to:(NSString *)newFolder {
     // 已下载的单选动画与主题复制到新指定文件夹（不覆盖已有），之后从该文件夹使用
     if (!newFolder.length) return;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSFileManager *manager = NSFileManager.defaultManager;
         for (NSString *project in @[@"whale", @"hash"]) {
             NSString *src = [oldAnimRoot stringByAppendingPathComponent:project];
@@ -940,7 +1008,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     _busyTheme = [self _themeIdForEntry:entry];
     [self.tableView reloadData];
     if (folder) {
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             // 异根主题先整目录复制到当前目录（同下载页修复）：否则启用后被父目录校验判无效回退默认
             NSString *useFolder = folder;
             if (![folder.stringByDeletingLastPathComponent isEqual:directory]) {
@@ -992,6 +1060,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
     _currentSnapshot = snapshot;
     _currentFolder = folder;
     _busyTheme = nil;
+    [self.tableView reloadData]; // 对勾立即出现，不等扫描完成
     [self _notifyThemeChange];
     [self _scanThemes];
 }
@@ -1064,7 +1133,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
         handler:^(UIAlertAction *action) {
         self->_clearing = YES;
         [self.tableView reloadData];
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             NSFileManager *fm = NSFileManager.defaultManager;
             NSArray<NSString *> *paths = [self _downloadedPathsForCleanup:store entries:entries];
             NSMutableArray<NSString *> *failed = [NSMutableArray array];
