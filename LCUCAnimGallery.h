@@ -858,6 +858,7 @@ static void AnimFetchCatalog(NSInteger p,void(^done)(NSArray<NSDictionary*>*item
     BOOL hash=self.project==1;
     self.title=hash?LCUC_L(@"哈希仙人动画"):LCUC_L(@"鲸鱼娘动画");
     self.navigationItem.prompt=nil; // 顶部只留标题，署名放底部状态行，不挤导航栏
+    self.view.backgroundColor=LCUCGroupedBackground();
     self.collectionView.backgroundColor=LCUCGroupedBackground();
     [self.collectionView registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"anim"];
     self.thumbCache=[NSCache new]; self.thumbCache.countLimit=80;

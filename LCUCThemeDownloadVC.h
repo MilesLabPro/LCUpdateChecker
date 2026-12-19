@@ -469,7 +469,7 @@
     page.title = (s == 0 || s == 3) ? item[@"name"] : item[@"title"];
     page.view.backgroundColor = LCUCGroupedBackground();
     UIView *card = [UIView new];
-    card.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    card.backgroundColor = LCUCCardBackground();
     card.layer.cornerRadius = 16;
     card.translatesAutoresizingMaskIntoConstraints = NO;
     [page.view addSubview:card];

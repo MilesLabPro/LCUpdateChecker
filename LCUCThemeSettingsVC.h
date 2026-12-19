@@ -566,6 +566,7 @@ static NSMutableSet<NSString *> *gLCUCPreviewLoading;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"pet" forIndexPath:ip];
+    cell.backgroundColor = LCUCCardBackground(); // 卡片色与系统设置一致，不吃 sheet 抬升色
     cell.accessoryType = UITableViewCellAccessoryNone;
     cell.accessoryView = nil; // 分类行箭头残留会盖掉对勾（时有时无真因），每行先清干净
     objc_setAssociatedObject(cell, @"lcucPreviewKey", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); // 复用先清预览键防串图

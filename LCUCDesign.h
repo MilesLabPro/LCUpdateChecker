@@ -45,8 +45,26 @@ static const CGFloat LCUCRowHeightPetCurrent = 84;
 static const CGFloat LCUCPreviewSidePet = 40;
 static const CGFloat LCUCPreviewSidePetCurrent = 60;
 
-// 背景：全页同一浅灰蓝（深色跟随系统分组色），cell 统一 secondarySystemGrouped
-static inline UIColor *LCUCGroupedBackground(void){ return UIColor.systemGroupedBackgroundColor; }
+// 背景/卡片与 iOS 系统设置一致：浅色 #F2F2F7 页底 + 白卡，深色纯黑 #000000 页底 + #1C1C1E 卡片。
+// 不用 systemGrouped/secondarySystemGrouped：插件页是 sheet 呈现，系统会给抬升色
+// （深色页底变 #1C1C1E、卡片变 #2C2C2E），整页发灰不够黑。动态色只看明暗、不看抬升层级。
+static inline UIColor *LCUCDynamicColor(CGFloat lr,CGFloat lg,CGFloat lb,CGFloat dr,CGFloat dg,CGFloat db){
+    return [UIColor colorWithDynamicProvider:^UIColor*(UITraitCollection *tc){
+        return tc.userInterfaceStyle==UIUserInterfaceStyleDark
+            ? [UIColor colorWithRed:dr green:dg blue:db alpha:1]
+            : [UIColor colorWithRed:lr green:lg blue:lb alpha:1];
+    }];
+}
+static inline UIColor *LCUCGroupedBackground(void){
+    return LCUCDynamicColor(0xF2/255.0,0xF2/255.0,0xF7/255.0, 0,0,0);
+}
+static inline UIColor *LCUCCardBackground(void){
+    return LCUCDynamicColor(1,1,1, 0x1C/255.0,0x1C/255.0,0x1E/255.0);
+}
+// 非分组页（下载/诊断）：浅色白、深色纯黑，同系统 systemBackground 基础层级
+static inline UIColor *LCUCPageBackground(void){
+    return LCUCDynamicColor(1,1,1, 0,0,0);
+}
 static inline void LCUCStyleTable(UITableView *t){
     t.backgroundColor = LCUCGroupedBackground();
     // separatorColor 本身就是系统发丝线色（浅色 alpha≈0.29）；再 colorWithAlphaComponent:0.7
@@ -134,7 +152,7 @@ static inline void LCUCGridCellViews(UICollectionViewCell *c, UIImageView **ivOu
     UILabel *meta=[c.contentView viewWithTag:44];
     c.layer.borderColor=UIColor.separatorColor.CGColor; // 动态色转 CGColor 会冻结，每次配置刷新（明暗切换不丢边框）
     if(!iv){
-        c.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
+        c.backgroundColor=LCUCCardBackground();
         c.layer.cornerRadius=16; c.layer.cornerCurve=kCACornerCurveContinuous; c.clipsToBounds=YES;
         c.layer.borderWidth=0.5; c.layer.borderColor=UIColor.separatorColor.CGColor;
         iv=[UIImageView new]; iv.tag=41; iv.contentMode=UIViewContentModeScaleAspectFit;

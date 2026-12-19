@@ -1,4 +1,4 @@
-// LCUpdateChecker 0.9.1 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
+// LCUpdateChecker 0.9.2 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
 // 三指按压打开设置；读 LCAltStoreSourceURLs 源，bundleId 匹配版本；图标红点，按压弹菜单。
 #import <UIKit/UIKit.h>
 #import <Security/Security.h>
@@ -16,7 +16,7 @@
 #import "LCUCDesign.h"
 #import "LCUCThemeUI.h"
 
-#define LCUC_VERSION @"0.9.1"
+#define LCUC_VERSION @"0.9.2"
 static NSString *const kLCUCRepo=@"githubdulong/LCUpdateChecker";
 
 static BOOL gSafeMode=NO;
@@ -288,7 +288,7 @@ static void LCUCNotifyThemeCacheFallback(void){
     UIWindow *window=KeyWindow();
     if(!window)return;
     UILabel *notice=[[UILabel alloc] initWithFrame:CGRectMake(16,window.safeAreaInsets.top+12,window.bounds.size.width-32,40)];
-    notice.backgroundColor=UIColor.secondarySystemBackgroundColor;
+    notice.backgroundColor=LCUCCardBackground();
     notice.textColor=LCUCColorRowTitle();
     notice.textAlignment=NSTextAlignmentCenter;
     notice.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
@@ -1812,7 +1812,7 @@ static NSString *DownloadPathForUpdate(LCUCUpdate *up){
 @implementation LCUCDownloadVC
 - (void)viewDidLoad{
     [super viewDidLoad];
-    self.view.backgroundColor=UIColor.systemBackgroundColor;
+    self.view.backgroundColor=LCUCPageBackground();
     self.title=[NSString stringWithFormat:LCUC_L(@"更新 %@"),self.update.appName];
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:LCUC_L(@"取消") style:UIBarButtonItemStylePlain target:self action:@selector(cancel)];
     self.statusLabel=[UILabel new];
@@ -2003,9 +2003,9 @@ static void StartUpdateDownload(LCUCUpdate *up){
     self.title=self.update.appName;
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:LCUC_L(@"关闭") style:UIBarButtonItemStylePlain target:self action:@selector(close)];
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:LCUC_L(@"更新") style:UIBarButtonItemStyleDone target:self action:@selector(doUpdate)];
-    self.view.backgroundColor=UIColor.systemGroupedBackgroundColor;
+    self.view.backgroundColor=LCUCGroupedBackground();
     UIView *card=[UIView new];
-    card.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
+    card.backgroundColor=LCUCCardBackground();
     card.layer.cornerRadius=12; card.layer.cornerCurve=kCACornerCurveContinuous;
     card.translatesAutoresizingMaskIntoConstraints=NO;
     [self.view addSubview:card];
@@ -2426,7 +2426,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
 - (UITableViewCell*)tableView:(UITableView*)t cellForRowAtIndexPath:(NSIndexPath*)ip{
     UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"b"]?:[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"b"];
     c.accessoryType=UITableViewCellAccessoryNone; c.detailTextLabel.text=nil;
-    c.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
+    c.backgroundColor=LCUCCardBackground();
     c.selectionStyle=UITableViewCellSelectionStyleDefault;
     c.textLabel.textAlignment=NSTextAlignmentLeft;
     c.detailTextLabel.textAlignment=NSTextAlignmentLeft; // 复用重置对齐，空状态居中不串行
@@ -2817,7 +2817,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"c"]?:[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"c"];
     UIView *oldAcc=c.accessoryView; // 开关/分段复用，快速滑动不再每行新建控件
     c.accessoryView=nil; c.accessoryType=UITableViewCellAccessoryNone; c.detailTextLabel.text=nil; c.imageView.image=nil;
-    c.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
+    c.backgroundColor=LCUCCardBackground();
     c.textLabel.textAlignment=NSTextAlignmentLeft;
     c.textLabel.textColor=LCUCColorRowTitle(); c.textLabel.font=LCUCFontRowTitle();
     c.detailTextLabel.font=LCUCFontRowDetail(); c.detailTextLabel.textColor=LCUCColorRowDetail();
@@ -2943,7 +2943,7 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     if(!c){
         c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"lcuc-slider"];
         c.selectionStyle=UITableViewCellSelectionStyleNone;
-        c.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;
+        c.backgroundColor=LCUCCardBackground();
         c.textLabel.text=nil;
         ttl=[UILabel new]; ttl.tag=76; ttl.font=LCUCFontRowTitle(); ttl.textColor=LCUCColorRowTitle();
         ttl.numberOfLines=1; ttl.lineBreakMode=NSLineBreakByTruncatingTail; // 英文长标题省略，不被滑杆压住
@@ -3071,11 +3071,11 @@ static NSArray<LCUCUpdate*> *SortedUpdates(void){
     [self presentViewController:ac animated:YES completion:nil];
 }
 - (void)showDiag{
-    UIViewController *vc=[UIViewController new]; vc.title=LCUC_L(@"诊断信息"); vc.view.backgroundColor=UIColor.systemBackgroundColor;
+    UIViewController *vc=[UIViewController new]; vc.title=LCUC_L(@"诊断信息"); vc.view.backgroundColor=LCUCPageBackground();
     UITextView *tv=[[UITextView alloc] initWithFrame:vc.view.bounds];
     tv.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     tv.editable=NO; tv.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
-    tv.textColor=LCUCColorRowTitle(); tv.backgroundColor=UIColor.systemBackgroundColor;
+    tv.textColor=LCUCColorRowTitle(); tv.backgroundColor=LCUCPageBackground();
     tv.textContainerInset=UIEdgeInsetsMake(16,16,32,16);
     NSString *diag=CurrentDiagText();
     tv.text=diag.length?diag:LCUC_L(@"尚无本次诊断记录。触发检测后，这里只显示本次操作日志。");

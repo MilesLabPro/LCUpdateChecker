@@ -1,3 +1,3 @@
-## LCUpdateChecker 0.9.1
+## LCUpdateChecker 0.9.2
 
-细节修复
+细节优化
