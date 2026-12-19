@@ -38,31 +38,39 @@
     _search = [UISearchBar new];
     _search.placeholder = @"搜索 Codex Pets";
     _search.delegate = self;
-    // 不用 UIStackView：搜索框隐藏时它会把唯一子视图拉满 header，分段控件被撑得巨大
-    UIView *header = [UIView new];
-    header.frame = CGRectMake(0, 0, self.tableView.bounds.size.width, 48);
-    _sources.frame = CGRectMake(16, 8, header.bounds.size.width - 32, 32);
-    _sources.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    _search.frame = CGRectMake(0, 44, header.bounds.size.width, 56);
-    _search.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 48)];
+    _sources.translatesAutoresizingMaskIntoConstraints = NO;
+    _search.translatesAutoresizingMaskIntoConstraints = NO;
     [header addSubview:_sources];
     [header addSubview:_search];
+    [NSLayoutConstraint activateConstraints:@[
+        [_sources.leadingAnchor constraintEqualToAnchor:header.safeAreaLayoutGuide.leadingAnchor constant:16],
+        [_sources.trailingAnchor constraintEqualToAnchor:header.safeAreaLayoutGuide.trailingAnchor constant:-16],
+        [_sources.topAnchor constraintEqualToAnchor:header.topAnchor constant:8],
+        [_sources.heightAnchor constraintEqualToConstant:32],
+        [_search.leadingAnchor constraintEqualToAnchor:header.safeAreaLayoutGuide.leadingAnchor],
+        [_search.trailingAnchor constraintEqualToAnchor:header.safeAreaLayoutGuide.trailingAnchor],
+        [_search.topAnchor constraintEqualToAnchor:_sources.bottomAnchor constant:4],
+        [_search.heightAnchor constraintEqualToConstant:56]
+    ]];
     self.tableView.tableHeaderView = header;
-    _search.hidden = YES;
+    [self _layoutHeaderForSource];
     [self _loadCatalog];
 }
 
-// 切换来源：搜索框只在 Codex Pets 下拉时出现，header 高度跟着变
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self _layoutHeaderForSource];
+}
+
 - (void)_layoutHeaderForSource {
     UIView *header = self.tableView.tableHeaderView;
     if (!header) return;
     BOOL codex = _sources.selectedSegmentIndex == 1;
     _search.hidden = !codex;
-    CGFloat h = codex ? 100 : 48;
-    if (fabs(header.bounds.size.height - h) > 0.5) {
-        CGRect f = header.frame;
-        f.size.height = h;
-        header.frame = f;
+    CGSize size = CGSizeMake(self.tableView.bounds.size.width, codex ? 100 : 48);
+    if (!CGSizeEqualToSize(header.bounds.size, size)) {
+        header.frame = (CGRect){header.frame.origin, size};
         self.tableView.tableHeaderView = header; // 重新赋值以刷新 header 高度
     }
 }
@@ -119,6 +127,7 @@
     _catalogGeneration++;
     [self _layoutHeaderForSource];
     [_search resignFirstResponder];
+    [self.tableView setContentOffset:CGPointMake(0, -self.tableView.adjustedContentInset.top) animated:NO];
     [self _refreshCatalog];
 }
 
