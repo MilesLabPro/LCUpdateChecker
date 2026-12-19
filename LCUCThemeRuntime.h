@@ -90,7 +90,7 @@ static LCUCThemeCacheStore *LCUCNewThemeStore(NSString *path) {
 static LCUCThemeCacheStore *LCUCOpenThemeStore(NSString *path) {
     LCUCThemeCacheStore *store = LCUCNewThemeStore(path);
     NSString *saved = [UD() stringForKey:kLCUCThemeFolder];
-    if (saved.length && [saved.stringByDeletingLastPathComponent isEqual:LCUCThemeDirectory()])
+    if (saved.length && LCUCThemeFolderInRoots(saved, LCUCThemeDirectory()))
         [store selectLocalFolder:saved];
     return store;
 }
@@ -181,6 +181,14 @@ static LCUCThemeCacheStore *LCUCSharedThemeStore(void) {
     }
 }
 
+static void LCUCSaveThemeSelection(NSUserDefaults *defaults, LCUCThemeSnapshot *snapshot, NSString *folder) {
+    [defaults setObject:folder ?: @"" forKey:kLCUCThemeFolder];
+    [defaults removeObjectForKey:@"LCUC.theme.selectedFolder"];
+    [defaults setObject:snapshot.themeId forKey:kLCUCSelectedThemeId];
+    [defaults setObject:@"theme" forKey:kLCUCStyle8Mode];
+    [defaults setInteger:8 forKey:@"LCUC.floatStyle"];
+}
+
 static inline NSString *LCUCSelectedPermittedThemeId(void) {
     NSUserDefaults *ud = UD();
     NSString *mode = [ud stringForKey:kLCUCStyle8Mode];
@@ -189,7 +197,7 @@ static inline NSString *LCUCSelectedPermittedThemeId(void) {
     if (![tid isKindOfClass:NSString.class] || !LCUCThemeIsPermitted(tid)) return nil;
     NSString *folder = [ud stringForKey:kLCUCThemeFolder];
     if (!folder && [ud stringForKey:@"LCUC.theme.selectedFolder"].length) return nil;
-    if (folder.length && (![folder.stringByDeletingLastPathComponent isEqual:LCUCThemeDirectory()] ||
+    if (folder.length && (!LCUCThemeFolderInRoots(folder, LCUCThemeDirectory()) ||
                           ![folder isEqual:LCUCSharedThemeStore().localEntry[@"folder"]])) return nil;
     return tid;
 }

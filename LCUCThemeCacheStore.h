@@ -3,6 +3,29 @@
 #import "LCUCCodexPet.h"
 #import "LCUCSharedStorage.h"
 
+typedef NS_ENUM(NSInteger, LCUCPetKind) {
+    LCUCPetCodex, LCUCPetWhaleAnimation, LCUCPetHashAnimation, LCUCPetClawd, LCUCPetCustom
+};
+
+static LCUCPetKind LCUCDownloadedPetKind(NSDictionary *entry) {
+    if ([entry[@"custom"] boolValue]) return LCUCPetCustom;
+    if ([entry[@"anim"] boolValue])
+        return [entry[@"project"] integerValue] == 0 ? LCUCPetWhaleAnimation : LCUCPetHashAnimation;
+    return [entry[@"codex"] boolValue] ? LCUCPetCodex : LCUCPetClawd;
+}
+
+static NSString *LCUCThemeEntryKey(NSDictionary *entry) {
+    NSString *themeId = [entry[@"snapshot"] themeId] ?: entry[@"id"];
+    if (!themeId.length) return nil;
+    return [([entry[@"codex"] boolValue] ? @"codex:" : @"clawd:") stringByAppendingString:themeId];
+}
+
+static BOOL LCUCThemeFolderInRoots(NSString *folder, NSString *directory) {
+    NSString *parent = folder.stringByDeletingLastPathComponent;
+    return LCUCThemeIsPermitted(folder.lastPathComponent.lowercaseString) &&
+        ([parent isEqual:directory] || LCUCIsDefaultPetsDir(parent));
+}
+
 static NSString *LCUCThemeCachePath(NSString *documents, NSString *name, BOOL create) {
     if (!documents.length || !name.length || [name hasPrefix:@"."] || [name containsString:@"/"] ||
         [name containsString:@"\\"] || [name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
@@ -53,6 +76,8 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
 - (NSDictionary *)entryForFolder:(NSString *)folder;
 - (CGImageRef)copyPreviewForSnapshot:(LCUCThemeSnapshot *)snapshot folder:(NSString *)folder CF_RETURNS_RETAINED;
 - (NSArray<NSDictionary *> *)scanThemeDirectory:(NSString *)relative;
+- (NSArray<NSDictionary *> *)downloadedThemesInDirectory:(NSString *)directory;
+- (NSDictionary *)prepareLocalEntry:(NSDictionary *)entry inDirectory:(NSString *)directory;
 - (BOOL)selectLocalFolder:(NSString *)relative;
 + (NSDictionary *)preferredEntry:(NSString *)savedFolder inThemes:(NSArray<NSDictionary *> *)entries;
 
@@ -216,10 +241,76 @@ static NSData *LCUCReadThemeFile(NSString *path, NSUInteger limit) {
     return entries;
 }
 
+- (NSArray<NSDictionary *> *)downloadedThemesInDirectory:(NSString *)directory {
+    NSMutableArray *entries = [NSMutableArray array];
+    NSMutableDictionary *unavailable = [NSMutableDictionary dictionary];
+    NSMutableSet *seen = [NSMutableSet set];
+    NSOrderedSet *roots = [NSOrderedSet orderedSetWithArray:@[directory, LCUCDefaultPetsRelative(), @"pets"]];
+    for (NSString *root in roots) {
+        for (NSString *name in [self subdirectories:root]) @autoreleasepool {
+            if (!LCUCThemeIsPermitted(name.lowercaseString)) continue;
+            NSString *folder = [root stringByAppendingPathComponent:name];
+            NSDictionary *entry = [self entryForFolder:folder];
+            if (entry) {
+                NSString *key = LCUCThemeEntryKey(entry);
+                if (![seen containsObject:key]) {
+                    [entries addObject:entry];
+                    [seen addObject:key];
+                }
+                continue;
+            }
+            NSString *path = [self directoryPath:folder];
+            NSData *pet = LCUCReadThemeFile([path stringByAppendingPathComponent:@"pet.json"], 65536);
+            NSData *data = pet ?: LCUCReadThemeFile([path stringByAppendingPathComponent:@"theme.json"], 1024 * 1024);
+            if (!data.length) continue;
+            id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+            NSDictionary *manifest = [json isKindOfClass:NSDictionary.class] ? json : nil;
+            NSDictionary *source = [manifest[@"source"] isKindOfClass:NSDictionary.class] ? manifest[@"source"] : nil;
+            BOOL codex = pet || [source[@"type"] isEqual:@"codex-pet"];
+            id title = manifest[@"name"] ?: manifest[@"displayName"];
+            if ([title isKindOfClass:NSDictionary.class]) title = title[@"zh"] ?: title[@"en"];
+            NSDictionary *invalid = @{@"id":name.lowercaseString, @"folder":folder, @"manifest":data,
+                @"name":[title isKindOfClass:NSString.class] ? title : name, @"unsupported":@YES, @"codex":@(codex)};
+            NSString *key = LCUCThemeEntryKey(invalid);
+            if (!unavailable[key]) unavailable[key] = invalid;
+        }
+    }
+    for (NSString *key in [unavailable.allKeys sortedArrayUsingSelector:@selector(compare:)])
+        if (![seen containsObject:key]) [entries addObject:unavailable[key]];
+    return entries;
+}
+
+- (NSDictionary *)prepareLocalEntry:(NSDictionary *)entry inDirectory:(NSString *)directory {
+    NSString *folder = entry[@"folder"];
+    if (!LCUCThemeFolderInRoots(folder, directory)) return nil;
+    NSDictionary *source = [self entryForFolder:folder];
+    if (![LCUCThemeEntryKey(source) isEqual:LCUCThemeEntryKey(entry)]) return nil;
+    if ([folder.stringByDeletingLastPathComponent isEqual:directory]) return source;
+    NSString *destination = [directory stringByAppendingPathComponent:folder.lastPathComponent];
+    NSDictionary *existing = [self entryForFolder:destination];
+    if ([LCUCThemeEntryKey(existing) isEqual:LCUCThemeEntryKey(source)]) return existing;
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSString *root = [self directoryPath:directory];
+    if (!root && LCUCIsDefaultPetsDir(directory)) {
+        [manager createDirectoryAtPath:[self.documentsDirectory stringByAppendingPathComponent:directory]
+            withIntermediateDirectories:YES attributes:nil error:NULL];
+        root = [self directoryPath:directory];
+    }
+    if (!root) return nil;
+    NSString *target = [root stringByAppendingPathComponent:folder.lastPathComponent];
+    if ([manager attributesOfItemAtPath:target error:NULL]) return source;
+    NSString *path = [self directoryPath:folder];
+    if (!path || ![manager copyItemAtPath:path toPath:target error:NULL]) return nil;
+    NSDictionary *copy = [self entryForFolder:destination];
+    if ([LCUCThemeEntryKey(copy) isEqual:LCUCThemeEntryKey(source)]) return copy;
+    [manager removeItemAtPath:target error:NULL];
+    return nil;
+}
+
 + (NSDictionary *)preferredEntry:(NSString *)savedFolder inThemes:(NSArray<NSDictionary *> *)entries {
     if (!savedFolder.length) return nil;
     for (NSDictionary *entry in entries) {
-        if ([entry[@"folder"] isEqual:savedFolder]) return entry;
+        if (!entry[@"unsupported"] && [entry[@"folder"] isEqual:savedFolder]) return entry;
     }
     return nil;
 }

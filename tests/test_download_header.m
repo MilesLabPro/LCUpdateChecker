@@ -8,6 +8,29 @@
 - (void)_refreshDownloadedKeys {}
 @end
 
+static void CheckDownloadedGroups(NSMutableString *report) {
+    LCUCThemeSettingsVC *settings = [LCUCThemeSettingsVC new];
+    NSData *json = [NSData dataWithContentsOfFile:@"tests/fixtures/whale-chan/theme.json"];
+    LCUCThemeSnapshot *whale = [LCUCThemeSnapshot localSnapshotWithData:json folderName:@"whale-chan"];
+    NSDictionary *entry = @{@"snapshot":whale, @"folder":@"pets/whale-chan"};
+    [settings setValue:@[entry, @{@"codex":@YES}, @{@"anim":@YES, @"project":@0},
+                         @{@"anim":@YES, @"project":@1}, @{@"custom":@YES}] forKey:@"entries"];
+    [settings setValue:[NSMutableSet setWithObject:@(LCUCPetClawd)] forKey:@"expandedKinds"];
+    NSArray *rows = [settings _downloadedRows];
+    BOOL grouped = rows.count == 6 && [rows[2][@"entry"] isEqual:entry] &&
+        [settings _entriesOfKind:LCUCPetClawd].count == 1 && [settings _entriesOfKind:LCUCPetCodex].count == 1;
+    [report appendFormat:@"%@ downloaded groups\n", grouped ? @"PASS" : @"FAIL"];
+    NSString *suite = NSUUID.UUID.UUIDString;
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    LCUCSaveThemeSelection(defaults, whale, entry[@"folder"]);
+    BOOL selected = [defaults integerForKey:@"LCUC.floatStyle"] == 8 &&
+        [[defaults stringForKey:kLCUCStyle8Mode] isEqual:@"theme"] &&
+        [[defaults stringForKey:kLCUCSelectedThemeId] isEqual:@"whale-chan"] &&
+        [[defaults stringForKey:kLCUCThemeFolder] isEqual:entry[@"folder"]];
+    [report appendFormat:@"%@ theme selection\n", selected ? @"PASS" : @"FAIL"];
+    [defaults removePersistentDomainForName:suite];
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *directory = argc > 1 ? @(argv[1]) : NSTemporaryDirectory();
@@ -18,6 +41,7 @@ int main(int argc, char **argv) {
         [host.view addSubview:page.view];
         [page didMoveToParentViewController:host];
         NSMutableString *report = [NSMutableString string];
+        CheckDownloadedGroups(report);
         UISegmentedControl *tabs = [page valueForKey:@"source"];
         UISearchBar *search = [page valueForKey:@"search"];
         UIView *content = [page valueForKey:@"grid"];
