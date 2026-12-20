@@ -1,5 +1,5 @@
-## LCUpdateChecker 0.9.9
+## LCUpdateChecker 0.9.15
 
-新增后台检测更新：刷新证书后自动检测、系统后台机会式检测，不影响 SideStore 无后台刷新；定时检测按最新一次检测时间计算；修复 App 内桌面宠物与主页形象不一致；本体自更新下载完整性校验。
+修复 GitHub 候选查询漏检；绑定页分区：GitHub 匹配/其他 App/待确定，源与仓库取最新、可选渠道；忽略统一到设置忽略列表，取消忽略回待确定；修复源版本与 App 内版本不一致时反复提示更新；桌宠靠边点按一次进设置。
 
-Background update checks: checks automatically after certificate refresh and opportunistically via system background tasks, without affecting SideStore background refresh; scheduled checks are timed from the latest completed check; fixed the in-app desktop pet showing a different appearance from the home screen; integrity verification for self-update downloads.
+Fixed GitHub candidate search misses; Binding page sections: GitHub matched / Other apps / To decide, source and repo both checked with the newer version winning and a per-app channel choice; all ignores unified in Settings > Ignore list, un-ignoring returns the app to To decide; fixed repeated update prompts when the source version differs from the in-app version; docked pet opens settings with one tap.

@@ -329,14 +329,14 @@ static void TestExpandAndCollapse(LCUCThemeSnapshot *snapshot) {
                   docked.positionAnimDurationSec == 0, "Collapse settles without another animation");
             BOOL open = YES;
             LCUCThemeDisplayDecision *expand = [machine tapAtMs:2000 didOpenSettings:&open];
-            CHECK(!open && expand.positionStage == LCUCThemePosExpanding && expand.animatePosition,
-                  "Tapping docked pet expands with movement before opening settings");
+            CHECK(open && expand.positionStage == LCUCThemePosExpanding && expand.animatePosition,
+                  "Tapping docked pet expands and opens settings in one tap");
             CHECK(!expand.miniMode && expand.alpha == 1, "Expansion restores normal canvas and opacity");
             CHECK_NEAR(expand.positionAnimDurationSec, 0.28, 0.001, "Expansion movement duration");
             CHECK_NEAR(expand.targetCenterX, expanded.targetCenterX, 0.001, "Expansion returns to normal position");
             CHECK_NEAR(expand.nextDeadlineMs, 2280, 0.001, "Expansion completion has a deadline");
             half = [machine tapAtMs:2140 didOpenSettings:&open];
-            CHECK(!open && half.positionStage == LCUCThemePosExpanding, "Repeated tap cannot interrupt expansion");
+            CHECK(open && half.positionStage == LCUCThemePosExpanding, "Tap during expansion still opens settings");
             CHECK_NEAR(half.positionAnimDurationSec, 0.14, 0.001, "Refresh uses remaining expansion duration");
             [machine noteCheckBatch:123 hasNewUpdates:YES hadError:NO stillChecking:NO nowMs:2200];
             CHECK(machine.lastConsumedBatchId == 0, "Result feedback waits for expansion to settle");
@@ -398,8 +398,8 @@ static void TestEnterDocked(LCUCThemeSnapshot *snapshot) {
         // 之后短点仍可正常展开
         BOOL open = YES;
         LCUCThemeDisplayDecision *expand = [machine tapAtMs:600 didOpenSettings:&open];
-        CHECK(!open && expand.positionStage == LCUCThemePosExpanding && expand.animatePosition,
-              "Tap after enter dock expands normally");
+        CHECK(open && expand.positionStage == LCUCThemePosExpanding && expand.animatePosition,
+              "Tap after enter dock expands and opens settings");
     }
 }
 

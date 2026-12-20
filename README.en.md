@@ -39,7 +39,7 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
   - **Five built-in source aggregation**: adds SideStore Community, AltGallery, CyPwn, Quantum Source++, and WuXu by default; can be disabled in Settings;
   - **Confidence tiers**: a top candidate scoring ≥100 and leading the runner-up by ≥25 is auto-bound and checked in the same run; the rest stay pending confirmation to prevent same-name mismatches.
 - **Strict GitHub candidate filtering**: a candidate must match the app name, show iOS signals, and provide an installable asset (IPA / TIPA, etc.) in its Release, reducing false matches from apps with the same name.
-- **Candidate binding management**: confirm candidates one by one, bind the best candidate for all pending apps, bind manually with `owner/repo` or a repository URL, unbind a single app, or clear all bindings and re-match.
+- **Candidate binding management**: confirm candidates one by one, bind the best candidate for all pending apps, bind manually with `owner/repo` or a repository URL, unbind a single app, or clear all bindings and re-match. The binding page has GitHub matched, Other apps, To decide, and Ignored sections: source-matched apps or apps explicitly set to Auto go to Other apps with source-match status shown; only the untouched default state with no source match stays in To decide.
 - **Optional GitHub Token**: you can supply your own token, stored in the local Keychain, with token validation and remaining-quota lookup. Anonymous quota is used when no token is set.
 - **Automatic checks**: intervals of 1 / 3 / 6 / 12 / 24 hours or manual only; checks run on launch, when returning to the foreground, and on scheduled wakeups, plus a best-effort lightweight background check (below) that iOS may delay.
 - **Progress and result summary**: an immediate check shows live progress, then summarizes updatable apps, pending candidates, elapsed time, and errors.
@@ -58,7 +58,7 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 - Tapping the badge opens a menu: **Update** / **Update Details** / **Ignore This Version**.
 - **In-tweak download and install**: tapping Update downloads the IPA inside the tweak and then hands it to LiveContainer, which shows the “Install New / Overwrite” prompt. No browser redirect.
 - **Embedded release notes**: update details show the Release notes or the update description provided by the source.
-- **Ignore list**: ignore the current version of a specific app so it stops being reported; restore ignored versions with one tap.
+- **Ignore list**: the single summary of all ignores — apps ignored from Binding, long-press ignores, and ignored versions, labelled app vs version; un-ignore individually or restore all.
 
 ### Triggers and Desktop Pet
 

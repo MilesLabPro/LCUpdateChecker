@@ -222,6 +222,7 @@
         [self _applyDecision:decision];
         return;
     }
+    [self _applyDecision:decision]; // 靠边点按展开动画与开设置同时进行，不吞点击
     // 点卡通立即开设置：先开设置，反应片段后台/下一 runloop 再播。
     // 旧版先同步开片段（逐帧读属性）再开设置，主线程被挡=点卡通慢一拍。
     openSettings();

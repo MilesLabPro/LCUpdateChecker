@@ -399,9 +399,15 @@ typedef NS_ENUM(NSInteger, LCUCThemeSleepStage) {
 
 - (LCUCThemeDisplayDecision *)tapAtMs:(double)nowMs didOpenSettings:(BOOL *)outOpenSettings {
     if (outOpenSettings) *outOpenSettings = NO;
-    if (_positionStage == LCUCThemePosExpanding) return [self currentDecisionAtMs:nowMs];
+    if (_positionStage == LCUCThemePosExpanding) {
+        // 展开动画中点按也开设置：旧版吞掉这次点击，用户以为点不动（0.9.10 修复）
+        if (outOpenSettings) *outOpenSettings = YES;
+        return [self currentDecisionAtMs:nowMs];
+    }
     _lastInteractMs = nowMs;
     if ([self _isMiniPosition] || _positionStage == LCUCThemePosCrabwalk) {
+        // 靠边/贴边点按：展开的同时开设置。旧版只展开不开，用户须点第二次（0.9.10 修复）
+        if (outOpenSettings) *outOpenSettings = YES;
         return [self expandFromMiniAtMs:nowMs];
     }
     [self _bumpGeneration];
