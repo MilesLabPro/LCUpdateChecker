@@ -87,3 +87,31 @@ static inline BOOL LCUCVMShouldStore(NSDictionary *old, NSString *srcVer,
     NSString *ob = LCUCVMSafeString(old[@"build"]) ?: @"";
     return ![ob isEqualToString:(LCUCVMSafeString(build) ?: @"")];
 }
+
+// 下载后待确认映射确认判定：pending={src,plist,build,preVer,preBuild,
+// handedAt}。只有已交给 LC 安装（handedAt>0）且装后复检发现已安装
+// plist/build 与包内一致、且安装痕迹新于交接（bundle mtime>handedAt
+// 或 plist/build 相对交接前已变）才转正式。用户取消安装时已安装
+// plist 本就可能与包内相同（iCTRL 类），无新痕迹绝不确认。
+static inline BOOL LCUCVMPendingConfirmed(NSDictionary *pending,
+                                          NSString *installedVer,
+                                          NSString *installedBuild,
+                                          NSTimeInterval bundleMtime) {
+    if (![pending isKindOfClass:NSDictionary.class]) return NO;
+    NSString *plist = LCUCVMSafeString(pending[@"plist"]);
+    NSString *build = LCUCVMSafeString(pending[@"build"]);
+    double handedAt = [pending[@"handedAt"] isKindOfClass:NSNumber.class]
+        ? [pending[@"handedAt"] doubleValue] : 0;
+    if (!plist.length || handedAt <= 0) return NO;
+    if (!LCUCVMSafeString(installedVer).length ||
+        LCUCVMCompareVersions(installedVer, plist) != NSOrderedSame) return NO;
+    NSString *ib = LCUCVMSafeString(installedBuild);
+    if (build.length && ib.length && ![build isEqualToString:ib]) return NO;
+    if (bundleMtime > handedAt) return YES;
+    NSString *preVer = LCUCVMSafeString(pending[@"preVer"]);
+    NSString *preBuild = LCUCVMSafeString(pending[@"preBuild"]);
+    if (preVer.length && LCUCVMCompareVersions(installedVer, preVer) != NSOrderedSame)
+        return YES;
+    if (preBuild.length && ib.length && ![preBuild isEqualToString:ib]) return YES;
+    return NO;
+}

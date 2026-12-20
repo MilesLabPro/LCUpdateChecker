@@ -431,6 +431,38 @@ static NSArray<UIImage*> *AnimFramesCached(NSTimeInterval *intervalOut){
     NSString *sel=SafeString(SharedOrUD(kAnimSelected));
     return (sel.length&&[sel isEqualToString:gAnimFramesKey])?gAnimFrames:nil;
 }
+// 首帧快速解码：只解第 0 帧先上屏，全帧解码随后换序列（打开 App 不干等）
+static void AnimFirstFrameAsync(void(^done)(UIImage *first)){
+    NSString *sel=SafeString(SharedOrUD(kAnimSelected));
+    NSArray *parts=[sel componentsSeparatedByString:@":"];
+    if(parts.count!=2){if(done)done(nil);return;}
+    NSInteger p=AnimProjectFromKey(parts[0]);
+    NSString *path=AnimFilePath(p,parts[1]);
+    unsigned long long curSize=path?[[NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL][NSFileSize] unsignedLongLongValue]:0;
+    if(curSize<1024){
+        for(NSDictionary *it in AnimDownloadedItems())
+            if([it[@"project"] integerValue]==p&&[it[@"id"] isEqual:parts[1]]){path=it[@"path"];break;}
+    }
+    if(!path||![NSFileManager.defaultManager fileExistsAtPath:path]){if(done)done(nil);return;}
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        NSDate *t0=NSDate.date; UIImage *img=nil;
+        NSData *data=[NSData dataWithContentsOfFile:path];
+        if(data.length){
+            CGImageSourceRef src=CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);
+            if(src){
+                NSDictionary *opts=@{(id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+                    (id)kCGImageSourceThumbnailMaxPixelSize:@160,
+                    (id)kCGImageSourceCreateThumbnailWithTransform:@YES};
+                CGImageRef cg=CGImageSourceCreateThumbnailAtIndex(src,0,(__bridge CFDictionaryRef)opts);
+                if(!cg)cg=CGImageSourceCreateImageAtIndex(src,0,NULL);
+                if(cg){img=PredecodedFrame(cg);CGImageRelease(cg);}
+                CFRelease(src);
+            }
+        }
+        LCUC_LOG(@"pet load anim first frame %@ in %.0fms",sel,[NSDate.date timeIntervalSinceDate:t0]*1000);
+        dispatch_async(dispatch_get_main_queue(),^{ if(done)done(img); });
+    });
+}
 static void AnimFramesAsync(void(^done)(NSArray<UIImage*>*frames,NSTimeInterval interval)){
     NSTimeInterval iv=0; NSArray *hit=AnimFramesCached(&iv);
     if(hit){if(done)done(hit,iv);return;}

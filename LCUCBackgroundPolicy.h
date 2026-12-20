@@ -87,6 +87,18 @@ static inline NSTimeInterval LCUCBGEarliestBegin(NSTimeInterval now,
                                   : now + 60;
     return MAX(due, now + 60);
 }
+// 失败 attempt 后 10 分钟节流也纳入 earliest：旧版只看成功时间，
+// 失败后 earliest 已过期，系统一唤醒就空转一轮被节流挡回。
+static inline NSTimeInterval LCUCBGEarliestBeginWithAttempt(NSTimeInterval now,
+                                                 NSTimeInterval lastFullCheck,
+                                                 NSTimeInterval lastBGCheck,
+                                                 NSTimeInterval lastBGAttempt,
+                                                 NSInteger intervalHours) {
+    NSTimeInterval due = LCUCBGEarliestBegin(now, lastFullCheck, lastBGCheck, intervalHours);
+    if (lastBGAttempt > lastBGCheck && lastBGAttempt > 0)
+        due = MAX(due, lastBGAttempt + 600);
+    return MAX(due, now + 60);
+}
 
 // 后台结果合并：旧更新条目是否保留。
 // kind: 0=源 1=GitHub 2=本地；scope: 0=源 1=GitHub 2=双开。

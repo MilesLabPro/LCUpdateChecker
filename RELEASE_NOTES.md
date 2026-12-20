@@ -1,5 +1,5 @@
-## LCUpdateChecker 0.9.15
+## LCUpdateChecker 0.9.17
 
-修复 GitHub 候选查询漏检；绑定页分区：GitHub 匹配/其他 App/待确定，源与仓库取最新、可选渠道；忽略统一到设置忽略列表，取消忽略回待确定；修复源版本与 App 内版本不一致时反复提示更新；桌宠靠边点按一次进设置。
+App 内打开 30 秒后过周期自动补检，多任务不重复检测；桌宠加载提速；修复后台检测被打断后停摆、忽略不闭环、多开多只宠物等一批问题。
 
-Fixed GitHub candidate search misses; Binding page sections: GitHub matched / Other apps / To decide, source and repo both checked with the newer version winning and a per-app channel choice; all ignores unified in Settings > Ignore list, un-ignoring returns the app to To decide; fixed repeated update prompts when the source version differs from the in-app version; docked pet opens settings with one tap.
+Opening an app now triggers an overdue update check after 30 seconds, with no duplicate checks across multitasking guests; faster desktop pet loading; fixes a batch of issues including background checks stalling after being interrupted, ignored apps still reminding, and multiple pets when several apps are open.

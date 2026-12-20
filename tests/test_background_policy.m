@@ -53,6 +53,8 @@ int main(void){@autoreleasepool{
  CHECK(F(YES,1,NO,YES,NO,0,0,0)==LCUCBGSkipRefreshInProgress,"forced refresh in progress still skip");
  CHECK(F(YES,1,NO,NO,YES,0,0,0)==LCUCBGSkipBusy,"forced busy still skip");
  CHECK(LCUCBGDecisionForStateForced(YES,1,NO,NO,NO,100000,100000-60,0,0,NO)==LCUCBGSkipNotDue,"unforced not-due unchanged");
+ CHECK(LCUCBGEarliestBeginWithAttempt(100000,0,100000-7200,100000-300,1)==100000+300,"earliest includes attempt+600");
+ CHECK(LCUCBGEarliestBeginWithAttempt(100000,0,100000-300,100000-7200,1)==100000+3300,"earliest attempt older than success ignored");
  printf("background_policy: %d passed, %d failed\n",pass,fail);
  return fail?1:0;
 }}

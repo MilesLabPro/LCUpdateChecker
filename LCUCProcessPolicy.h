@@ -18,9 +18,11 @@ static inline LCUCInitDecision LCUCInitDecisionForSignals(BOOL isGuest,
                                                            BOOL isExtension,
                                                            BOOL hasLCSignal,
                                                            NSInteger appState) {
-    // LiveProcess 本身是 .appex，但它承载 guest/SideStore 的真实 UI，
-    // 前台 Active 时仍要显示宠物，不能按普通扩展一刀切。
-    if (isExtension && !isLiveProcess && !isSideStore && !isGuest)
+    // SideStore 与普通扩展一律 inert：不装宠物、不写认领、不联网。
+    // LiveProcess 本身是 .appex，但它承载 guest 的真实 UI，前台 Active
+    // 时仍要显示宠物；承载 SideStore 时按 SideStore inert。
+    if (isSideStore) return LCUCInitInert;
+    if (isExtension && !isLiveProcess)
         return LCUCInitInert;
     // 未知进程（无 LC 宿主信号、也不是 guest/SideStore/LiveProcess，
     // 如独立版 SideStore 或其他 App 误加载本 dylib）：永不初始化，

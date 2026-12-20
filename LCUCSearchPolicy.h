@@ -457,7 +457,9 @@ static inline NSDictionary *LCUCReconcileCandidateEntry(NSDictionary *old,
     BOOL hasNewRepo = NO;
     for (NSString *repo in LCUCCandidateRepos(newItems))
         if (![handledRepos containsObject:repo]) { hasNewRepo = YES; break; }
-    if (hasNewRepo) return e; // 新合格候选：重新进待确认
+    // 明确 App 忽略永不因新仓库复活（用户已表态不管此 App）；
+    // 仅 handled（处理过候选）出现新仓库才重新进待确认。
+    if (hasNewRepo && !wasIgnored) return e;
     if (wasIgnored) e[@"ignored"] = @YES;
     if (wasHandled) {
         e[@"handled"] = @YES;
@@ -472,6 +474,7 @@ static inline NSDictionary *LCUCReconcileCandidateEntry(NSDictionary *old,
 static inline BOOL LCUCShouldResearchCandidate(NSDictionary *cand,
                                                NSTimeInterval now, BOOL force) {
     if (![cand isKindOfClass:NSDictionary.class]) return YES;
+    if (LCUCBoolFlag(cand, @"ignored")) return NO; // 明确忽略不重搜、不复活
     if (LCUCCandidateItems(cand).count &&
         !LCUCBoolFlag(cand, @"ignored") && !LCUCBoolFlag(cand, @"handled")) return NO;
     NSTimeInterval ts = [cand[@"ts"] isKindOfClass:NSNumber.class]

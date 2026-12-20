@@ -17,12 +17,12 @@ int main(void){@autoreleasepool{
  CHECK(LCUCInitDecisionForSignals(YES,NO,YES,YES,YES,0)==LCUCInitNow,"liveprocess guest active now");
  CHECK(LCUCInitDecisionForSignals(YES,NO,YES,YES,YES,2)==LCUCInitDeferUntilActive,"liveprocess guest background defer");
  // SideStore in main process
- CHECK(LCUCInitDecisionForSignals(YES,YES,NO,NO,YES,0)==LCUCInitNow,"sidestore main active now");
- CHECK(LCUCInitDecisionForSignals(YES,YES,NO,NO,YES,2)==LCUCInitDeferUntilActive,"sidestore main background defer");
+ CHECK(LCUCInitDecisionForSignals(YES,YES,NO,NO,YES,0)==LCUCInitInert,"sidestore main inert no pet");
+ CHECK(LCUCInitDecisionForSignals(YES,YES,NO,NO,YES,2)==LCUCInitInert,"sidestore main background inert");
  // SideStore in LiveProcess: shortcut refresh path, the reported bug
- CHECK(LCUCInitDecisionForSignals(YES,YES,YES,YES,YES,2)==LCUCInitDeferUntilActive,"sidestore liveprocess refresh defer");
- CHECK(LCUCInitDecisionForSignals(YES,YES,YES,YES,YES,-1)==LCUCInitDeferUntilActive,"sidestore liveprocess unknown defer");
- CHECK(LCUCInitDecisionForSignals(YES,YES,YES,YES,YES,0)==LCUCInitNow,"sidestore liveprocess foreground now");
+ CHECK(LCUCInitDecisionForSignals(YES,YES,YES,YES,YES,2)==LCUCInitInert,"sidestore liveprocess refresh inert");
+ CHECK(LCUCInitDecisionForSignals(YES,YES,YES,YES,YES,-1)==LCUCInitInert,"sidestore liveprocess unknown inert");
+ CHECK(LCUCInitDecisionForSignals(YES,YES,YES,YES,YES,0)==LCUCInitInert,"sidestore liveprocess foreground inert");
  // plain extensions never init
  CHECK(LCUCInitDecisionForSignals(NO,NO,NO,YES,YES,0)==LCUCInitInert,"share extension inert");
  CHECK(LCUCInitDecisionForSignals(NO,NO,NO,YES,YES,2)==LCUCInitInert,"extension background inert");

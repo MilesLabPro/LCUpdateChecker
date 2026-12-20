@@ -190,7 +190,7 @@ int main(void){@autoreleasepool{
  NSDictionary *ignFresh=LCUCReconcileCandidateEntry(
    @{@"items":@[itemA],@"ignored":@YES,@"handledRepos":@[@"o/a"]},
    @"I",@"1.0",@[itemB],300);
- CHECK(![ignFresh[@"ignored"] boolValue],"ignored new repo resurfaces");
+ CHECK([ignFresh[@"ignored"] boolValue],"explicit app ignore never resurfaces on new repo");
  NSDictionary *emptyFresh=LCUCReconcileCandidateEntry(handledE,@"P",@"1.0",@[],300);
  CHECK([emptyFresh[@"handled"] boolValue],"handled empty result stays handled");
  // 重搜节奏：无条目必搜；未处理有候选不搜；空/已处理/已忽略降频

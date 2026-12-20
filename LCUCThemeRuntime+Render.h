@@ -269,7 +269,7 @@
             CGAffineTransform tf = curLeft ? CGAffineTransformMakeScale(-1.0, 1.0) : CGAffineTransformIdentity;
             if (!CGAffineTransformEqualToTransform(_imageView.transform, tf)) _imageView.transform = tf;
         }
-    } else if (gr.state == UIGestureRecognizerStateEnded || gr.state == UIGestureRecognizerStateCancelled) {
+    } else if (gr.state == UIGestureRecognizerStateEnded || gr.state == UIGestureRecognizerStateCancelled || gr.state == UIGestureRecognizerStateFailed) {
         CGPoint vel = [gr velocityInView:w];
         // 自由落点：按甩动方向预测中心，只有贴近左右侧边才收起，其它位置停住
         CGFloat projected = MIN(MAX(v.center.x + vel.x * 0.18, 10.0), w.bounds.size.width - 10.0);
