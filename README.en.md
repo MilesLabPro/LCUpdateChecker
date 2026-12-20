@@ -41,7 +41,7 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 - **Strict GitHub candidate filtering**: a candidate must match the app name, show iOS signals, and provide an installable asset (IPA / TIPA, etc.) in its Release, reducing false matches from apps with the same name.
 - **Candidate binding management**: confirm candidates one by one, bind the best candidate for all pending apps, bind manually with `owner/repo` or a repository URL, unbind a single app, or clear all bindings and re-match.
 - **Optional GitHub Token**: you can supply your own token, stored in the local Keychain, with token validation and remaining-quota lookup. Anonymous quota is used when no token is set.
-- **Automatic checks**: intervals of 1 / 3 / 6 / 12 / 24 hours or manual only; checks run on launch, when returning to the foreground, and on scheduled wakeups (limited by iOS; no persistent background execution).
+- **Automatic checks**: intervals of 1 / 3 / 6 / 12 / 24 hours or manual only; checks run on launch, when returning to the foreground, and on scheduled wakeups, plus a best-effort lightweight background check (below) that iOS may delay.
 - **Progress and result summary**: an immediate check shows live progress, then summarizes updatable apps, pending candidates, elapsed time, and errors.
 - **Result cache and invalidation**: detection results and candidates are cached locally; after overwriting an app with a newer version, the tweak validates the installed version, immediately clears stale update prompts and badges, and shows the live version in details.
 
@@ -75,7 +75,8 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 - System update notifications and a test notification (notifications are delivered under LiveContainer).
 - **Chinese / English**: use the small 中文 / English switch under the checkmark at the top-right of Settings; the whole UI switches instantly, and appearance follows the system.
 - Automatic check interval, detection scope, and local detection switch.
-- Zero background startup: when a Shortcut/AppIntent launches LiveContainer in the background or LiveProcess refreshes SideStore certificates, the plugin installs no pet, starts no timers, performs no network checks, scans no UI, replaces no notification delegate, and runs no file migration. It initializes only after the host truly becomes active in the foreground, so it does not consume the background execution budget needed for certificate refresh.
+- Zero background startup: when a Shortcut/AppIntent launches LiveContainer in the background or LiveProcess refreshes SideStore certificates, the plugin installs no pet, starts no timers, scans no UI, replaces no notification delegate, and runs no file migration. It initializes only after the host truly becomes active in the foreground, so it does not consume the background execution budget needed for certificate refresh.
+- Lightweight background checks (best effort): certificate refresh always wins — no check runs while a refresh is in progress, and a running background check aborts immediately when refresh progress arrives. After a refresh finishes, if a check is due, a lightweight check runs on the remaining background time; a system background task also checks opportunistically. Only sources and bound GitHub repositories are checked (per the detection scope); no global search, local IPA parsing, or self-update check. Incomplete or failed rounds are discarded whole and never touch existing badges. Scheduled checks are timed from the latest completed check (manual, automatic, or background). iOS does not guarantee timely background execution, and after force-quitting LiveContainer the system usually will not relaunch it in the background.
 - Source management: add extra sources, disable / enable sources.
 - Diagnostics page: logs every check step, candidate filtering result, error, and rate-limit reason.
 - **Self-update**: checks the latest GitHub Release of this repository against the current version; flashes red when an update is available, and the “Check Tweak Update” row in Settings shows release notes and auto-replaces the new `dylib`.
@@ -358,12 +359,12 @@ Local build (requires the iOS SDK):
 IOS_SDK=/path/to/iPhoneOS.sdk ./build.sh
 ```
 
-Frameworks: `UIKit`, `Foundation`, `Security`, `QuartzCore`, `CoreGraphics`, `UserNotifications`, `ImageIO`, `AVFoundation`, `CoreMedia`, and `compression`.
+Frameworks: `UIKit`, `Foundation`, `Security`, `QuartzCore`, `CoreGraphics`, `UserNotifications`, `BackgroundTasks`, `ImageIO`, `AVFoundation`, `CoreMedia`, and `compression`.
 
 ## Notes
 
 - The delivered binary is an **unsigned** `dylib`. After installing it into LiveContainer, you must tap the tweak to sign it; otherwise it will not load.
-- Persistent background checking is limited by iOS; checks run on launch, foreground return, scheduled wakeups, and manual triggers.
+- Background checking is limited by iOS scheduling and is best-effort only; full checks on launch, foreground return, scheduled wakeups, and manual triggers are unaffected.
 - Badges rely on LiveContainer's `LCAppBannerRootView` layout hook and reading `bundleId` via KVC. Major LiveContainer updates may affect badge positioning; the Updates list in Settings always remains available.
 - Notifications follow LiveContainer's notification permission. While the tweak is in the foreground, iOS does not show banners; check Notification Center or the background.
 - A self-update dylib downloaded by the tweak automatically replaces the old file in Tweaks; sign it again and restart LiveContainer to apply.

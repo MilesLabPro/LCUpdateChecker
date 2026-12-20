@@ -13,3 +13,9 @@ done
 
 xcrun --sdk macosx clang -fobjc-arc -framework Foundation -I. tests/test_process_policy.m -o "$test_dir/test_process_policy"
 "$test_dir/test_process_policy"
+xcrun --sdk macosx clang -fobjc-arc -framework Foundation -I. tests/test_background_policy.m -o "$test_dir/test_background_policy"
+"$test_dir/test_background_policy"
+xcrun --sdk macosx clang -fobjc-arc -framework Foundation -I. tests/test_guest_pet.m -o "$test_dir/test_guest_pet"
+xcrun --sdk macosx clang -fobjc-arc -framework Foundation -I. tests/test_self_update_verify.m -o "$test_dir/test_self_update_verify"
+"$test_dir/test_self_update_verify"
+"$test_dir/test_guest_pet"

@@ -45,7 +45,8 @@ static NSMutableDictionary<NSString *, NSURL *> *LCUCScopedURLs(void) {
 static NSString *LCUCResolveScopedPath(NSString *path, NSString *bookmarkKey, BOOL writable) {
     if (!path.length) return nil;
     if (!path.isAbsolutePath) return path;
-    NSData *bookmark = [UD() dataForKey:bookmarkKey];
+    id bookmarkValue = LCUCSharedOrUDValue(bookmarkKey); // guest 无本体书签，走共享表
+    NSData *bookmark = [bookmarkValue isKindOfClass:NSData.class] ? bookmarkValue : nil;
     if (bookmark.length) {
         BOOL stale = NO;
         NSURL *url = [NSURL URLByResolvingBookmarkData:bookmark options:0
@@ -73,7 +74,7 @@ static NSString *LCUCResolveScopedPath(NSString *path, NSString *bookmarkKey, BO
 }
 
 static NSString *LCUCThemeDirectory(void) {
-    NSString *saved = [UD() stringForKey:kLCUCThemeDirectory];
+    NSString *saved = LCUCSharedOrUDString(kLCUCThemeDirectory);
     if (!saved.length) return LCUCDefaultPetsRelative();
     NSString *resolved = LCUCResolveScopedPath(saved, kLCUCThemeDirectoryBookmark, NO);
     if (resolved.length) return resolved;
@@ -89,7 +90,7 @@ static LCUCThemeCacheStore *LCUCNewThemeStore(NSString *path) {
 
 static LCUCThemeCacheStore *LCUCOpenThemeStore(NSString *path) {
     LCUCThemeCacheStore *store = LCUCNewThemeStore(path);
-    NSString *saved = [UD() stringForKey:kLCUCThemeFolder];
+    NSString *saved = LCUCSharedOrUDString(kLCUCThemeFolder);
     if (saved.length && LCUCThemeFolderInRoots(saved, LCUCThemeDirectory()))
         [store selectLocalFolder:saved];
     return store;
@@ -140,12 +141,12 @@ static BOOL LCUCSetDownloadFolderURL(NSURL *url) {
     }
 }
 static NSString *LCUCDownloadFolderPath(void) {
-    NSString *cache = [UD() stringForKey:kLCUCThemeCacheFolder];
+    NSString *cache = LCUCSharedOrUDString(kLCUCThemeCacheFolder);
     if (cache.length && cache.isAbsolutePath) {
         NSString *resolved = LCUCResolveScopedPath(cache, kLCUCThemeCacheBookmark, YES);
         if (resolved.length) return resolved;
     }
-    NSString *dir = [UD() stringForKey:kLCUCThemeDirectory];
+    NSString *dir = LCUCSharedOrUDString(kLCUCThemeDirectory);
     if (dir.length && dir.isAbsolutePath) {
         NSString *resolved = LCUCResolveScopedPath(dir, kLCUCThemeDirectoryBookmark, YES);
         if (resolved.length) return resolved;
@@ -154,8 +155,7 @@ static NSString *LCUCDownloadFolderPath(void) {
 }
 static LCUCThemeCacheStore *LCUCSharedThemeStore(void) {
     @synchronized (LCUCThemeCacheStore.class) {
-        NSUserDefaults *defaults = UD();
-        NSString *name = [defaults stringForKey:kLCUCThemeCacheFolder];
+        NSString *name = LCUCSharedOrUDString(kLCUCThemeCacheFolder);
         if (name.length) {
             NSString *docs = LCUCDocuments();
             NSString *path = name.isAbsolutePath ? LCUCResolveScopedPath(name, kLCUCThemeCacheBookmark, YES) :
@@ -190,13 +190,13 @@ static void LCUCSaveThemeSelection(NSUserDefaults *defaults, LCUCThemeSnapshot *
 }
 
 static inline NSString *LCUCSelectedPermittedThemeId(void) {
-    NSUserDefaults *ud = UD();
-    NSString *mode = [ud stringForKey:kLCUCStyle8Mode];
-    if (![mode isKindOfClass:NSString.class] || ![mode isEqualToString:@"theme"]) return nil;
-    NSString *tid = [ud stringForKey:kLCUCSelectedThemeId];
-    if (![tid isKindOfClass:NSString.class] || !LCUCThemeIsPermitted(tid)) return nil;
-    NSString *folder = [ud stringForKey:kLCUCThemeFolder];
-    if (!folder && [ud stringForKey:@"LCUC.theme.selectedFolder"].length) return nil;
+    // 共享表优先：guest 只读 UD 时 mode/tid 恒空，贴边主题永远加载不到
+    NSString *mode = LCUCSharedOrUDString(kLCUCStyle8Mode);
+    if (![mode isEqualToString:@"theme"]) return nil;
+    NSString *tid = LCUCSharedOrUDString(kLCUCSelectedThemeId);
+    if (!tid.length || !LCUCThemeIsPermitted(tid)) return nil;
+    NSString *folder = LCUCSharedOrUDString(kLCUCThemeFolder);
+    if (!folder && LCUCSharedOrUDString(@"LCUC.theme.selectedFolder").length) return nil;
     if (folder.length && (!LCUCThemeFolderInRoots(folder, LCUCThemeDirectory()) ||
                           ![folder isEqual:LCUCSharedThemeStore().localEntry[@"folder"]])) return nil;
     return tid;
@@ -438,7 +438,7 @@ static inline BOOL LCUCThemePeriodicPeekOn(void) { return FloatPeekInterval() > 
     }
     _stateMachine.periodicPeekEnabled = LCUCThemePeriodicPeekOn();
     _stateMachine.periodicPeekIntervalMs = FloatPeekInterval() * 1000.0;
-    [_stateMachine setActivityFrequency:[UD() stringForKey:kLCUCActivityFrequencyKey] ?: @"high"];
+    [_stateMachine setActivityFrequency:LCUCSharedOrUDString(kLCUCActivityFrequencyKey) ?: @"high"];
 }
 
 - (void)syncParametersWithFloatSize:(CGFloat)sz

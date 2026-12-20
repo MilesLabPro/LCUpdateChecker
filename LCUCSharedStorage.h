@@ -18,10 +18,33 @@ static inline NSString *LCUCHostHome(void) {
     return home.isAbsolutePath ? home : nil;
 }
 
+// 从 guest 路径反推本体 Documents：guest home 在本体
+// Documents/Applications/<App>/… 之下。纯函数便于离线测试。
+static inline NSString *LCUCDeriveHostDocuments(NSString *path) {
+    if (!path.length) return nil;
+    NSArray *parts = path.pathComponents;
+    for (NSUInteger i = 0; i + 1 < parts.count; i++) {
+        if ([parts[i] isEqual:@"Documents"] && [parts[i + 1] isEqual:@"Applications"]) {
+            return [NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, i + 1)]];
+        }
+    }
+    return nil;
+}
+static inline NSString *LCUCProcessDocuments(void) {
+    return NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+}
+// 插件文件（主题/动画/自定义图/日志）全在本体 Documents：guest 里
+// LC_HOME_PATH 缺失或指向 guest home 时，旧版回退 guest 自己的 Documents，
+// 已选主题文件"不存在"回退哆啦A梦、guest 日志本体也看不到。
+// 先从 env/home/docs 祖先链反推本体 Documents，反推不到才走原逻辑。
 static inline NSString *LCUCDocuments(void) {
+    NSString *derived = LCUCDeriveHostDocuments(LCUCHostHome())
+        ?: LCUCDeriveHostDocuments(NSHomeDirectory())
+        ?: LCUCDeriveHostDocuments(LCUCProcessDocuments());
+    if (derived) return derived;
     NSString *home = LCUCHostHome();
     if (home) return [home stringByAppendingPathComponent:@"Documents"];
-    return NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    return LCUCProcessDocuments();
 }
 
 // 插件文件统一收纳：Documents/LCUpdateChecker/{config,logs,pets,cache,themes,downloads,custom}
@@ -86,19 +109,7 @@ static inline NSUserDefaults *UD(void) {
 // guest 自己的 Documents 不是本体 Documents。旧版共享文件写 guest 自己目录，
 // 本体写的开关 guest 永远读不到（开关无效真因之一）。从祖先链找回本体 Documents。
 static inline NSString *LCUCHostDocuments(void) {
-    NSMutableArray *candidates = [NSMutableArray array];
-    NSString *envHome = LCUCHostHome(); if (envHome) [candidates addObject:envHome];
-    [candidates addObject:NSHomeDirectory()];
-    NSString *docs = LCUCDocuments(); if (docs) [candidates addObject:docs];
-    for (NSString *path in candidates) {
-        NSArray *parts = path.pathComponents;
-        for (NSUInteger i = 0; i + 1 < parts.count; i++) {
-            if ([parts[i] isEqual:@"Documents"] && [parts[i + 1] isEqual:@"Applications"]) {
-                return [NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, i + 1)]];
-            }
-        }
-    }
-    return docs;
+    return LCUCDocuments(); // 已含 guest 祖先链反推，见上
 }
 // 写入只写新位置（LCUpdateChecker/config/）；读取新旧都读，旧文件迁移完即删，
 // guest 先于本体启动时也能读到旧设置。
@@ -184,6 +195,18 @@ static inline NSDictionary *LCUCSharedDict(void) {
   }
 }
 static inline id LCUCSharedValue(NSString *key) { return LCUCSharedDict()[key]; }
+// 宠物设置跨进程读：共享表优先、本进程 defaults 兜底。guest 的 UD()
+// 读不到本体设置，只读 UD 的形象键（主题 id/模式/文件夹）在 guest 恒为空，
+// FloatStyle 却走共享表读到 8/6，于是 guest 判定"选了自定义"又加载不到、
+// 回退哆啦A梦（主页正常、App 内默认真因）。形象相关读一律走这里。
+static inline id LCUCSharedOrUDValue(NSString *key) {
+    id v = LCUCSharedValue(key);
+    return v ?: [UD() objectForKey:key];
+}
+static inline NSString *LCUCSharedOrUDString(NSString *key) {
+    id v = LCUCSharedOrUDValue(key);
+    return [v isKindOfClass:NSString.class] ? v : nil;
+}
 // 逐 key 合并写：写前绕缓存新鲜合并全部文件（防 guest 心跳整表覆盖冲掉新开关），
 // 同目录 flock 串行化跨进程写；任一落点写成即成功。返回是否至少一处写成。
 static inline BOOL LCUCSharedSetValues(NSDictionary *values) {

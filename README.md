@@ -44,7 +44,7 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
 - **GitHub 候选严格筛选**：同时满足名称匹配、iOS 信号与 Release 带可安装资产（IPA / TIPA 等）才进入候选，避免同名 App 误绑。
 - **候选绑定管理**：支持逐个确认候选、全部绑定最佳候选、手动填写 `owner/repo` 或仓库链接绑定、解除单个绑定、清除全部绑定并重新匹配。
 - **GitHub Token 可选配置**：自行填写并保存在本机钥匙串，支持验证 Token 与查询剩余额度；未填写时使用匿名额度。
-- **自动检测**：支持 1 / 3 / 6 / 12 / 24 小时或手动间隔，启动、回到前台与定时唤醒时检查（受 iOS 限制，无法后台常驻运行）。
+- **自动检测**：支持 1 / 3 / 6 / 12 / 24 小时或手动间隔，启动、回到前台与定时唤醒时检查；后台另有轻量检测（见下），受 iOS 调度限制不保证准时。
 - **检测进度与结果汇总**：立即检测时显示当前进度；完成后汇总可更新数量、待确认数量、耗时与异常提示。
 - **结果缓存与失效**：检测结果与候选缓存保存在本机；覆盖安装新版后自动校验本地已安装版本，立即清除已过期的更新提示与角标，详情页读取实时版本。
 
@@ -78,7 +78,8 @@ LCUpdateChecker 是运行在 **LiveContainer** 中的更新检测插件（Tweak�
 - 系统更新通知与测试通知（通知挂在 LiveContainer 名下）。
 - **中英双语**：设置页右上角对勾下方小窗左点中文、右点 English，全界面即时切换；显示模式跟随系统。
 - 自动检测间隔、检测范围、本地检测开关。
-- 后台零启动：快捷指令/AppIntent 后台拉起 LiveContainer 或 LiveProcess 刷新 SideStore 证书时，插件不装宠物、不起定时器、不联网检测、不扫界面、不替换通知代理、不做文件迁移；只在宿主真正进入前台 Active 后初始化，避免抢后台执行预算干扰证书刷新。
+- 后台零启动：快捷指令/AppIntent 后台拉起 LiveContainer 或 LiveProcess 刷新 SideStore 证书时，插件不装宠物、不起定时器、不扫界面、不替换通知代理、不做文件迁移；只在宿主真正进入前台 Active 后初始化，避免抢后台执行预算干扰证书刷新。
+- 后台轻量检测（尽力而为）：证书刷新永远优先——刷新进行中不检测、已开始的后台检测立即中止；刷新结束后若到了检测间隔，顺带轻量检测一次，另有系统后台任务机会式检测。只查源与已绑定 GitHub 仓库（按检测范围），不做全网搜索、本地 IPA 与本体自检；跑不完或失败整轮丢弃、不动旧红点。定时检测按最新一次完成检测（手动/自动/后台）的时间计算下一次。iOS 不保证后台准时运行，手动杀掉 LiveContainer 后系统通常不再后台拉起。
 - 源管理：添加额外源、停用 / 启用源。
 - 诊断信息页：记录每次检测步骤、候选筛选、异常与限流原因。
 - **本体自检**：检查本仓库最新 GitHub Release，与当前版本比较；有更新时红色闪烁，设置页「检查本体更新」可查看说明并下载自动替换新 `dylib`。
@@ -361,12 +362,12 @@ GitHub 的仓库搜索接口有**单独的限额**（约 30 次/分钟），与�
 IOS_SDK=/path/to/iPhoneOS.sdk ./build.sh
 ```
 
-依赖框架：`UIKit`、`Foundation`、`Security`、`QuartzCore`、`CoreGraphics`、`UserNotifications`、`ImageIO`、`AVFoundation`、`CoreMedia` 与 `compression`。
+依赖框架：`UIKit`、`Foundation`、`Security`、`QuartzCore`、`CoreGraphics`、`UserNotifications`、`BackgroundTasks`、`ImageIO`、`AVFoundation`、`CoreMedia` 与 `compression`。
 
 ## 注意事项
 
 - 交付物为**未签名** `dylib`，安装到 LiveContainer 后必须点击插件完成签名，否则不会加载。
-- 后台常驻检测受 iOS 限制，仅在启动、回前台、定时唤醒与手动触发时检测。
+- 后台检测受 iOS 调度限制，只能尽力而为、不保证准时；启动、回前台、定时唤醒与手动触发的全量检测不受影响。
 - 角标依赖 LiveContainer 的 `LCAppBannerRootView` 布局 hook 与 KVC 读取 `bundleId`；LiveContainer 大版本更新可能影响角标定位，设置页更新列表始终可用。
 - 通知跟随 LiveContainer 的通知权限；插件在前台时系统不显示横幅，可在后台或通知中心查看。
 - 本体自检下载的新 dylib 会自动替换 Tweaks 中的旧文件，点击该插件签名并重启 LiveContainer 后生效。
