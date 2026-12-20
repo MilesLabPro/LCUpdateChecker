@@ -1,3 +1,3 @@
-## LCUpdateChecker 0.9.5
+## LCUpdateChecker 0.9.7
 
-补充动画引用开源项目
+修复使用插件时 SideStore 无后台刷新失败问题

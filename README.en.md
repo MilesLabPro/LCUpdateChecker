@@ -75,6 +75,7 @@ The tweak also checks its own updates: it looks at the latest GitHub Release of 
 - System update notifications and a test notification (notifications are delivered under LiveContainer).
 - **Chinese / English**: use the small 中文 / English switch under the checkmark at the top-right of Settings; the whole UI switches instantly, and appearance follows the system.
 - Automatic check interval, detection scope, and local detection switch.
+- Zero background startup: when a Shortcut/AppIntent launches LiveContainer in the background or LiveProcess refreshes SideStore certificates, the plugin installs no pet, starts no timers, performs no network checks, scans no UI, replaces no notification delegate, and runs no file migration. It initializes only after the host truly becomes active in the foreground, so it does not consume the background execution budget needed for certificate refresh.
 - Source management: add extra sources, disable / enable sources.
 - Diagnostics page: logs every check step, candidate filtering result, error, and rate-limit reason.
 - **Self-update**: checks the latest GitHub Release of this repository against the current version; flashes red when an update is available, and the “Check Tweak Update” row in Settings shows release notes and auto-replaces the new `dylib`.

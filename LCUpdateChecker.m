@@ -1,4 +1,4 @@
-// LCUpdateChecker 0.9.5 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
+// LCUpdateChecker 0.9.7 — LiveContainer 已安装 App 更新检测插件（源+GitHub+诊断+本体自检）
 // 三指按压打开设置；读 LCAltStoreSourceURLs 源，bundleId 匹配版本；图标红点，按压弹菜单。
 #import <UIKit/UIKit.h>
 #import <Security/Security.h>
@@ -15,8 +15,9 @@
 #import "LCUCStrings.h"
 #import "LCUCDesign.h"
 #import "LCUCThemeUI.h"
+#import "LCUCProcessPolicy.h"
 
-#define LCUC_VERSION @"0.9.5"
+#define LCUC_VERSION @"0.9.7"
 static NSString *const kLCUCRepo=@"githubdulong/LCUpdateChecker";
 
 static BOOL gSafeMode=NO;
@@ -140,6 +141,36 @@ static BOOL LCUCIsGuestProcess(void){
     const char *env=getenv("LC_HOME_PATH");
     if(env&&LCUCPathInGuestApps([NSString stringWithUTF8String:env]))return YES;
     return NO;
+}
+static BOOL LCUCBoolSignal(NSString *name){
+    @try{
+        SEL sel=NSSelectorFromString(name);
+        if([NSUserDefaults respondsToSelector:sel])
+            return ((BOOL(*)(id,SEL))[NSUserDefaults methodForSelector:sel])(NSUserDefaults.class,sel);
+    }@catch(NSException *e){}
+    return NO;
+}
+static BOOL LCUCIsSideStoreProcess(void){return LCUCBoolSignal(@"isSideStore");}
+static BOOL LCUCIsLiveProcess(void){return LCUCBoolSignal(@"isLiveProcess");}
+static BOOL LCUCHasLCSignal(void){
+    @try{
+        SEL sel=NSSelectorFromString(@"lcMainBundle");
+        if([NSUserDefaults respondsToSelector:sel]&&
+           ((id(*)(id,SEL))[NSUserDefaults methodForSelector:sel])(NSUserDefaults.class,sel))return YES;
+    }@catch(NSException *e){}
+    const char *lcHome=getenv("LC_HOME_PATH");
+    return lcHome&&lcHome[0];
+}
+static BOOL LCUCIsExtensionProcess(void){
+    NSString *path=NSBundle.mainBundle.bundlePath?:@"";
+    return [path containsString:@".appex/"]||[path hasSuffix:@".appex"];
+}
+static NSInteger LCUCAppStateSignal(void){
+    @try{
+        UIApplication *app=UIApplication.sharedApplication;
+        if(!app)return -1;
+        return (NSInteger)app.applicationState; // 0 Active / 1 Inactive / 2 Background
+    }@catch(NSException *e){return -1;}
 }
 static NSInteger FloatStyle(void){NSInteger st=MAX(0,MIN(9,IntOr(SharedOrUD(kFloatStyle),9)));return (st<5||st==7)?9:st;} // 5自定义 6单选动画 8贴边主题 9哆啦A梦；其余历史形象回退默认。
 static CGFloat FloatSize(void){id v=SharedOrUD(kFloatSize);return [v isKindOfClass:NSNumber.class]?MAX(24,MIN(120,[v doubleValue])):85;}
@@ -1730,6 +1761,12 @@ static void CheckUpdates(BOOL force,NSString *source,void(^done)(void)){
 // 间隔未到（或手动模式）直接返回：只读缓存显示红点，不联网、不扫已安装 App、
 // 不拉源、不搜 GitHub。手动「立即检测」走 CheckUpdates(YES) 强制，不受此门限制。
 static void MaybeAutoCheck(NSString *source,void(^done)(void)){
+    // 后台绝不联网检测：快捷指令/AppIntent 后台刷新 SideStore 时，
+    // 插件检测会抢后台执行预算并与证书刷新竞态。回前台后 DidBecomeActive 会再过间隔门。
+    if(LCUCAppStateSignal()!=0){
+        LCUC_LOG(@"auto check skipped (%@): app not active (state=%ld)",source,(long)LCUCAppStateSignal());
+        if(done)done();return;
+    }
     if(gSafeMode||!Enabled()){if(done)done();return;}
     if(IntervalHours()<=0){
         LCUC_LOG(@"auto check skipped (%@): manual mode, cache only",source);
@@ -2266,6 +2303,7 @@ static NSString *BidFromLabelText(NSString *t){
     return ([cand containsString:@"."]&&![cand containsString:@" "]&&cand.length>3)?cand:nil;
 }
 static void ScanForBadges(void){
+    if(LCUCAppStateSignal()!=0)return; // 后台不扫窗口树
     if(gSafeMode||gScanning)return;
     // 不做文件系统全量校验：覆盖安装靠下方标签自带版本即时清红点，
     // 全量扫描只在安装后触发，避免每次进列表都扫一遍已安装 App。
@@ -3792,6 +3830,9 @@ static NSDictionary *LCUCFloatPreferences(void){
     ticking=NO;
 }
 - (void)petClaimTickInner{
+    // 后台零工作：认领 timer 在后台执行窗口里每 0.5/1 秒同步 defaults/共享文件，
+    // 会与 SideStore 后台刷新抢主线程与执行预算。退后台时认领自然过期，host 自动恢复。
+    if(LCUCAppStateSignal()!=0)return;
     NSTimeInterval now=NSDate.date.timeIntervalSince1970;
     // 自愈：设置已不在层级但 settingsOpen 残留（下滑关闭漏通知）-> 立即恢复宠物动画
     if(self.settingsOpen&&![self settingsInHierarchy]){
@@ -4340,11 +4381,10 @@ static void MotionEnded(id self,SEL _cmd,UIEventSubtype motion,UIEvent *event){
     if(motion==UIEventSubtypeMotionShake&&TriggerType()==2)[LCUCManager.shared openSettings];
 }
 
-__attribute__((constructor)) static void LCUCInit(void){
-    LCUCMigratePluginFiles(); // 旧散落文件收纳进 Documents/LCUpdateChecker/（guest 内部跳过）
-    if(LCUCIsGuestProcess()){
+static void LCUCInitGuest(void){
         // 多任务 guest：也显示宠物（自定义形象走共享设置）。
         // 只装宠物+认领心跳，不跑检测/角标/安全模式，防与本体重复。
+        // 只在 Active 后调用（见 LCUCInit 策略），后台刷新进程不会走到这里。
         dispatch_async(dispatch_get_main_queue(),^{
             @try{
                 if(TriggerType()==3)[LCUCManager.shared installGesture:NO];
@@ -4376,9 +4416,11 @@ __attribute__((constructor)) static void LCUCInit(void){
                 LCUC_LOG(@"guest pet init trigger=%ld",(long)TriggerType());
             }@catch(NSException *e){ LCUC_LOG(@"guest pet init exception: %@",e); }
         });
-        return;
-    }
-    // ctor 只排队到下一个主 runloop（不再固定延迟 0.35 秒，卡通要立即出现）
+}
+static void LCUCInitHost(void){
+    // 文件迁移只在宿主真正 Active 后做：旧版 constructor 同步迁移，
+    // SideStore 主进程/guest 里也会跑，抢后台刷新预算。
+    LCUCMigratePluginFiles();
     dispatch_async(dispatch_get_main_queue(),^{
       @try{
         MigrateFloatDockPreference();
@@ -4519,4 +4561,37 @@ __attribute__((constructor)) static void LCUCInit(void){
         gSafeMode=YES;
       }
     });
+}
+
+__attribute__((constructor)) static void LCUCInit(void){
+    // 后台零启动（0.9.7 重大修复）：旧版 constructor 无条件全量初始化——
+    // 快捷指令/AppIntent 后台拉起 LiveContainer 主进程时，宠物重试、0.5s 认领 timer、
+    // LoadCache、banner 类扫描、通知 delegate、6s 后联网检测全在后台跑；
+    // LiveProcess 里的 SideStore 刷新进程也起 1s 宠物 timer 同步 defaults，
+    // 抢后台执行预算并与证书刷新竞态，表现为必须保持 SideStore 前台才刷得动。
+    // 现在：Active 前只注册一个 DidBecomeActive 观察者，其余什么都不做。
+    BOOL guest=LCUCIsGuestProcess();
+    BOOL sideStore=LCUCIsSideStoreProcess();
+    BOOL liveProcess=LCUCIsLiveProcess();
+    BOOL extension=LCUCIsExtensionProcess();
+    NSInteger state=LCUCAppStateSignal();
+    BOOL lcSignal=LCUCHasLCSignal();
+    LCUCInitDecision decision=LCUCInitDecisionForSignals(guest,sideStore,liveProcess,extension,lcSignal,state);
+    LCUC_LOG(@"init policy decision=%@ process=%@ bundle=%@ state=%ld guest=%d sideStore=%d liveProcess=%d extension=%d lcSignal=%d",
+             LCUCInitDecisionName(decision),
+             NSProcessInfo.processInfo.processName?:@"?",
+             NSBundle.mainBundle.bundleIdentifier?:@"?",
+             (long)state,guest,sideStore,liveProcess,extension,lcSignal);
+    if(decision==LCUCInitInert)return;
+    if(decision==LCUCInitNow){
+        if(guest)LCUCInitGuest(); else LCUCInitHost();
+        return;
+    }
+    __block id token=nil;
+    token=[NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+            if(token){[NSNotificationCenter.defaultCenter removeObserver:token];token=nil;}
+            LCUC_LOG(@"init deferred start guest=%d sideStore=%d liveProcess=%d",guest,sideStore,liveProcess);
+            if(guest)LCUCInitGuest(); else LCUCInitHost();
+        }];
 }

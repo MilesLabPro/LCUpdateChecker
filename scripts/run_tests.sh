@@ -10,3 +10,6 @@ for suite in core resource animation svg delete library; do
     -lcompression -I. "tests/test_theme_${suite}.m" -o "$test_dir/test_theme_${suite}"
   "$test_dir/test_theme_${suite}"
 done
+
+xcrun --sdk macosx clang -fobjc-arc -framework Foundation -I. tests/test_process_policy.m -o "$test_dir/test_process_policy"
+"$test_dir/test_process_policy"
